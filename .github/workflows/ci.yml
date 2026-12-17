@@ -3,8 +3,10 @@
 name: ci
 
 on:
+  # Every branch: work branches (build/g0, lane-read, …) need CI before main.
+  # Only main deploys (vercel.json); CI never touches Vercel or production.
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:
@@ -100,3 +102,57 @@ jobs:
         run: pnpm check:db
         env:
           GTM_LOCAL_DATABASE_URL: ${{ env.TEST_PG_OWNER_URL }}
+
+  # Python oracle runtime (PLAN §3.1 tests/oracle): gtm_merge.py runs on Python
+  # 3.9, whose unicodedata is Unicode 13.0.0 (NFKD and \w behaviour). The oracle
+  # itself arrives in G1; this job pins the runtime now.
+  python-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+      - name: Python 3.9 with Unicode 13.0.0
+        run: |
+          python -c "import sys, unicodedata; assert sys.version_info[:2] == (3, 9), sys.version; assert unicodedata.unidata_version == '13.0.0', unicodedata.unidata_version; print(sys.version, unicodedata.unidata_version)"
+
+  # Playwright against `next build && next start` (PLAN §7 E2E), app connected as
+  # gtm_app to a throwaway Postgres 17 service. Synthetic data only.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: gtm_owner
+          POSTGRES_PASSWORD: ci-owner-only-for-this-container
+          POSTGRES_DB: gtm_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gtm_owner -d gtm_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate per-run role passwords
+        run: |
+          app=$(openssl rand -hex 24); backup=$(openssl rand -hex 24)
+          echo "::add-mask::$app"; echo "::add-mask::$backup"
+          {
+            echo "TEST_PG_APP_PASSWORD=$app"
+            echo "TEST_PG_BACKUP_PASSWORD=$backup"
+            echo "TEST_PG_OWNER_URL=postgres://gtm_owner:ci-owner-only-for-this-container@127.0.0.1:5432/gtm_test"
+          } >> "$GITHUB_ENV"
+      - name: Chromium for the pinned Playwright
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e

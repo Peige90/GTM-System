@@ -25,6 +25,67 @@ export const ROUTES = {
 } as const satisfies Record<string, Access>;
 
 /**
+ * Entry points that PLAN M5/M6 will add (pages, routes, Server Actions). An
+ * entry may stay here while its file does not exist; once the page/route file
+ * or the action export exists it must move to PAGES/ROUTES/ACTIONS (the
+ * registry test fails otherwise), and no entry may be in both. Action names
+ * follow `<module>#<export>` under src/server/actions; a lane may add entries,
+ * the coordinator merges them.
+ */
+export const PLANNED = {
+  pages: {
+    "/accounts": "user",
+    "/accounts/[id]": "user",
+    "/campaigns": "user",
+    "/goals": "admin",
+    "/import": "admin",
+    "/import/[batchId]": "admin",
+    "/review": "admin",
+    "/export": "admin",
+    "/admin/users": "admin",
+  },
+  routes: {
+    "/api/import/upload": "admin",
+    "/api/export": "admin",
+  },
+  actions: {
+    "preferences#saveColumnsAction": "user",
+    "accounts#updateFieldsAction": "admin",
+    "accounts#setStatusAction": "admin",
+    "accounts#setOutcomeAction": "admin",
+    "accounts#setNextActionAction": "admin",
+    "accounts#unlockFieldAction": "admin",
+    "prospects#createProspectAction": "admin",
+    "prospects#updateFieldsAction": "admin",
+    "prospects#setStatusAction": "admin",
+    "prospects#setOutcomeAction": "admin",
+    "prospects#setNextActionAction": "admin",
+    "prospects#unlockFieldAction": "admin",
+    "tags#addTagAction": "admin",
+    "tags#removeTagAction": "admin",
+    "tags#bulkTagAction": "admin",
+    "notes#createEntryAction": "admin",
+    "notes#updateEntryAction": "admin",
+    "notes#deleteEntryAction": "admin",
+    "review#decideAction": "admin",
+    "import#previewAction": "admin",
+    "import#commitAction": "admin",
+    "campaigns#createCampaignAction": "admin",
+    "campaigns#setDatesAction": "admin",
+    "goals#setTargetAction": "admin",
+    "goals#setActualAction": "admin",
+    "goals#markFinalAction": "admin",
+    "users#approveAction": "admin",
+    "users#rejectAction": "admin",
+    "users#rejectManyAction": "admin",
+    "users#disableAction": "admin",
+    "users#enableAction": "admin",
+    "users#changeRoleAction": "admin",
+    "users#setTempPasswordAction": "admin",
+  },
+} as const satisfies { pages: Record<string, Access>; routes: Record<string, Access>; actions: Record<string, Access> };
+
+/**
  * Better Auth endpoints reachable over HTTP at /api/auth/*. Everything else
  * answers 404. Password change is the Server Action `changePasswordAction`
  * (one transaction, src/server/auth/change-password.ts); profile edits are not offered.

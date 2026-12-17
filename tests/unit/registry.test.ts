@@ -11,6 +11,7 @@ import {
   ENABLED_AUTH_PATHS,
   PAGES,
   PARAMETERISED_AUTH_PATHS,
+  PLANNED,
   ROUTES,
   type Access,
 } from "@/server/auth/registry";
@@ -31,10 +32,40 @@ function routeOf(file: string): string {
   return "/" + segments.join("/");
 }
 
+/** `<module>#<export>` of every export in src/server/actions (wrap.ts excluded). */
+function actionExports(): { id: string; rest: string }[] {
+  const dir = path.join(root, "src/server/actions");
+  const found: { id: string; rest: string }[] = [];
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "wrap.ts")) {
+    const src = readFileSync(path.join(dir, file), "utf8");
+    const mod = file.replace(/\.ts$/, "");
+    for (const m of src.matchAll(/^export\s+(?:const|async function|function)\s+(\w+)(.*)$/gm)) found.push({ id: `${mod}#${m[1]}`, rest: m[2]! });
+  }
+  return found;
+}
+
 describe("entry-point registry (P-4)", () => {
   it("lists every page in src/app", () => {
     const pages = files(appDir, /^page\.tsx$/).map(routeOf).sort();
     expect(pages).toEqual(Object.keys(PAGES).sort());
+  });
+
+  it("PLANNED entries are not in the main maps, and move there as soon as their file or export exists", () => {
+    const pages = new Set(files(appDir, /^page\.tsx$/).map(routeOf));
+    const routes = new Set(files(path.join(appDir, "api"), /^route\.ts$/).map((f) => "/api" + routeOf(f)));
+    const actions = new Set(actionExports().map((a) => a.id));
+    const both = [
+      ...Object.keys(PLANNED.pages).filter((k) => k in PAGES),
+      ...Object.keys(PLANNED.routes).filter((k) => k in ROUTES),
+      ...Object.keys(PLANNED.actions).filter((k) => k in ACTIONS),
+    ];
+    expect(both, "in PLANNED and in a main map").toEqual([]);
+    const landed = [
+      ...Object.keys(PLANNED.pages).filter((k) => pages.has(k)),
+      ...Object.keys(PLANNED.routes).filter((k) => routes.has(k)),
+      ...Object.keys(PLANNED.actions).filter((k) => actions.has(k)),
+    ];
+    expect(landed, "exists now: move from PLANNED to PAGES/ROUTES/ACTIONS").toEqual([]);
   });
 
   it("every non-public page calls a guard", () => {
@@ -67,17 +98,13 @@ describe("entry-point registry (P-4)", () => {
 
   it("every Server Action is listed and wrapped by userAction()/adminAction()", () => {
     const dir = path.join(root, "src/server/actions");
-    const found: string[] = [];
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "wrap.ts")) {
       const src = readFileSync(path.join(dir, file), "utf8");
       expect(src.startsWith('"use server";'), file).toBe(true);
-      const mod = file.replace(/\.ts$/, "");
-      for (const m of src.matchAll(/^export\s+(?:const|async function|function)\s+(\w+)(.*)$/gm)) {
-        found.push(`${mod}#${m[1]}`);
-        expect(m[2], `${mod}#${m[1]}`).toMatch(/=\s*(userAction|adminAction)\(/);
-      }
     }
-    expect(found.sort()).toEqual(Object.keys(ACTIONS).sort());
+    const found = actionExports();
+    for (const a of found) expect(a.rest, a.id).toMatch(/=\s*(userAction|adminAction)\(/);
+    expect(found.map((a) => a.id).sort()).toEqual(Object.keys(ACTIONS).sort());
   });
 
   it("every Better Auth path is either enabled, disabled or parameterised (rejected by hook)", () => {
