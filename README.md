@@ -19,31 +19,55 @@ Commands:
   (`pnpm db:generate --name x` passes the flag to the second command). Never edit a migration that has been applied.
   `tests/unit/registry.test.ts` fails if a migration lacks the block.
 - `pnpm db:migrate` — applies `drizzle/` to `GTM_LOCAL_DATABASE_URL` (must be localhost) and marks
-  `app_meta.environment = 'local'`. `--target production` is refused until M0.12.
+  `app_meta.environment = 'local'`. The label is checked before any migration runs: a database marked for
+  another environment gets none. Production: `pnpm db:migrate:prod` (below).
 - `pnpm create-admin` — prompts for email, name and a hidden password (12–128), creates an approved admin
   in one transaction with a `user_audit` row. Needs the app's `BETTER_AUTH_SECRET` in the environment
-  (email hashes in `auth_failures` are keyed with it). Local only until M0.12.
+  (email hashes in `auth_failures` are keyed with it). Production: `--target production` (below).
 - `pnpm test` — unit tests. `pnpm test:integration` — starts a throwaway Postgres (`embedded-postgres`),
   creates `gtm_app` / `gtm_backup`, migrates, and runs the auth/grants tests as `gtm_app`.
+- `pnpm test:macos` — macOS-only tests (Keychain through `/usr/bin/security`, each in a throwaway keychain
+  file with `gtm-test-*` items; the login keychain is never touched). Run on the dev Mac; CI (Linux) does not.
 
 ## Deploy, cron and CI (M0.5–M0.9)
 
-- `vercel.json`: functions in `sin1`; only `main` deploys (no preview deployments, so no preview database);
+- `vercel.json`: functions in `cle1` (Cleveland, same AWS region as the Neon database in us-east-2 / Ohio);
+  only `main` deploys (no preview deployments, so no preview database);
   daily cron `/api/cron/daily` at 19:00 UTC (02:00 Asia/Ho_Chi_Minh). The cron route answers 401 without
   `Authorization: Bearer $CRON_SECRET` (fail closed when the variable is missing) and removes expired
   sessions, verifications, rate-limit and failure rows, and `pending` accounts older than 14 days.
 - Firewall: configure in the Vercel dashboard (plan U12), not in `vercel.json`.
 - `.github/workflows/ci.yml`: lint, typecheck, unit tests, `pnpm audit`, build, and integration tests against
-  Postgres 17 behind PgBouncer in transaction mode (like Neon's `-pooler`), as `gtm_app`.
+  Postgres 17 behind PgBouncer in transaction mode (like Neon's `-pooler`), as `gtm_app`, then `pnpm check:db`
+  (P-6 catalog) over the owner connection.
   Passwords are generated per run; no real data or production secret reaches CI.
 
 ## Production from the Mac (M0.10–M0.12)
 
-Non-secret coordinates live in `~/.config/gtm/prod.env` (`GTM_PROD_POOLER_HOST`, `GTM_PROD_DIRECT_HOST`,
-`GTM_PROD_DATABASE`, `GTM_PROD_OWNER_ROLE`); passwords only in Keychain (`gtm-admin`, `gtm-app`, `gtm-backup`).
+First-time setup is a step-by-step runbook in Vietnamese: **[SETUP.md](SETUP.md)** (phases 0–8).
 
+Non-secret coordinates live in `~/.config/gtm/prod.env` (mode 600; `GTM_PROD_POOLER_HOST`, `GTM_PROD_DIRECT_HOST`,
+`GTM_PROD_DATABASE`, `GTM_PROD_OWNER_ROLE`, `GTM_PROD_URL`, `GTM_PROD_PG_MAJOR`), read by one loader
+(`scripts/lib/prod-env.ts`). Secrets only in Keychain, account `gtm`: `gtm-admin` (owner role) and
+`gtm-auth-secret` (`BETTER_AUTH_SECRET`) ask on every read; `gtm-app`, `gtm-backup`, `gtm-cron-secret` do not.
+Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refuses a non-default
+`GTM_KEYCHAIN_PREFIX`; write commands ask you to retype the database name (no bypass flag).
+
+- `pnpm setup:doctor` — read-only PASS/FAIL/TODO of everything checkable from the Mac (FileVault, `pg_dump`,
+  prod.env, Keychain items and ACLs, Vercel CLI/link/variables). Never prints a secret.
+- `pnpm setup:keychain` — creates missing random secrets straight into Keychain (never overwrites) and stores the
+  new owner password from the clipboard, then clears the clipboard. Writes go through `security -i` on stdin.
+- `pnpm setup:roles --target production [--rotate gtm_app|gtm_backup [--resume]]` — creates `gtm_app` /
+  `gtm_backup` by SQL over TLS with the Keychain passwords; rotation is crash-safe via `<service>.next`.
+- `pnpm setup:vercel-env --target production [--direct]` — retype the database name, then pushes the Production
+  variables through the pinned Vercel CLI, values on stdin.
+- `pnpm vercel:install` then `pnpm vercel …` — the Vercel CLI pinned to 69.2.0 in `tools/vercel-cli/` with its own lockfile (integrity hashes for every dependency). It is not an app dependency: its tree has audit findings (tar, undici, …) that must stay out of the app, CI and Vercel builds. Used only on the Mac during setup.
+- `pnpm db:migrate:prod` — production backup first (stops if it fails), label check, migrations, label `production`.
+- `pnpm check:db [--target production] [--roles-only | --cron | --hmac-canary <email>]` — P-6, read-only.
+- `pnpm create-admin --target production`, `pnpm unlock-user [--target production] <email>` — HMAC key from
+  Keychain `gtm-auth-secret`; unlock-user clears every failure scope of the email (warns when 0 rows).
 - `pnpm gate:pooler-lock --target production` — gate M0.11, once, before any customer data: TLS checks and
-  proof that `pg_advisory_xact_lock` serialises writers through the pooler. Saves an evidence log.
+  proof that `pg_advisory_xact_lock` serialises writers through the pooler. Log in `~/GTM-evidence/`.
 - `tools/backup/Backup_GTM.command` — refuses to run with FileVault off; one REPEATABLE READ snapshot for the
   row counts and `pg_dump`; writes `~/GTM-backups/gtm-<date>.dump` + `.manifest.json` (mode 600, excluded
   from Time Machine, newest 12 kept). Skips cleanly before the first migration.
@@ -53,6 +77,13 @@ Non-secret coordinates live in `~/.config/gtm/prod.env` (`GTM_PROD_POOLER_HOST`,
 - Needs `brew install libpq postgresql@17` (plan U6).
 
 ## Known limitations
+
+- `setup:roles` sends role passwords inside `CREATE/ALTER ROLE` text (no bind parameters exist for these, and Neon
+  rejects pre-hashed SCRAM verifiers). The text is never logged locally, and `pg_roles` is checked just before each
+  statement so foreseeable errors do not happen, but if such a statement still fails on the server its text may
+  remain in Neon's server logs or `pg_stat_statements`. Remedy: `pnpm setup:roles --target production --rotate <role>`.
+- SCRAM channel binding (`enableChannelBinding`) is on for every remote connection but cannot be exercised by the
+  local/CI tests (no TLS there); it is first used against Neon.
 
 - Concurrent wrong-password requests can overshoot the 10-failure lock slightly before it lands (bounded by the
   per-IP rate limit); accepted.

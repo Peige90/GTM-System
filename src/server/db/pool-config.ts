@@ -29,7 +29,7 @@ export type PoolConfigOptions = {
  * - Accepts only allow-listed query params (no `host=` override).
  * - Strips `sslmode` (and friends) from the URL, because connection-string params
  *   override the config object, and passes `ssl: { rejectUnauthorized: true }`
- *   (system CA store) for every non-local host.
+ *   (system CA store) and SCRAM channel binding for every non-local host.
  */
 export function buildPoolConfig(connectionString: string | undefined, opts: PoolConfigOptions): PoolConfig {
   if (!connectionString) throw new Error("Database URL is not set.");
@@ -54,6 +54,9 @@ export function buildPoolConfig(connectionString: string | undefined, opts: Pool
   return {
     connectionString: url.toString(),
     ssl: local ? false : { rejectUnauthorized: true },
+    // node-postgres ignores the URL's channel_binding param; this enables
+    // SCRAM-SHA-256-PLUS for remote (TLS) hosts. Local test/CI hosts keep plain SCRAM.
+    enableChannelBinding: !local,
     max: opts.max ?? 3,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 10_000,

@@ -32,6 +32,20 @@ export default defineConfig({
           fileParallelism: false,
         },
       },
+      {
+        // macOS only (Keychain via /usr/bin/security, throwaway keychain files):
+        // `pnpm test:macos` on the dev Mac; not run in CI (Linux).
+        resolve: { alias },
+        test: {
+          name: "macos",
+          include: ["tests/macos/**/*.test.ts"],
+          environment: "node",
+          globalSetup: ["tests/integration/global-setup.ts"],
+          testTimeout: 60_000,
+          hookTimeout: 120_000,
+          fileParallelism: false,
+        },
+      },
     ],
   },
 });

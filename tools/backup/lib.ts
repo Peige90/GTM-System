@@ -109,6 +109,7 @@ export function libpqEnv(
   if (tls) {
     env.PGSSLMODE = "verify-full";
     env.PGSSLROOTCERT = "system";
+    env.PGCHANNELBINDING = "require";
   }
   return { env, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }

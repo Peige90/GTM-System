@@ -1,0 +1,8 @@
+{
+  "name": "gtm-vercel-cli",
+  "private": true,
+  "description": "Pinned Vercel CLI for Mac-side setup only (SETUP.md). Own lockfile with integrity hashes; never installed by the app, CI or Vercel builds.",
+  "dependencies": {
+    "vercel": "69.2.0"
+  }
+}

@@ -2,6 +2,8 @@
 import { Pool } from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { createAdmin } from "../../scripts/lib/create-admin-core";
+import { type Sql, catalogChecks } from "../../scripts/lib/db-checks";
+import { buildPoolConfig } from "@/server/db/pool-config";
 import { hashEmail } from "@/server/auth/policy";
 import { harness, signIn, strongPassword, uniqueEmail, userRow } from "./helpers";
 
@@ -72,13 +74,32 @@ describe("grants (M0.8)", () => {
   });
 
   it("no role other than the owner, gtm_app and gtm_backup has privileges on gtm", async () => {
-    const { rows } = await h.ownerPool.query(`
-      SELECT DISTINCT grantee FROM information_schema.role_table_grants WHERE table_schema = 'gtm'
-      UNION
-      SELECT r.rolname FROM pg_namespace n, aclexplode(n.nspacl) a JOIN pg_roles r ON r.oid = a.grantee
-      WHERE n.nspname = 'gtm'`);
+    // The catalog logic lives in scripts/lib/db-checks.ts (shared with pnpm check:db).
+    const sql: Sql = async (text, params) => (await h.ownerPool.query(text, params)).rows;
     const owner = (await h.ownerPool.query("SELECT current_user AS u")).rows[0].u;
-    expect(rows.map((r) => r.grantee ?? r.rolname).sort()).toEqual([owner, "gtm_app", "gtm_backup"].sort());
+    const results = await catalogChecks(sql, { ownerRole: owner });
+    const names = [
+      "gtm tables and sequences: privileges only for owner, gtm_app, gtm_backup",
+      "schema gtm: no privilege for PUBLIC or other roles",
+    ];
+    expect(results.filter((r) => names.includes(r.name))).toEqual(names.map((name) => ({ name, ok: true })));
+  });
+});
+
+describe("app pool-config with channel_binding=require", () => {
+  // Embedded Postgres and CI's Postgres have no TLS, so SCRAM-SHA-256-PLUS itself
+  // cannot be exercised here (it needs a TLS session; Neon offers it). These
+  // check the URL parameter and the enabled option do not break plain SCRAM.
+  it.each([false, true])("connects with enableChannelBinding=%s", async (binding) => {
+    const url = new URL(inject("appUrl"));
+    url.searchParams.set("channel_binding", "require");
+    const config = { ...buildPoolConfig(url.toString(), { vercelEnv: undefined, max: 1 }), enableChannelBinding: binding };
+    const pool = new Pool(config);
+    try {
+      expect((await pool.query("SELECT current_user AS u")).rows[0].u).toBe("gtm_app");
+    } finally {
+      await pool.end();
+    }
   });
 });
 

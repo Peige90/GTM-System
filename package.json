@@ -12,13 +12,23 @@
     "prepare": "husky",
     "check:data-files": "git ls-files | xargs sh scripts/ci/check-no-data-files.sh",
     "test:integration": "vitest run --project integration",
+    "test:macos": "vitest run --project macos",
     "db:generate": "drizzle-kit generate && tsx scripts/db/finalize-migrations.ts",
     "db:migrate": "tsx scripts/db/migrate.ts",
+    "db:migrate:prod": "tsx scripts/db/migrate.ts --target production",
     "create-admin": "tsx scripts/create-admin.ts",
+    "unlock-user": "tsx scripts/unlock-user.ts",
+    "check:db": "tsx scripts/check-db.ts",
     "gate:pooler-lock": "tsx scripts/gate-pooler-lock.ts",
     "backup": "tsx tools/backup/backup.ts --target production",
     "backup:check-fresh": "tsx tools/backup/backup.ts --check-fresh",
-    "restore:local": "tsx tools/backup/restore.ts"
+    "restore:local": "tsx tools/backup/restore.ts",
+    "setup:doctor": "tsx scripts/setup/doctor.ts",
+    "setup:keychain": "tsx scripts/setup/keychain.ts",
+    "setup:roles": "tsx scripts/setup/roles.ts",
+    "setup:vercel-env": "tsx scripts/setup/vercel-env.ts",
+    "vercel": "pnpm --silent --dir tools/vercel-cli --ignore-workspace exec vercel --cwd ../..",
+    "vercel:install": "pnpm --dir tools/vercel-cli install --frozen-lockfile --ignore-workspace"
   },
   "dependencies": {
     "@vercel/functions": "4.0.1",
@@ -49,6 +59,6 @@
   },
   "packageManager": "pnpm@12.29.0",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   }
 }

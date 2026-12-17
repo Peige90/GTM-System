@@ -1,34 +1,69 @@
-// macOS Keychain access for Mac-only scripts (plan U8). Passwords never come
-// from argv, .env files or logs.
+// macOS Keychain access for Mac-only scripts (plan U8, setup plan §3.1).
+// Passwords never come from argv, .env files or logs. Items use account "gtm";
+// the service prefix is injectable (GTM_KEYCHAIN_PREFIX, default "gtm-") so
+// tests use "gtm-test-" items in a throwaway keychain file.
 import { execFileSync } from "node:child_process";
 
-export const KEYCHAIN = { admin: "gtm-admin", app: "gtm-app", backup: "gtm-backup" } as const;
+export const SECURITY_BIN = "/usr/bin/security";
+export const KEYCHAIN_ACCOUNT = "gtm";
+export const DEFAULT_PREFIX = "gtm-";
 
-export function keychainPassword(service: string): string {
-  if (process.platform !== "darwin") throw new Error("Keychain access only works on macOS.");
-  try {
-    return execFileSync("security", ["find-generic-password", "-s", service, "-w"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trimEnd();
-  } catch {
-    throw new Error(`No Keychain item "${service}". Add it first (plan U8).`);
+/** Path of a keychain file; omitted = the user's default keychain search list. */
+export type KeychainOptions = { keychain?: string };
+
+export function keychainPrefix(): string {
+  return process.env.GTM_KEYCHAIN_PREFIX ?? DEFAULT_PREFIX;
+}
+
+export function keychainServices(prefix: string = keychainPrefix()) {
+  return {
+    /** Database owner role (neondb_owner). ACL: asks on every read. */
+    admin: `${prefix}admin`,
+    app: `${prefix}app`,
+    backup: `${prefix}backup`,
+    /** BETTER_AUTH_SECRET (also the HMAC key of auth_failures). ACL: asks on every read. */
+    authSecret: `${prefix}auth-secret`,
+    cronSecret: `${prefix}cron-secret`,
+  } as const;
+}
+
+export type KeychainServices = ReturnType<typeof keychainServices>;
+
+/** Production items always carry the default prefix. */
+export const KEYCHAIN = keychainServices(DEFAULT_PREFIX);
+
+/** Every `--target production` command refuses a non-default prefix, so test items are never used by mistake. */
+export function assertProductionPrefix(prefix: string = keychainPrefix()): void {
+  if (prefix !== DEFAULT_PREFIX) {
+    throw new Error(`GTM_KEYCHAIN_PREFIX is "${prefix}": production commands only use the default "${DEFAULT_PREFIX}" items. Unset it.`);
   }
 }
 
-/** Non-secret production coordinates, from the environment of the Mac shell. */
-export function productionHosts() {
-  const need = (k: string) => {
-    const v = process.env[k];
-    if (!v) throw new Error(`Set ${k} (non-secret; see README "Production from the Mac").`);
-    return v;
-  };
-  return {
-    poolerHost: need("GTM_PROD_POOLER_HOST"),
-    directHost: need("GTM_PROD_DIRECT_HOST"),
-    database: need("GTM_PROD_DATABASE"),
-    ownerRole: need("GTM_PROD_OWNER_ROLE"),
-  };
+function keychainArgs(opts: KeychainOptions): string[] {
+  return opts.keychain ? [opts.keychain] : [];
+}
+
+export function keychainPassword(service: string, opts: KeychainOptions = {}): string {
+  if (process.platform !== "darwin") throw new Error("Keychain access only works on macOS.");
+  try {
+    return execFileSync(SECURITY_BIN, ["find-generic-password", "-a", KEYCHAIN_ACCOUNT, "-s", service, "-w", ...keychainArgs(opts)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).replace(/\n$/, "");
+  } catch {
+    throw new Error(`No Keychain item "${service}" (or access was denied). Run pnpm setup:keychain (SETUP.md phase 4).`);
+  }
+}
+
+/** Whether an item exists. Reads attributes only, never the secret, so it never asks for access. */
+export function keychainHas(service: string, opts: KeychainOptions = {}): boolean {
+  if (process.platform !== "darwin") return false;
+  try {
+    execFileSync(SECURITY_BIN, ["find-generic-password", "-a", KEYCHAIN_ACCOUNT, "-s", service, ...keychainArgs(opts)], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function pgUrl(user: string, password: string, host: string, database: string): string {

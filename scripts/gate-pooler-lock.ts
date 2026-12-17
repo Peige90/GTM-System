@@ -1,15 +1,21 @@
 // Gate M0.11, run ONCE from the Mac against production BEFORE any customer data
 // exists (plan M0.11). Usage: pnpm gate:pooler-lock --target production
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "pg";
 import { judgeGate, runGate } from "./lib/gate-core";
-import { KEYCHAIN, keychainPassword, pgUrl, productionHosts } from "./lib/keychain";
+import { writeEvidence } from "./lib/evidence";
+import { KEYCHAIN, assertProductionPrefix, keychainPassword, pgUrl } from "./lib/keychain";
+import { loadProdEnv } from "./lib/prod-env";
 
 async function tlsProbe(url: string, host: string, ca?: string): Promise<boolean> {
-  const client = new Client({ connectionString: url, ssl: { rejectUnauthorized: true, servername: host, ...(ca ? { ca } : {}) } });
+  const client = new Client({
+    connectionString: url,
+    ssl: { rejectUnauthorized: true, servername: host, ...(ca ? { ca } : {}) },
+    enableChannelBinding: true,
+  });
   try {
     await client.connect();
     await client.query("SELECT 1");
@@ -37,13 +43,14 @@ async function main() {
   if (argv[argv.indexOf("--target") + 1] !== "production" || !argv.includes("--target")) {
     throw new Error("Run with --target production.");
   }
-  const hosts = productionHosts();
-  if (!hosts.poolerHost.includes("-pooler")) throw new Error("GTM_PROD_POOLER_HOST must be the pooled host (contains -pooler).");
-  if (hosts.directHost.includes("-pooler")) throw new Error("GTM_PROD_DIRECT_HOST must be the direct host (no -pooler).");
+  assertProductionPrefix();
+  // loadProdEnv refuses a pooled host without -pooler and a direct host with it.
+  const hosts = loadProdEnv();
 
   const ownerUrl = pgUrl(hosts.ownerRole, keychainPassword(KEYCHAIN.admin), hosts.directHost, hosts.database);
   const appUrl = pgUrl("gtm_app", keychainPassword(KEYCHAIN.app), hosts.poolerHost, hosts.database);
-  const ssl = (host: string) => ({ ssl: { rejectUnauthorized: true, servername: host } });
+  // SCRAM channel binding (SCRAM-SHA-256-PLUS) on top of TLS verify-full.
+  const ssl = (host: string) => ({ ssl: { rejectUnauthorized: true, servername: host }, enableChannelBinding: true });
 
   const log: string[] = [];
   const say = (line: string) => {
@@ -71,8 +78,7 @@ async function main() {
   say(pass ? "GATE M0.11 PASSED (P-7)" : `GATE M0.11 FAILED: ${[...verdict.reasons, ...(tlsOk ? [] : ["TLS check failed"])].join("; ")}`);
   if (!pass) say("If the lock fails through the pooler, switch the app to the direct connection string (plan §3.2) and rerun.");
 
-  const file = path.join(process.cwd(), `gate-m0.11-${new Date().toISOString().replace(/[:.]/g, "-")}.log`);
-  writeFileSync(file, log.join("\n") + "\n", { mode: 0o600 });
+  const file = writeEvidence("gate-m0.11", log);
   console.log(`Evidence saved to ${file}`);
   process.exitCode = pass ? 0 : 1;
 }

@@ -96,3 +96,7 @@ jobs:
           pgbouncer -d "$RUNNER_TEMP/pgb/pgbouncer.ini"
           sleep 1 && pg_isready -h 127.0.0.1 -p 6432 || (cat "$RUNNER_TEMP/pgb/pgbouncer.log"; exit 1)
       - run: pnpm test:integration
+      - name: P-6 catalog checks (pnpm check:db, owner connection)
+        run: pnpm check:db
+        env:
+          GTM_LOCAL_DATABASE_URL: ${{ env.TEST_PG_OWNER_URL }}

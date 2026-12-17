@@ -22,6 +22,13 @@ describe("buildPoolConfig", () => {
     expect(c.ssl).toEqual({ rejectUnauthorized: true });
     expect(c.connectionString).not.toMatch(/sslmode/);
     expect(c.connectionString).toMatch(/channel_binding=require/);
+    expect(c.enableChannelBinding).toBe(true);
+  });
+
+  it("keeps plain SCRAM (no channel binding) for local hosts, and accepts channel_binding=require there", () => {
+    const c = buildPoolConfig("postgres://u:p@127.0.0.1:5432/db?channel_binding=require", { vercelEnv: undefined });
+    expect(c.enableChannelBinding).toBe(false);
+    expect(c.connectionString).toMatch(/channel_binding=require/);
   });
 
   it("rejects missing or non-postgres URLs", () => {

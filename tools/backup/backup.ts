@@ -7,7 +7,9 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeF
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { Client, type ClientConfig } from "pg";
-import { KEYCHAIN, keychainPassword, productionHosts } from "../../scripts/lib/keychain";
+import { appendEvidence } from "../../scripts/lib/evidence";
+import { KEYCHAIN, assertProductionPrefix, keychainPassword } from "../../scripts/lib/keychain";
+import { loadProdEnv } from "../../scripts/lib/prod-env";
 import {
   BACKUP_DIR, EXCLUDED_DATA, KEEP, STALE_DAYS, type Manifest,
   fileVaultOn, gitCommit, libpqEnv, notify, sha256File, tool, toolVersion,
@@ -17,8 +19,8 @@ type Conn = { host: string; port: number; user: string; database: string; passwo
 
 function connection(target: string): Conn {
   if (target === "production") {
-    const h = productionHosts();
-    if (h.directHost.includes("-pooler")) throw new Error("Backups use the direct host, not the pooler.");
+    assertProductionPrefix();
+    const h = loadProdEnv();
     return { host: h.directHost, port: 5432, user: "gtm_backup", database: h.database, password: keychainPassword(KEYCHAIN.backup), tls: true };
   }
   if (target === "local") {
@@ -82,6 +84,7 @@ async function backup(target: string): Promise<void> {
   const config: ClientConfig = {
     host: c.host, port: c.port, user: c.user, database: c.database, password: c.password,
     ssl: c.tls ? { rejectUnauthorized: true, servername: c.host } : false,
+    enableChannelBinding: c.tls,
   };
   const client = new Client(config);
   await client.connect();
@@ -89,6 +92,7 @@ async function backup(target: string): Promise<void> {
     const exists = await client.query<{ ok: boolean }>("SELECT to_regnamespace('gtm') IS NOT NULL AS ok");
     if (!exists.rows[0]!.ok) {
       console.log("Schema gtm does not exist yet (before the first migration): nothing to back up, skipping.");
+      if (target === "production") appendEvidence("backup", "skipped: schema gtm does not exist yet");
       return;
     }
 
@@ -145,6 +149,9 @@ async function backup(target: string): Promise<void> {
     const manifestFile = path.join(BACKUP_DIR, `${base}.manifest.json`);
     writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
     prune();
+    if (target === "production") {
+      appendEvidence("backup", `ok ${manifest.file} sha256=${manifest.sha256} tables=${tables.length} migration=${manifest.latestMigration?.createdAt ?? "none"}`);
+    }
     console.log(`Backup written: ${dumpFile} (${Object.values(rowCounts).reduce((a, b) => a + b, 0)} rows in ${tables.length} tables)`);
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
