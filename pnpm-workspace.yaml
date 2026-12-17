@@ -3,3 +3,4 @@ allowBuilds:
   unrs-resolver: false
   esbuild: true
   "@embedded-postgres/darwin-arm64": true
+  "@embedded-postgres/linux-x64": false
