@@ -2,9 +2,10 @@
 // pure checks. Probes are injected so tests run against a throwaway keychain
 // and fake command output. No probe reads a secret value.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { type KeychainServices, SECURITY_BIN, keychainHas } from "../lib/keychain";
+import { type Decisions, readDecisions } from "../lib/decisions";
 import { type ProdEnv, loadProdEnv } from "../lib/prod-env";
 import {
   type Row,
@@ -15,7 +16,9 @@ import {
   checkPgDump,
   checkProdEnv,
   checkVercelCli,
+  checkEnvFiles,
   checkVercelEnv,
+  findEnvFiles,
   checkVercelLinked,
   parseVercelEnvList,
 } from "./checks";
@@ -33,6 +36,10 @@ export type DoctorProbes = {
   vercelProjectJson: () => string | null;
   /** `vercel env ls --json`; null when not logged in / not linked / failed. */
   vercelEnvJson: () => string | null;
+  /** Names of env files in the app directory (see findEnvFiles); never their contents. */
+  envFiles: () => string[];
+  /** ~/.config/gtm/decisions.json (throws when unreadable). */
+  decisions: () => Decisions;
 };
 
 export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row[] {
@@ -53,7 +60,22 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row
   rows.push(...checkKeychainItems(present, leftovers));
   rows.push(checkKeychainAcl(probes.keychainDump(), [services.admin, services.authSecret], [services.app, services.backup, services.cronSecret]));
 
+  let decisions: Decisions = {};
+  try {
+    decisions = probes.decisions();
+    const scope = decisions.integrationScope;
+    rows.push({
+      check: "Decision integration-scope (setup:decide)",
+      status: scope ? "PASS" : "TODO",
+      detail: scope ? `${scope.value} (${scope.decidedAt})` : "not recorded",
+      ...(scope ? {} : { fix: "pnpm setup:decide integration-scope <production-only|all-envs-accepted> (SETUP.md phase 0)" }),
+    });
+  } catch (err) {
+    rows.push({ check: "Decision integration-scope (setup:decide)", status: "FAIL", detail: err instanceof Error ? err.message : "unreadable" });
+  }
+
   rows.push(checkVercelCli(probes.vercelVersion(), VERCEL_CLI_VERSION));
+  rows.push(checkEnvFiles(probes.envFiles()));
   const linked = checkVercelLinked(probes.vercelProjectJson());
   rows.push(linked);
   if (linked.status === "PASS") {
@@ -62,7 +84,7 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row
       rows.push({ check: "Vercel environment variables", status: "TODO", detail: "vercel env ls failed", fix: "pnpm vercel login" });
     } else {
       try {
-        rows.push(...checkVercelEnv(parseVercelEnvList(json), PRODUCTION_VAR_NAMES));
+        rows.push(...checkVercelEnv(parseVercelEnvList(json), PRODUCTION_VAR_NAMES, decisions));
       } catch (err) {
         rows.push({ check: "Vercel environment variables", status: "TODO", detail: err instanceof Error ? err.message : "unreadable" });
       }
@@ -83,7 +105,7 @@ function out(cmd: string, args: string[], timeoutMs = 20_000): string | null {
 }
 
 /** Real probes. `keychain` (a keychain file) and `prodEnvFile` are injectable for tests. */
-export function realProbes(opts: { repoDir: string; keychain?: string; prodEnvFile?: string }): DoctorProbes {
+export function realProbes(opts: { repoDir: string; keychain?: string; prodEnvFile?: string; decisionsFile?: string }): DoctorProbes {
   const kc = opts.keychain ? [opts.keychain] : [];
   return {
     nodeVersion: process.version,
@@ -96,10 +118,21 @@ export function realProbes(opts: { repoDir: string; keychain?: string; prodEnvFi
       return null;
     },
     prodEnv: () => loadProdEnv(opts.prodEnvFile),
+    decisions: () => readDecisions(opts.decisionsFile),
     keychainHas: (service) => keychainHas(service, { keychain: opts.keychain }),
     // A timeout guards against a Keychain dialog: the ACL check is then skipped.
     keychainDump: () => out(SECURITY_BIN, ["dump-keychain", "-a", ...kc], 15_000),
     vercelVersion: () => out("pnpm", [...VERCEL_BASE, "--version"], 180_000),
+    envFiles: () => {
+      const list = (dir: string) => {
+        try {
+          return readdirSync(dir);
+        } catch {
+          return [];
+        }
+      };
+      return findEnvFiles(list(opts.repoDir), list(path.join(opts.repoDir, ".vercel")));
+    },
     vercelProjectJson: () => {
       const file = path.join(opts.repoDir, ".vercel", "project.json");
       return existsSync(file) ? readFileSync(file, "utf8") : null;

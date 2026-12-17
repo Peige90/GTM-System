@@ -14,7 +14,8 @@ function main() {
   const lines = formatRows(rows);
   const fails = rows.filter((r) => r.status === "FAIL").length;
   const todos = rows.filter((r) => r.status === "TODO").length;
-  lines.push(`doctor: ${rows.length - fails - todos} PASS, ${fails} FAIL, ${todos} TODO`);
+  const warns = rows.filter((r) => r.status === "WARN").length;
+  lines.push(`doctor: ${rows.length - fails - todos - warns} PASS, ${warns} WARN, ${fails} FAIL, ${todos} TODO`);
   for (const line of lines) console.log(line);
   console.log(`Saved to ${writeEvidence("doctor", lines)}`);
   process.exitCode = fails ? 1 : 0;

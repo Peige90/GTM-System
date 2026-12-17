@@ -2,7 +2,9 @@
 // output of a read-only command and returns a row. No I/O here, so every rule
 // is unit-tested. Rows never carry secret values.
 
-export type Status = "PASS" | "FAIL" | "TODO";
+import type { Decisions } from "../lib/decisions";
+
+export type Status = "PASS" | "WARN" | "FAIL" | "TODO";
 export type Row = { check: string; status: Status; detail?: string; fix?: string };
 
 const row = (check: string, status: Status, detail?: string, fix?: string): Row => ({
@@ -91,21 +93,48 @@ export function parseVercelEnvList(json: string): VercelEnvEntry[] {
 
 const DB_VAR = /^(DATABASE_URL.*|POSTGRES_.*|PG.*|NEON_.*)$/;
 
-/** Phase 0 and phase 5: no DB variable but APP_DATABASE_URL anywhere, nothing outside Production, the expected variables present. */
-export function checkVercelEnv(entries: VercelEnvEntry[], expected: readonly string[]): Row[] {
+const fmt = (e: VercelEnvEntry) => `${e.key} (${e.targets.join(",") || "?"})`;
+
+/**
+ * Neon integration variables (DATABASE_URL*, POSTGRES_*, PG*, NEON_*) under the
+ * 17/12 decision (integration stays connected, build plan §3.2):
+ *   in Production                 WARN, accepted 17/12;
+ *   in Preview/Development        FAIL while no integration-scope decision is recorded,
+ *                                 WARN when all-envs-accepted is recorded,
+ *                                 FAIL when production-only is recorded (not applied yet).
+ * Then: our own variables only in Production; the expected Production set present.
+ */
+export function checkVercelEnv(entries: VercelEnvEntry[], expected: readonly string[], decisions: Decisions = {}): Row[] {
   const rows: Row[] = [];
-  const stray = entries.filter((e) => DB_VAR.test(e.key)).map((e) => `${e.key} (${e.targets.join(",") || "?"})`);
+  const integration = entries.filter((e) => DB_VAR.test(e.key));
+  const inProduction = integration.filter((e) => e.targets.includes("production"));
   rows.push(
-    stray.length
-      ? row("Vercel: no DB variable except APP_DATABASE_URL (phase 0)", "FAIL", stray.join(", "),
-          "Disconnect the database from the Vercel project (Storage), or delete these variables in every environment.")
-      : row("Vercel: no DB variable except APP_DATABASE_URL (phase 0)", "PASS"),
+    inProduction.length
+      ? row("Vercel: Neon integration variables in Production", "WARN",
+          `${inProduction.map(fmt).join(", ")} — accepted 17/12 (integration kept connected; owner connection string is in the app's runtime env until the G-PII gate)`)
+      : row("Vercel: Neon integration variables in Production", "PASS", "none"),
   );
-  const outside = entries.filter((e) => e.targets.some((t) => t !== "production")).map((e) => `${e.key} (${e.targets.join(",")})`);
+
+  const elsewhere = integration.filter((e) => e.targets.some((t) => t !== "production"));
+  const scope = decisions.integrationScope;
+  const name = "Vercel: Neon integration variables outside Production";
+  if (!elsewhere.length) {
+    rows.push(row(name, "PASS", scope ? `none (decision: ${scope.value}, ${scope.decidedAt})` : "none"));
+  } else if (!scope) {
+    rows.push(row(name, "FAIL", elsewhere.map(fmt).join(", "),
+      "Decide: scope the integration to Production in Vercel and run pnpm setup:decide integration-scope production-only, or pnpm setup:decide integration-scope all-envs-accepted."));
+  } else if (scope.value === "all-envs-accepted") {
+    rows.push(row(name, "WARN", `${elsewhere.map(fmt).join(", ")} — accepted by decision all-envs-accepted (${scope.decidedAt})`));
+  } else {
+    rows.push(row(name, "FAIL", `${elsewhere.map(fmt).join(", ")} — decision production-only (${scope.decidedAt}) not applied`,
+      "Vercel > Storage > database > Projects > the GTM project: environments Production only."));
+  }
+
+  const outside = entries.filter((e) => !DB_VAR.test(e.key) && e.targets.some((t) => t !== "production")).map(fmt);
   rows.push(
     outside.length
-      ? row("Vercel: variables only in Production", "FAIL", outside.join(", "), "Delete these from Preview/Development in the Vercel dashboard.")
-      : row("Vercel: variables only in Production", "PASS"),
+      ? row("Vercel: app variables only in Production", "FAIL", outside.join(", "), "Delete these from Preview/Development in the Vercel dashboard.")
+      : row("Vercel: app variables only in Production", "PASS"),
   );
   const present = new Set(entries.filter((e) => e.targets.includes("production")).map((e) => e.key));
   const missing = expected.filter((k) => !present.has(k));
@@ -115,6 +144,25 @@ export function checkVercelEnv(entries: VercelEnvEntry[], expected: readonly str
       : row("Vercel: Production variables set (phase 5)", "PASS"),
   );
   return rows;
+}
+
+/**
+ * Env files the Vercel CLI (`env pull`, `pull`, `build`, `dev`, or `link` when its pull prompt
+ * is answered Yes) writes: `.env`, `.env*.local` at the app root, `.env*` under `.vercel/`.
+ * Takes directory listings (names only); contents are never read.
+ */
+export function findEnvFiles(rootNames: string[], vercelDirNames: string[]): string[] {
+  const root = rootNames.filter((n) => n === ".env" || /^\.env(\..+)?\.local$/.test(n));
+  const vercel = vercelDirNames.filter((n) => n.startsWith(".env")).map((n) => `.vercel/${n}`);
+  return [...root, ...vercel].sort();
+}
+
+export function checkEnvFiles(found: string[]): Row {
+  const name = "No env files written by the Vercel CLI (.env, .env*.local, .vercel/.env*)";
+  return found.length
+    ? row(name, "FAIL", found.join(", "),
+        "Delete these files now (they may hold the owner connection string). Never run vercel env pull / pull / build / dev; answer No to the pull prompt of vercel link.")
+    : row(name, "PASS");
 }
 
 export function checkKeychainItems(present: Record<string, boolean>, leftovers: string[]): Row[] {

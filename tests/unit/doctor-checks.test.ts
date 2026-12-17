@@ -1,7 +1,9 @@
 // Unit tests for the pure doctor checks and runDoctor over fake probes.
 import { describe, expect, it } from "vitest";
 import {
+  checkEnvFiles,
   checkFileVault,
+  findEnvFiles,
   checkKeychainAcl,
   checkNode,
   checkPgDump,
@@ -48,22 +50,59 @@ describe("doctor checks", () => {
     expect(checkVercelLinked("{").status).toBe("FAIL");
   });
 
-  it("vercel env ls: stray DB variables and Preview/Development variables fail; values are dropped", () => {
-    const json = JSON.stringify({
-      envs: [
-        { key: "APP_DATABASE_URL", value: "postgres://gtm_app:VALUEMARK@h/db", target: ["production"], type: "encrypted" },
-        { key: "DATABASE_URL", value: "VALUEMARK", target: ["production", "preview", "development"] },
-        { key: "PGPASSWORD", value: "VALUEMARK", target: "preview" },
-        { key: "POSTGRES_PRISMA_URL", target: ["development"] },
-      ],
-    });
-    const entries = parseVercelEnvList(`Vercel CLI 69.2.0\n${json}`);
+  const MIXED = JSON.stringify({
+    envs: [
+      { key: "APP_DATABASE_URL", value: "postgres://gtm_app:VALUEMARK@h/db", target: ["production"], type: "encrypted" },
+      { key: "DATABASE_URL", value: "VALUEMARK", target: ["production", "preview", "development"] },
+      { key: "PGPASSWORD", value: "VALUEMARK", target: "preview" },
+      { key: "POSTGRES_PRISMA_URL", target: ["development"] },
+    ],
+  });
+  const PROD_ONLY_INTEGRATION = [...ALL_PROD, { key: "DATABASE_URL", targets: ["production"] }, { key: "PGPASSWORD", targets: ["production"] }];
+  const integrationRows = (rows: ReturnType<typeof checkVercelEnv>) => rows.slice(0, 2).map((r) => r.status);
+  const decided = (value: "production-only" | "all-envs-accepted") => ({ integrationScope: { value, decidedAt: "2026-12-17T10:00:00.000Z" } });
+
+  it("integration variables only in Production: WARN accepted 17/12, whatever the decision", () => {
+    for (const d of [{}, decided("production-only"), decided("all-envs-accepted")]) {
+      const rows = checkVercelEnv(PROD_ONLY_INTEGRATION, PRODUCTION_VAR_NAMES, d);
+      expect(integrationRows(rows)).toEqual(["WARN", "PASS"]);
+      expect(rows[0]!.detail).toMatch(/accepted 17\/12/);
+      expect(rows[0]!.detail).not.toMatch(/APP_DATABASE_URL/);
+      expect(rows.filter((r) => r.status === "FAIL")).toEqual([]);
+    }
+  });
+
+  it("integration variables in Preview/Development with no decision recorded: FAIL; values are dropped", () => {
+    const entries = parseVercelEnvList(`Vercel CLI 69.2.0\n${MIXED}`);
     expect(JSON.stringify(entries)).not.toContain("VALUEMARK");
     const rows = checkVercelEnv(entries, PRODUCTION_VAR_NAMES);
-    expect(rows.map((r) => r.status)).toEqual(["FAIL", "FAIL", "TODO"]);
-    expect(rows[0]!.detail).toMatch(/DATABASE_URL.*PGPASSWORD.*POSTGRES_PRISMA_URL/);
-    expect(rows[0]!.detail).not.toMatch(/APP_DATABASE_URL/);
+    expect(rows.map((r) => r.status)).toEqual(["WARN", "FAIL", "PASS", "TODO"]);
+    expect(rows[1]!.detail).toMatch(/DATABASE_URL.*PGPASSWORD.*POSTGRES_PRISMA_URL/);
+    expect(rows[1]!.fix).toMatch(/setup:decide integration-scope/);
     expect(JSON.stringify(rows)).not.toContain("VALUEMARK");
+  });
+
+  it("integration variables in Preview/Development with all-envs-accepted: WARN citing the decision", () => {
+    const rows = checkVercelEnv(parseVercelEnvList(MIXED), PRODUCTION_VAR_NAMES, decided("all-envs-accepted"));
+    expect(integrationRows(rows)).toEqual(["WARN", "WARN"]);
+    expect(rows[1]!.detail).toMatch(/all-envs-accepted \(2026-12-17T10:00:00\.000Z\)/);
+  });
+
+  it("integration variables in Preview/Development with production-only recorded: FAIL, decision not applied", () => {
+    const rows = checkVercelEnv(parseVercelEnvList(MIXED), PRODUCTION_VAR_NAMES, decided("production-only"));
+    expect(integrationRows(rows)).toEqual(["WARN", "FAIL"]);
+    expect(rows[1]!.detail).toMatch(/production-only \(2026-12-17T10:00:00\.000Z\) not applied/);
+  });
+
+  it("no integration variables at all: PASS, mentioning a recorded decision", () => {
+    const rows = checkVercelEnv(ALL_PROD, PRODUCTION_VAR_NAMES, decided("production-only"));
+    expect(integrationRows(rows)).toEqual(["PASS", "PASS"]);
+    expect(rows[1]!.detail).toMatch(/production-only/);
+  });
+
+  it("app variables outside Production still FAIL", () => {
+    const rows = checkVercelEnv([...ALL_PROD, { key: "CRON_SECRET", targets: ["preview"] }], PRODUCTION_VAR_NAMES, decided("all-envs-accepted"));
+    expect(rows.find((r) => r.check === "Vercel: app variables only in Production")).toMatchObject({ status: "FAIL", detail: "CRON_SECRET (preview)" });
   });
 
   it("vercel env ls: the expected Production set passes; an array shape parses too", () => {
@@ -130,6 +169,25 @@ ${decryptApps}
     expect(checkKeychainAcl(null, [], []).status).toBe("TODO");
   });
 
+  it("env files written by the Vercel CLI: names only, FAIL when present", () => {
+    const found = findEnvFiles(
+      [".env", ".env.local", ".env.development.local", ".env.production.local", ".env.example", ".envrc", "package.json", ".vercel"],
+      [".env.production.local", ".env.preview.local", "project.json", "README.txt"],
+    );
+    expect(found).toEqual([
+      ".env",
+      ".env.development.local",
+      ".env.local",
+      ".env.production.local",
+      ".vercel/.env.preview.local",
+      ".vercel/.env.production.local",
+    ]);
+    const r = checkEnvFiles(found);
+    expect(r.status).toBe("FAIL");
+    expect(r.detail).toBe(found.join(", "));
+    expect(checkEnvFiles(findEnvFiles(["package.json", ".env.example"], ["project.json"])).status).toBe("PASS");
+  });
+
   it("prod.env: missing is TODO, invalid is FAIL", () => {
     expect(checkProdEnv(null).status).toBe("PASS");
     expect(checkProdEnv("/x/prod.env not found. Create it").status).toBe("TODO");
@@ -149,6 +207,8 @@ describe("runDoctor over fake probes", () => {
     vercelVersion: () => VERCEL_CLI_VERSION,
     vercelProjectJson: () => '{"projectId":"p","orgId":"o"}',
     vercelEnvJson: () => JSON.stringify(ALL_PROD.map((e) => ({ key: e.key, target: e.targets }))),
+    decisions: () => ({ integrationScope: { value: "production-only", decidedAt: "2026-12-17T10:00:00.000Z" } }),
+    envFiles: () => [],
   };
 
   it("a finished setup has no FAIL", () => {
@@ -175,7 +235,7 @@ describe("runDoctor over fake probes", () => {
     expect(formatRows(rows).join("\n")).toMatch(/fix: pnpm setup:keychain/);
   });
 
-  it("flags an unfinished rotation and stray Vercel DB variables", () => {
+  it("flags an unfinished rotation; integration variables in Production only WARN", () => {
     const rows = runDoctor(
       {
         ...base,
@@ -183,9 +243,31 @@ describe("runDoctor over fake probes", () => {
       },
       services,
     );
-    expect(rows.filter((r) => r.status === "FAIL").map((r) => r.check)).toEqual([
-      "Keychain: no unfinished rotation",
-      "Vercel: no DB variable except APP_DATABASE_URL (phase 0)",
+    expect(rows.filter((r) => r.status === "FAIL").map((r) => r.check)).toEqual(["Keychain: no unfinished rotation"]);
+    expect(rows.find((r) => r.check === "Vercel: Neon integration variables in Production")!.status).toBe("WARN");
+  });
+
+  it("an env file pulled by the Vercel CLI makes the doctor FAIL", () => {
+    const rows = runDoctor({ ...base, keychainHas: (s) => !s.endsWith(".next"), envFiles: () => [".env.local"] }, services);
+    expect(rows.filter((r) => r.status === "FAIL").map((r) => [r.check, r.detail])).toEqual([
+      ["No env files written by the Vercel CLI (.env, .env*.local, .vercel/.env*)", ".env.local"],
     ]);
+  });
+
+  it("decision probe: recorded PASS, missing TODO, unreadable FAIL; the env check uses it", () => {
+    const mixed = () => JSON.stringify([...ALL_PROD, { key: "PGHOST", targets: ["preview"] }].map((e) => ({ key: e.key, target: e.targets })));
+    const ok = (s: string) => !s.endsWith(".next");
+    const find = (rows: ReturnType<typeof runDoctor>, name: string) => rows.find((r) => r.check === name)!;
+    const none = runDoctor({ ...base, keychainHas: ok, decisions: () => ({}), vercelEnvJson: mixed }, services);
+    expect(find(none, "Decision integration-scope (setup:decide)").status).toBe("TODO");
+    expect(find(none, "Vercel: Neon integration variables outside Production").status).toBe("FAIL");
+    const accepted = runDoctor(
+      { ...base, keychainHas: ok, decisions: () => ({ integrationScope: { value: "all-envs-accepted", decidedAt: "2026-12-17T10:00:00.000Z" } }), vercelEnvJson: mixed },
+      services,
+    );
+    expect(find(accepted, "Decision integration-scope (setup:decide)").status).toBe("PASS");
+    expect(find(accepted, "Vercel: Neon integration variables outside Production").status).toBe("WARN");
+    const broken = runDoctor({ ...base, keychainHas: ok, decisions: () => { throw new Error("decisions.json must have mode 600."); } }, services);
+    expect(find(broken, "Decision integration-scope (setup:decide)")).toMatchObject({ status: "FAIL", detail: "decisions.json must have mode 600." });
   });
 });

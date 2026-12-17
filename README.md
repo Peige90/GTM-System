@@ -45,6 +45,14 @@ Commands:
 ## Production from the Mac (M0.10–M0.12)
 
 First-time setup is a step-by-step runbook in Vietnamese: **[SETUP.md](SETUP.md)** (phases 0–8).
+Operations after bootstrap (restore runbook, Attack Mode, weekly CU-hour check, Instant Rollback, push rules):
+**[docs/operations.md](docs/operations.md)**.
+
+User decisions of 17/12: the Neon integration stays connected to the Vercel project and the leaked `neondb_owner`
+password is not reset; the owner connection string therefore sits in the app's runtime env until the G-PII gate
+(before real customer data). Never run `vercel env pull`, `vercel pull`, `vercel build` or `vercel dev`, and answer
+No when `vercel link` offers to pull variables into `.env.local` (all of these can write that connection string
+to disk; the doctor FAILs when `.env`, `.env*.local` or `.vercel/.env*` exists).
 
 Non-secret coordinates live in `~/.config/gtm/prod.env` (mode 600; `GTM_PROD_POOLER_HOST`, `GTM_PROD_DIRECT_HOST`,
 `GTM_PROD_DATABASE`, `GTM_PROD_OWNER_ROLE`, `GTM_PROD_URL`, `GTM_PROD_PG_MAJOR`), read by one loader
@@ -53,10 +61,15 @@ Non-secret coordinates live in `~/.config/gtm/prod.env` (mode 600; `GTM_PROD_POO
 Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refuses a non-default
 `GTM_KEYCHAIN_PREFIX`; write commands ask you to retype the database name (no bypass flag).
 
-- `pnpm setup:doctor` — read-only PASS/FAIL/TODO of everything checkable from the Mac (FileVault, `pg_dump`,
-  prod.env, Keychain items and ACLs, Vercel CLI/link/variables). Never prints a secret.
+- `pnpm setup:doctor` — read-only PASS/WARN/FAIL/TODO of everything checkable from the Mac (FileVault, `pg_dump`,
+  prod.env, Keychain items and ACLs, Vercel CLI/link/variables, recorded decisions). Never prints a secret.
+  Neon integration variables: WARN in Production (accepted 17/12); in Preview/Development FAIL until a decision is
+  recorded, WARN under `all-envs-accepted`, FAIL under `production-only` while they remain.
+- `pnpm setup:decide integration-scope <production-only|all-envs-accepted>` — records the choice with a timestamp in
+  `~/.config/gtm/decisions.json` (mode 600; `GTM_DECISIONS_FILE` overrides the path for tests).
 - `pnpm setup:keychain` — creates missing random secrets straight into Keychain (never overwrites) and stores the
-  new owner password from the clipboard, then clears the clipboard. Writes go through `security -i` on stdin.
+  owner password (copied from the Vercel integration variable `PGPASSWORD`) from the clipboard, then clears it.
+  Writes go through `security -i` on stdin.
 - `pnpm setup:roles --target production [--rotate gtm_app|gtm_backup [--resume]]` — creates `gtm_app` /
   `gtm_backup` by SQL over TLS with the Keychain passwords; rotation is crash-safe via `<service>.next`.
 - `pnpm setup:vercel-env --target production [--direct]` — retype the database name, then pushes the Production
@@ -66,6 +79,11 @@ Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refus
 - `pnpm check:db [--target production] [--roles-only | --cron | --hmac-canary <email>]` — P-6, read-only.
 - `pnpm create-admin --target production`, `pnpm unlock-user [--target production] <email>` — HMAC key from
   Keychain `gtm-auth-secret`; unlock-user clears every failure scope of the email (warns when 0 rows).
+- `pnpm restore:business-sql` — prints the explicit, CASCADE-free `TRUNCATE` and the `pg_restore --table` arguments for
+  a business-data restore, from `src/server/db/table-groups.ts` (every gtm table must be classified; unit-tested).
+- `pnpm post-rebuild --target <production|local> --keep <admin email>` — after rebuilding the database from a backup:
+  refuses unless the email is an approved admin; in one transaction disables and bans every other account (other
+  admins too), revokes their sessions, writes `user_audit`, and raises `app_meta.data_version`.
 - `pnpm gate:pooler-lock --target production` — gate M0.11, once, before any customer data: TLS checks and
   proof that `pg_advisory_xact_lock` serialises writers through the pooler. Log in `~/GTM-evidence/`.
 - `tools/backup/Backup_GTM.command` — refuses to run with FileVault off; one REPEATABLE READ snapshot for the

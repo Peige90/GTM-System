@@ -1,4 +1,4 @@
-// Core of `pnpm setup:keychain` (setup plan §3.2 phase 4), separate from the
+// Core of `pnpm setup:keychain` (setup plan §3.2 phase 4, build plan §3.1), separate from the
 // terminal and the clipboard so it is tested against a throwaway keychain.
 // Never overwrites an existing item (re-running changes no secret in use).
 import type { KeychainServices } from "../lib/keychain";
@@ -50,11 +50,16 @@ export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSe
     log(`${services.admin}: already present, left unchanged`);
     return result;
   }
-  const reset = await deps.ask(
-    "Phase 0 first: did you disconnect the database from Vercel and THEN reset the neondb_owner password in the Neon console? Type yes: ",
+  // User decision 17/12: the Neon integration stays connected and the owner password is not reset,
+  // so its source is the Vercel integration variable (never `vercel env pull`, never the chat).
+  log(
+    [
+      `${services.admin} is missing. Per the 17/12 decision the owner password comes from the Vercel integration variables:`,
+      "  Vercel > project > Settings > Environment Variables > PGPASSWORD (or the password part of DATABASE_URL_UNPOOLED) > Reveal,",
+      "  then copy ONLY the password (npg_...). It is read from the clipboard once and the clipboard is cleared.",
+    ].join("\n"),
   );
-  if (reset.trim().toLowerCase() !== "yes") throw new Error("Do phase 0 first (SETUP.md). The owner password was not stored.");
-  await deps.ask("Copy the NEW neondb_owner password from the Neon console, then press Enter here: ");
+  await deps.ask("Copy just the password, then press Enter here (Ctrl-C to stop): ");
   let value: string;
   try {
     value = (await deps.readClipboard()).replace(/[\r\n]+$/, "").trim();
@@ -64,7 +69,7 @@ export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSe
   if (!OWNER_PASSWORD_RE.test(value)) {
     throw new Error(
       "The clipboard does not look like a Neon role password (12-128 letters, digits or _). " +
-        "Nothing stored; the clipboard was cleared. Copy the password again from the Neon console and rerun.",
+        "Nothing stored; the clipboard was cleared. Copy only the password from the Vercel variable PGPASSWORD and rerun.",
     );
   }
   await store.add(services.admin, value, { askOnRead: true });

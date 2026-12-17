@@ -8,25 +8,30 @@ Nguyên tắc chung (áp cho mọi phase):
 - **Không bao giờ** dán mật khẩu/secret vào chat, terminal, file `.env`, ghi chú, SQL editor hay issue. Secret được sinh thẳng vào Keychain và chỉ đi ra qua stdin của tiến trình con hoặc kết nối TLS.
 - Mọi thao tác tài khoản trên web (tạo/đổi mật khẩu, MFA, nối/gỡ tích hợp, xoá biến) là **bạn** làm.
 - Khi macOS hỏi quyền đọc Keychain cho `gtm-admin` hoặc `gtm-auth-secret`: chỉ bấm **Allow**. **Không bấm "Always Allow"** (bấm là `security` được tin vĩnh viễn, mất lớp bảo vệ; doctor sẽ báo FAIL).
-- Lệnh ghi vào production (`db:migrate:prod`, `setup:roles`, `create-admin`, `unlock-user`) hỏi bạn **gõ lại tên database** (`neondb`). Không có cờ bỏ qua.
+- Lệnh ghi vào production (`db:migrate:prod`, `setup:roles`, `setup:vercel-env`, `create-admin`, `unlock-user`, `post-rebuild`) hỏi bạn **gõ lại tên database** (`neondb`). Không có cờ bỏ qua.
 - Push lên `main` = deploy production. Chỉ push khi bạn chủ động muốn.
-- Chạy `pnpm setup:doctor` bất cứ lúc nào: chỉ đọc, in PASS / FAIL / TODO kèm cách sửa, không in secret.
+- Chạy `pnpm setup:doctor` bất cứ lúc nào: chỉ đọc, in PASS / WARN / FAIL / TODO kèm cách sửa, không in secret. WARN = rủi ro bạn đã chấp nhận, không chặn.
+- Vận hành sau khi chạy thật (khôi phục, Attack Mode, CU-hour, rollback, quy tắc push): [docs/operations.md](docs/operations.md).
 
 Vùng: database Neon ở **us-east-2 (Ohio)**, function Vercel ở **`cle1` (Cleveland)** cùng vùng (`vercel.json`). Dữ liệu khách hàng nằm ở Mỹ; mỗi request từ Việt Nam chậm thêm khoảng 200–250 ms.
 
 ---
 
-## Phase 0 — Khẩn (làm trước mọi thứ)
+## Phase 0 — Hiện trạng theo quyết định 17/12 và phạm vi tích hợp
 
-Mật khẩu role chủ `neondb_owner` đã bị dán vào chat ⇒ coi là đã lộ. Nó còn nằm trong **bản ghi (transcript) của cuộc chat** đó, nên chỉ đổi mật khẩu mới vô hiệu hoá được nó.
+Quyết định của bạn ngày 17/12 (đã ghi vào plan): (1) tích hợp Neon **vẫn nối** với project Vercel; (2) hiện **không có branch con** nào trong Neon; (3) mật khẩu `neondb_owner` **không reset**.
 
-1. **Gỡ nối database khỏi project Vercel** — *ở đâu:* Vercel → Storage → database GTM → tab Projects → **Disconnect** project.
-   Nếu không gỡ được: Vercel → Project → Settings → Environment Variables → xoá **mọi** biến `DATABASE_URL*`, `POSTGRES_*`, `PG*` (và `NEON_*` nếu có) ở **cả ba** môi trường Production, Preview, Development.
-2. **Xoá mọi branch con** của project Neon (Neon console → Branches): chỉ giữ branch chính (`main`/production). Branch con (kể cả branch preview do tích hợp tạo) giữ **bản sao riêng của các role, với mật khẩu cũ đã lộ**; reset trên branch chính không đổi mật khẩu trên branch con.
-3. **Sau đó** mới reset mật khẩu `neondb_owner` — *ở đâu:* Neon console (mở từ Vercel Storage → Open in Neon) → Roles → `neondb_owner` → Reset password. Neon hiện mật khẩu mới **một lần**: **chưa copy vội**, để đó tới phase 4 (hoặc reset lại lúc phase 4).
-4. **Xác nhận reset đã xảy ra thật:** trong Neon console, mục Roles của branch chính phải ghi thời điểm đổi mật khẩu vừa rồi (hoặc reset thêm một lần nữa cho chắc). `pnpm setup:keychain` sẽ hỏi bạn gõ `yes` để xác nhận điều này; đừng gõ nếu chưa chắc. Sau phase 4, `check:db` đăng nhập bằng mật khẩu trong Keychain: chạy được tức là Keychain giữ mật khẩu **mới**.
-- **Kiểm:** sau phase 1, `pnpm setup:doctor` dòng "Vercel: no DB variable except APP_DATABASE_URL" là PASS; Neon console chỉ còn branch chính.
-- **Cấm:** làm ngược thứ tự (reset trước, gỡ nối sau): tích hợp còn nối có thể đẩy mật khẩu mới vào lại Vercel.
+**Rủi ro còn lại (nói một lần, rõ ràng):** mật khẩu `neondb_owner` đã bị dán vào chat ngày 17/12 và **chưa đổi**, nên vẫn dùng được với bất kỳ ai có bản ghi cuộc chat đó; và chuỗi kết nối của role chủ (biến tích hợp `DATABASE_URL*`, `POSTGRES_*`, `PG*`) nằm trong **môi trường chạy của app** trên Vercel, nên lớp bảo vệ "app chỉ dùng `gtm_app`" mất tác dụng nếu env bị lộ hoặc có dependency độc. Chấp nhận được khi chưa có dữ liệu khách hàng. **Trước khi nạp dữ liệu thật** có cổng **G-PII** (trước M7.4): lệnh xác nhận in lại rủi ro này và bạn chọn `RESET-DONE`, `SCOPED` hoặc `ACCEPT-RISK`, kèm `check:db --pre-pii`.
+
+1. **Giới hạn tích hợp chỉ ở Production (khuyến nghị):** Vercel → Storage → database GTM → tab Projects → project GTM → chỉnh environments chỉ còn **Production** (giữ nối, đúng quyết định 17/12). Rồi ghi lựa chọn:
+   - Đã giới hạn: `pnpm setup:decide integration-scope production-only`
+   - Giữ ở mọi môi trường và chấp nhận: `pnpm setup:decide integration-scope all-envs-accepted`
+   Lựa chọn lưu ở `~/.config/gtm/decisions.json` (quyền 600, kèm thời điểm). Đổi ý thì chạy lại lệnh.
+2. **Branch con:** hiện không có — đây là **hiện trạng**, không phải lệnh cấm. Diễn tập branch con ở M7.3 vẫn làm (tạo rồi xoá ngay). Nếu sau này có branch con ngoài diễn tập, xoá nó: branch con giữ bản sao riêng của các role.
+- **Kiểm (sau phase 1, khi CLI đã link):** `pnpm setup:doctor`:
+  - "Neon integration variables in Production" = **WARN** (đã chấp nhận 17/12) — bình thường.
+  - "Neon integration variables outside Production": **FAIL** khi chưa ghi lựa chọn; **WARN** nếu đã chọn `all-envs-accepted`; **FAIL** nếu đã chọn `production-only` mà biến vẫn còn ở Preview/Development (chưa áp trong Vercel); PASS khi không còn biến nào ngoài Production.
+- **Cấm:** **không bao giờ chạy `vercel env pull`**, `vercel pull`, `vercel build` hay `vercel dev` (kể cả qua `pnpm vercel …`), và trả lời **No** khi `vercel link` hỏi kéo biến về `.env.local`: các lệnh này ghi chuỗi kết nối của role chủ ra file trên ổ đĩa. Không dán mật khẩu role chủ vào chat lần nữa.
 
 ## Phase 1 — Mac
 
@@ -38,9 +43,10 @@ Mật khẩu role chủ `neondb_owner` đã bị dán vào chat ⇒ coi là đã
 | U6: công cụ Postgres | `brew install libpq postgresql@17` (major ≥ bản của Neon, ghi ở phase 2) | doctor: `pg_dump … major >= GTM_PROD_PG_MAJOR` PASS |
 | Cài Vercel CLI bản pin (thư mục riêng, có lockfile) | `pnpm vercel:install` | — |
 | Đăng nhập Vercel CLI | `pnpm vercel login` | — |
-| Nối thư mục với project | `pnpm vercel link` → chọn **đúng** project GTM (tạo `.vercel/`, đã gitignore) | doctor: `Vercel CLI 69.2.0` và `Vercel project linked` PASS |
+| Nối thư mục với project | `pnpm vercel link` (**không** thêm `--yes`) → chọn **đúng** project GTM (tạo `.vercel/`, đã gitignore). Cuối cùng CLI 69.2.0 hỏi *"Pull development environment variables into .env.local?"* với mặc định **Yes**: gõ **`n`** rồi Enter (Enter trống = Yes = kéo biến về đĩa; `--yes` thì kéo luôn không hỏi) | doctor: `Vercel CLI 69.2.0`, `Vercel project linked` và `No env files written by the Vercel CLI` PASS |
 
 - **Cấm:** cài `vercel` global hay thêm vào `package.json` của app; chỉ dùng `pnpm vercel …` (bản pin `69.2.0` trong `tools/vercel-cli/`). Xong setup có thể `pnpm vercel logout`.
+- **Cấm:** `vercel env pull`, `vercel pull`, `vercel build`, `vercel dev` (kể cả qua `pnpm vercel …`): cả bốn có thể ghi biến môi trường — gồm chuỗi kết nối role chủ của tích hợp Neon — ra file trên đĩa (`.env.local`, `.vercel/.env.*.local`). Lỡ chạy: xoá ngay các file đó; doctor FAIL khi thấy chúng.
 
 ## Phase 2 — Neon console + `prod.env`
 
@@ -91,13 +97,13 @@ Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings �
 
 1. `pnpm setup:keychain`
    - Sinh thẳng vào Keychain (bỏ qua item đã có, **không bao giờ ghi đè**): `gtm-app`, `gtm-backup`, `gtm-cron-secret`, `gtm-auth-secret` (ACL hỏi mỗi lần đọc).
-   - Hỏi bạn xác nhận đã làm phase 0 (gõ `yes`), rồi bảo bạn **copy mật khẩu mới** của `neondb_owner` từ Neon console và nhấn Enter ⇒ script đọc clipboard, lưu `gtm-admin` (ACL hỏi mỗi lần đọc), **xoá clipboard**. Neon console là nơi duy nhất mật khẩu đó hiện ra.
+   - Mật khẩu `neondb_owner` (theo quyết định 17/12: không reset) lấy từ **biến tích hợp trên Vercel**: Vercel → project GTM → Settings → Environment Variables → `PGPASSWORD` (hoặc phần mật khẩu trong `DATABASE_URL_UNPOOLED`, giữa `neondb_owner:` và `@`) → **Reveal** → copy **chỉ mật khẩu**. Script giải thích nguồn này một lần, bạn nhấn Enter ⇒ script đọc clipboard, lưu `gtm-admin` (ACL hỏi mỗi lần đọc), **xoá clipboard**. Không có câu hỏi "đã reset chưa".
    - Clipboard phải **chỉ** chứa mật khẩu: 12–128 ký tự chữ, số hoặc `_` (dạng `npg_…`). Khác dạng đó (có khoảng trắng, ký tự khác, cả câu) ⇒ script từ chối, không lưu gì, vẫn xoá clipboard; copy lại cho đúng rồi chạy lại.
 2. `pnpm setup:roles --target production` → gõ lại `neondb`.
    - Đăng nhập `neondb_owner` qua host **direct**, TLS verify-full; tạo `gtm_app`, `gtm_backup` **bằng SQL** (nên không vào `neon_superuser`) với mật khẩu lấy từ Keychain; đăng nhập thử từng role; dọn `pg_stat_statements` nếu có câu `CREATE ROLE … PASSWORD` (không đủ quyền thì in cảnh báo và hướng dẫn, không dừng).
    - **Rủi ro còn lại:** `CREATE/ALTER ROLE` không nhận tham số bind, nên mật khẩu nằm trong text câu lệnh (gửi qua TLS, không bao giờ in ra). Neon không nhận hash SCRAM dựng sẵn, nên không tránh được. Script kiểm `pg_roles` ngay trước mỗi câu để các lỗi đoán trước được (role đã có / chưa có) không xảy ra; nhưng nếu câu lệnh **vẫn lỗi** trên server, text của nó (kèm mật khẩu) có thể nằm trong log server của Neon hoặc `pg_stat_statements`. Khi đó: chạy `pnpm setup:roles --target production --rotate <role>` để đổi sang mật khẩu mới (câu `ALTER` thành công không để lại bản lỗi).
 - **Kiểm:** `pnpm check:db --target production --roles-only` PASS: hai role tồn tại, đăng nhập được bằng mật khẩu Keychain, không `neon_superuser`/`SUPERUSER`/`CREATEROLE`/`CREATEDB`, không có role `authenticated`/`anonymous`.
-- **Cấm:** tạo role trong Neon console/API/CLI (role đó thành thành viên `neon_superuser`); gõ mật khẩu role vào SQL editor.
+- **Cấm:** tạo role trong Neon console/API/CLI (role đó thành thành viên `neon_superuser`); gõ mật khẩu role vào SQL editor; `vercel env pull` để lấy mật khẩu (ghi chuỗi role chủ ra `.env.local`).
 
 Đổi mật khẩu role về sau: `pnpm setup:roles --target production --rotate gtm_app` (hoặc `gtm_backup`). Thứ tự an toàn: mật khẩu mới vào item tạm `gtm-app.next` → `ALTER ROLE` → đăng nhập thử → thay item chính, xoá item tạm. Lỗi giữa chừng: chạy lại với `--rotate gtm_app --resume`. `--rotate` không kèm `--resume` bị từ chối khi còn item `.next`. **Rotate `gtm_app` làm app ngừng chạy** cho tới khi chạy `pnpm setup:vercel-env --target production` và redeploy (phase 5, 7).
 
@@ -114,7 +120,7 @@ Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings �
 | `APP_TIMEZONE` | `Asia/Ho_Chi_Minh` | config |
 | `ENABLE_EXPERIMENTAL_COREPACK` | `1` (để Vercel dùng đúng `pnpm@12` ghi trong `packageManager`) | config |
 
-- **Kiểm:** cuối lệnh in kết quả `vercel env ls`; doctor: "variables only in Production" và "Production variables set" PASS, không biến DB nào khác.
+- **Kiểm:** cuối lệnh in kết quả `vercel env ls`; doctor: "app variables only in Production" và "Production variables set" PASS. Biến tích hợp Neon được chấm theo phase 0 (WARN ở Production là bình thường).
 - **Dự phòng** nếu CLI lỗi: nhập tay trong dashboard Vercel (Settings → Environment Variables, chỉ Production), không để ký tự xuống dòng ở cuối. Cách này **làm lộ secret**: bạn phải mở Keychain Access, bấm "Show password" (secret hiện trên màn hình) và copy qua clipboard. Làm với Handoff và trình quản lý clipboard đang tắt; xong thì **xoá clipboard** (`pbcopy </dev/null`). `APP_DATABASE_URL` phải đúng dạng `postgresql://gtm_app:<mật khẩu>@<host pooled>/neondb?channel_binding=require`.
 - **Cấm:** đặt biến ở Preview/Development; dán secret vào chat hay file.
 

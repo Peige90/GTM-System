@@ -42,7 +42,7 @@ describe("setup:doctor (S-1)", () => {
     chmodSync(prodEnv, 0o600);
 
     // Real probes for the Keychain, prod.env and FileVault; no network calls to Vercel in tests.
-    const probes = { ...realProbes({ repoDir: dir, keychain: kc.file, prodEnvFile: prodEnv }), vercelVersion: () => null };
+    const probes = { ...realProbes({ repoDir: dir, keychain: kc.file, prodEnvFile: prodEnv, decisionsFile: path.join(dir, "decisions.json") }), vercelVersion: () => null };
     const rows = runDoctor(probes, services);
     const text = formatRows(rows).join("\n");
     for (const m of markers) expect(text).not.toContain(m);

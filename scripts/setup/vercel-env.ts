@@ -7,6 +7,7 @@
 // Values go through stdin only. Needs --target production and you retype the
 // database name (GTM_PROD_DATABASE) first. Redeploy production afterwards (phase 7).
 import { KEYCHAIN, assertProductionPrefix, keychainPassword } from "../lib/keychain";
+import { readDecisions } from "../lib/decisions";
 import { loadProdEnv } from "../lib/prod-env";
 import { confirmDatabase } from "../lib/prompt";
 import { readTargetFlag } from "../lib/target-db";
@@ -35,10 +36,10 @@ async function main() {
     console.log(`${v.name}: set in Production (${v.type})`);
   }
   if (direct) console.log("APP_DATABASE_URL now uses the DIRECT host (gate fallback, plan §3.2).");
-  const rows = checkVercelEnv(parseVercelEnvList(await listVercelEnv()), PRODUCTION_VAR_NAMES);
+  const rows = checkVercelEnv(parseVercelEnvList(await listVercelEnv()), PRODUCTION_VAR_NAMES, readDecisions());
   for (const line of formatRows(rows)) console.log(line);
   console.log("Next: redeploy production in the Vercel dashboard (Deployments > ... > Redeploy), after the LAST variable change.");
-  process.exitCode = rows.some((r) => r.status !== "PASS") ? 1 : 0;
+  process.exitCode = rows.some((r) => r.status === "FAIL" || r.status === "TODO") ? 1 : 0;
 }
 
 main().catch((e: unknown) => {

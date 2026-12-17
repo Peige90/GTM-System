@@ -128,7 +128,11 @@ export async function recordSuccessfulSignIn(db: Db, email: string, ip: string |
   });
 }
 
-/** Remove every counter of an email (create-admin, unlock-user). */
-export async function clearFailures(db: Pick<Db, "delete">, email: string, key: string): Promise<void> {
-  await db.delete(authFailures).where(eq(authFailures.emailHash, hashEmail(email, key)));
+/** Remove every counter of an email (create-admin, post-rebuild); returns how many rows were deleted. */
+export async function clearFailures(db: Pick<Db, "delete">, email: string, key: string): Promise<number> {
+  const rows = await db
+    .delete(authFailures)
+    .where(eq(authFailures.emailHash, hashEmail(email, key)))
+    .returning({ scope: authFailures.scope });
+  return rows.length;
 }

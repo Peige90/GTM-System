@@ -12,8 +12,9 @@ import { dumpAcl, throwawayKeychain } from "./throwaway-keychain";
 const kc = throwawayKeychain();
 afterAll(() => kc.cleanup());
 
-function deps(services: ReturnType<typeof keychainServices>, clipboard: string, answer = "yes") {
+function deps(services: ReturnType<typeof keychainServices>, clipboard: string, cancel = false) {
   const log: string[] = [];
+  const questions: string[] = [];
   const calls = { read: 0, clear: 0 };
   const d: KeychainSetupDeps = {
     store: keychainStore({ keychain: kc.file }),
@@ -25,10 +26,14 @@ function deps(services: ReturnType<typeof keychainServices>, clipboard: string, 
     clearClipboard: async () => {
       calls.clear++;
     },
-    ask: async (q) => (q.includes("Type yes") ? answer : ""),
+    ask: async (q) => {
+      questions.push(q);
+      if (cancel) throw new Error("Cancelled.");
+      return "";
+    },
     log: (l) => log.push(l),
   };
-  return { d, log, calls };
+  return { d, log, calls, questions };
 }
 
 describe("setup:keychain", () => {
@@ -58,12 +63,19 @@ describe("setup:keychain", () => {
     expect(keychainPassword(services.app, { keychain: kc.file })).toBe(appBefore);
   });
 
-  it("requires the phase 0 confirmation before reading the clipboard", async () => {
+  it("explains the 17/12 source (Vercel PGPASSWORD) once, asks no reset confirmation, and reads nothing if cancelled", async () => {
     const services = keychainServices(`gtm-test-${randomBytes(3).toString("hex")}-`);
-    const { d, calls } = deps(services, "MARKwhatever123456", "no");
-    await expect(setupKeychain(d)).rejects.toThrow(/phase 0/);
+    const { d, log, calls, questions } = deps(services, "npg_MARKwhatever123456", true);
+    await expect(setupKeychain(d)).rejects.toThrow(/Cancelled/);
     expect(calls.read).toBe(0);
     expect(await d.store.has(services.admin)).toBe(false);
+    const text = log.join("\n");
+    expect(text).toMatch(/17\/12 decision/);
+    expect(text).toMatch(/PGPASSWORD/);
+    expect(text).toMatch(/DATABASE_URL_UNPOOLED/);
+    expect(text.match(/PGPASSWORD/g)).toHaveLength(1);
+    expect(questions).toEqual(["Copy just the password, then press Enter here (Ctrl-C to stop): "]);
+    expect([...questions, text].join("\n")).not.toMatch(/reset|disconnect|Type yes/i);
   });
 
   it.each([
