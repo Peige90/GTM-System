@@ -3,7 +3,7 @@ import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { describe, expect, it } from "vitest";
-import { GRANTS_MARKER, GRANTS_SQL } from "../../scripts/db/grants";
+import { GRANTS_MARKER, GRANTS_MARKER_PREFIX, GRANTS_SQL } from "../../scripts/db/grants";
 import { createAuth } from "@/server/auth/config";
 import {
   ACTIONS,
@@ -96,15 +96,20 @@ describe("entry-point registry (P-4)", () => {
 });
 
 describe("migrations", () => {
-  it("every migration ends with the grants block", () => {
+  it("every migration ends with one grants block, and the newest with the current version", () => {
     const dir = path.join(root, "drizzle");
-    const sqlFiles = readdirSync(dir).filter((f) => f.endsWith(".sql"));
+    const sqlFiles = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
     expect(sqlFiles.length).toBeGreaterThan(0);
     for (const f of sqlFiles) {
       const sql = readFileSync(path.join(dir, f), "utf8");
-      expect(sql.trimEnd().endsWith(GRANTS_SQL.trimEnd()), f).toBe(true);
-      expect(sql.split(GRANTS_MARKER).length, f).toBe(2);
+      // Applied migrations keep the version they were generated with (never edit them).
+      expect(sql.split(GRANTS_MARKER_PREFIX).length, f).toBe(2);
+      expect(sql.trimEnd().endsWith("$gtm_grants$;"), f).toBe(true);
     }
+    // The block re-grants every table, so the newest migration's version is what production ends up with.
+    const newest = readFileSync(path.join(dir, sqlFiles.at(-1)!), "utf8");
+    expect(newest.trimEnd().endsWith(GRANTS_SQL.trimEnd())).toBe(true);
+    expect(newest.split(GRANTS_MARKER).length).toBe(2);
   });
 
   it("the first migration creates the gtm schema and revokes PUBLIC", () => {

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "@/server/db/client";
 import {
   auth_rate_limit,
@@ -8,6 +8,7 @@ import {
   auth_verification,
   authFailures,
   authTrustedIps,
+  importBatches,
   userAudit,
 } from "@/server/db/schema";
 import { MAX_LOCK_MS, TRUSTED_IP_MAX_AGE_MS } from "@/server/auth/policy";
@@ -16,6 +17,35 @@ import { MAX_LOCK_MS, TRUSTED_IP_MAX_AGE_MS } from "@/server/auth/policy";
 export const PENDING_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 /** Rate-limit rows are useless once older than the longest window (10 min); keep a margin. */
 export const RATE_LIMIT_KEEP_MS = 60 * 60 * 1000;
+/** Staged rows of an import hold PII: kept at most this long after upload (PLAN M0.9, M3b). */
+export const STAGED_ROWS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * Batches `staged` or `failed` whose upload is older than 24 hours lose their
+ * `staged_rows`; `staged` ones become `expired` (`failed` stays `failed`).
+ * Operational metadata (PLAN Principle 1): no write lock, no data_version.
+ * Runs daily from cron and, from M3b, at every stageUpload.
+ */
+export async function expireStaleImportBatches(tx: Db | Tx, now: Date): Promise<{ expired: number; cleared: number }> {
+  const cutoff = new Date(now.getTime() - STAGED_ROWS_MAX_AGE_MS);
+  const rows = await tx
+    .update(importBatches)
+    .set({
+      stagedRows: null,
+      status: sql`case when ${importBatches.status} = 'staged' then 'expired' else ${importBatches.status} end`,
+    })
+    .where(
+      and(
+        inArray(importBatches.status, ["staged", "failed"]),
+        lt(importBatches.createdAt, cutoff),
+        or(eq(importBatches.status, "staged"), sql`${importBatches.stagedRows} is not null`),
+      ),
+    )
+    .returning({ status: importBatches.status });
+  return { expired: rows.filter((r) => r.status === "expired").length, cleared: rows.length };
+}
 
 export type DailyCleanupResult = {
   rateLimitRows: number;
@@ -24,11 +54,13 @@ export type DailyCleanupResult = {
   sessions: number;
   verifications: number;
   pendingUsers: number;
+  /** Import batches whose staged rows were cleared; `expired` of them went staged -> expired. */
+  importBatchesCleared: number;
+  importBatchesExpired: number;
 };
 
 /**
  * Daily cleanup (plan M0.9). Runs as gtm_app in one transaction.
- * Staged/failed import batches are added here when import_batches exists (M3b).
  */
 export async function runDailyCleanup(db: Db, now: Date = new Date()): Promise<DailyCleanupResult> {
   return db.transaction(async (tx) => {
@@ -80,6 +112,8 @@ export async function runDailyCleanup(db: Db, now: Date = new Date()): Promise<D
       );
     }
 
+    const batches = await expireStaleImportBatches(tx, now);
+
     return {
       rateLimitRows: rateLimit.length,
       failureRows: failures.length,
@@ -87,6 +121,8 @@ export async function runDailyCleanup(db: Db, now: Date = new Date()): Promise<D
       sessions: sessions.length,
       verifications: verifications.length,
       pendingUsers: expired.length,
+      importBatchesCleared: batches.cleared,
+      importBatchesExpired: batches.expired,
     };
   });
 }

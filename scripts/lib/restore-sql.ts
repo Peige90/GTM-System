@@ -8,7 +8,7 @@ const IDENT = /^[a-z_][a-z0-9_]*$/;
 
 export function businessRestorePlan(tables: readonly string[] = BUSINESS_TABLES): { truncate: string; pgRestoreTableArgs: string[] } {
   if (tables.length === 0) {
-    throw new Error("No business tables exist yet (they arrive in M1-M3): there is no business data to restore.");
+    throw new Error("No business tables given: there is no business data to restore.");
   }
   for (const t of tables) {
     if (!IDENT.test(t)) throw new Error(`invalid table name: ${t}`);

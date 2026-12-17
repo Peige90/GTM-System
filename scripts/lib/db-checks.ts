@@ -2,10 +2,43 @@
 // scripts/check-db.ts (production and CI) and by the integration tests.
 // Results name objects and roles only; they never contain secrets.
 
+import { APPEND_ONLY_TABLES } from "../db/grants";
+
 /** Runs one read-only statement and returns its rows. */
 export type Sql = <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]>;
 
 export type CheckResult = { name: string; ok: boolean; detail?: string };
+
+
+/** Natural keys that must stay UNIQUE DEFERRABLE INITIALLY DEFERRED (PLAN §3.3, drizzle/0005_deferrable_keys.sql). */
+export const DEFERRABLE_KEYS = [
+  { table: "accounts", constraint: "accounts_account_key_key", column: "account_key" },
+  { table: "prospects", constraint: "prospects_prospect_key_key", column: "prospect_key" },
+] as const;
+
+/** Reads the deferrable unique keys from the catalog; every listed key must exist, be unique, deferrable and initially deferred. */
+export async function deferrableKeyChecks(sql: Sql): Promise<CheckResult[]> {
+  const rows = await sql<{ conname: string; contype: string; condeferrable: boolean; condeferred: boolean; cols: string[] }>(
+    `SELECT c.conname, c.contype, c.condeferrable, c.condeferred,
+            ARRAY(SELECT a.attname::text FROM unnest(c.conkey) k JOIN pg_catalog.pg_attribute a
+                    ON a.attrelid = c.conrelid AND a.attnum = k) AS cols
+       FROM pg_catalog.pg_constraint c
+      WHERE c.connamespace = 'gtm'::regnamespace AND c.conname = ANY($1)`,
+    [DEFERRABLE_KEYS.map((k) => k.constraint)],
+  );
+  return DEFERRABLE_KEYS.map((k) => {
+    const r = rows.find((x) => x.conname === k.constraint);
+    const bad: string[] = [];
+    if (!r) bad.push("missing");
+    else {
+      if (r.contype !== "u") bad.push("not UNIQUE");
+      if (!r.condeferrable) bad.push("not DEFERRABLE");
+      if (!r.condeferred) bad.push("not INITIALLY DEFERRED");
+      if (r.cols.join(",") !== k.column) bad.push(`columns ${r.cols.join(",")}`);
+    }
+    return check(`gtm.${k.table}.${k.column}: UNIQUE DEFERRABLE INITIALLY DEFERRED`, bad);
+  });
+}
 
 export const APP_ROLES = ["gtm_app", "gtm_backup"] as const;
 const FORBIDDEN_ROLES = ["authenticated", "anonymous"];
@@ -172,21 +205,32 @@ export async function catalogChecks(
     }
   }
 
-  // (g) the audit trail is append-only for the app.
+  // (g) audit trails are append-only for the app (each table must exist).
   if (existing.has("gtm_app")) {
-    const audit = await sql<{ u: boolean; d: boolean; t: boolean }>(
-      `SELECT has_table_privilege('gtm_app', 'gtm.user_audit', 'UPDATE') AS u,
-              has_table_privilege('gtm_app', 'gtm.user_audit', 'DELETE') AS d,
-              has_table_privilege('gtm_app', 'gtm.user_audit', 'TRUNCATE') AS t`,
-    );
-    const a = audit[0]!;
-    results.push(
-      check(
-        "gtm_app: no UPDATE/DELETE/TRUNCATE on gtm.user_audit",
-        [a.u && "UPDATE", a.d && "DELETE", a.t && "TRUNCATE"].filter((x): x is string => !!x),
-      ),
-    );
+    for (const table of APPEND_ONLY_TABLES) {
+      const [present] = await sql<{ ok: boolean }>("SELECT to_regclass($1) IS NOT NULL AS ok", [`gtm.${table}`]);
+      if (!present!.ok) {
+        results.push({ name: `gtm_app: no UPDATE/DELETE/TRUNCATE on gtm.${table}`, ok: false, detail: "table missing" });
+        continue;
+      }
+      const audit = await sql<{ u: boolean; d: boolean; t: boolean }>(
+        `SELECT has_table_privilege('gtm_app', $1, 'UPDATE') AS u,
+                has_table_privilege('gtm_app', $1, 'DELETE') AS d,
+                has_table_privilege('gtm_app', $1, 'TRUNCATE') AS t`,
+        [`gtm.${table}`],
+      );
+      const a = audit[0]!;
+      results.push(
+        check(
+          `gtm_app: no UPDATE/DELETE/TRUNCATE on gtm.${table}`,
+          [a.u && "UPDATE", a.d && "DELETE", a.t && "TRUNCATE"].filter((x): x is string => !!x),
+        ),
+      );
+    }
   }
+
+  // (h) natural keys are deferrable unique constraints (applyChangeSet relies on it).
+  results.push(...(await deferrableKeyChecks(sql)));
   return results;
 }
 

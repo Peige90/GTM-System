@@ -20,9 +20,26 @@ describe("table groups", () => {
     expect([...classified].sort()).toEqual(gtmTables);
   });
 
-  it("refuses to plan a business restore while no business table exists", () => {
-    expect(BUSINESS_TABLES).toEqual([]);
-    expect(() => businessRestorePlan()).toThrow(/No business tables exist yet/);
+  it("refuses to plan a business restore without tables, and plans every business table by default", () => {
+    expect(() => businessRestorePlan([])).toThrow(/No business tables/);
+    const plan = businessRestorePlan();
+    for (const t of BUSINESS_TABLES) expect(plan.truncate).toContain(`gtm.${t}`);
+    expect(plan.truncate).not.toMatch(/CASCADE/i);
+  });
+
+  it("no business table has a foreign key to an access table (restore must not depend on them)", () => {
+    const byName = new Map(
+      (Object.values(schema) as unknown[])
+        .filter((v): v is PgTable => v instanceof PgTable)
+        .map((t) => [getTableConfig(t).name, getTableConfig(t)] as const),
+    );
+    for (const name of BUSINESS_TABLES) {
+      const cfg = byName.get(name)!;
+      for (const fk of cfg.foreignKeys) {
+        const target = getTableConfig(fk.reference().foreignTable).name;
+        expect(BUSINESS_TABLES, `${name} -> ${target}`).toContain(target);
+      }
+    }
   });
 
   it("lists every business table explicitly, without CASCADE, and rejects access tables", () => {

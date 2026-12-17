@@ -106,6 +106,44 @@ describe("daily cron: trusted sign-in IPs", () => {
   });
 });
 
+describe("daily cron: import batches (staged rows hold PII)", () => {
+  it("clears staged rows older than 24h: staged -> expired, failed stays failed; fresh and committed batches untouched", async () => {
+    const now = new Date();
+    const rows = JSON.stringify([{ Company: "Synthetic Co" }]);
+    const insert = async (status: string, ageMs: number, staged: string | null) =>
+      (
+        await h.ownerPool.query<{ id: string }>(
+          "INSERT INTO gtm.import_batches (status, staged_rows, created_at) VALUES ($1, $2::jsonb, $3) RETURNING id",
+          [status, staged, new Date(now.getTime() - ageMs)],
+        )
+      ).rows[0]!.id;
+    const oldStaged = await insert("staged", 25 * 60 * 60 * 1000, rows);
+    const freshStaged = await insert("staged", 23 * 60 * 60 * 1000, rows);
+    const oldFailed = await insert("failed", 25 * 60 * 60 * 1000, rows);
+    const freshFailed = await insert("failed", 60 * 60 * 1000, rows);
+    const committed = await insert("committed", 30 * DAY, null);
+
+    const result = await runDailyCleanup(h.appDb, now);
+    expect(result.importBatchesExpired).toBeGreaterThanOrEqual(1);
+    expect(result.importBatchesCleared).toBeGreaterThanOrEqual(2);
+
+    const { rows: after } = await h.ownerPool.query<{ id: string; status: string; has_rows: boolean }>(
+      "SELECT id, status, staged_rows IS NOT NULL AS has_rows FROM gtm.import_batches WHERE id = ANY($1)",
+      [[oldStaged, freshStaged, oldFailed, freshFailed, committed]],
+    );
+    const byId = Object.fromEntries(after.map((r) => [r.id, { status: r.status, hasRows: r.has_rows }]));
+    expect(byId[oldStaged]).toEqual({ status: "expired", hasRows: false });
+    expect(byId[freshStaged]).toEqual({ status: "staged", hasRows: true });
+    expect(byId[oldFailed]).toEqual({ status: "failed", hasRows: false });
+    expect(byId[freshFailed]).toEqual({ status: "failed", hasRows: true });
+    expect(byId[committed]).toEqual({ status: "committed", hasRows: false });
+
+    // Idempotent: a second run changes nothing.
+    const again = await runDailyCleanup(h.appDb, now);
+    expect(again.importBatchesCleared).toBe(0);
+  });
+});
+
 describe("GET /api/cron/daily", () => {
   const SECRET = randomBytes(24).toString("hex");
   const req = (auth?: string) =>

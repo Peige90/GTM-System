@@ -136,6 +136,25 @@ describe("check-db catalog (P-6, S-3)", () => {
     );
   });
 
+  it.each(["campaign_audit", "goal_audit"])("fails when gtm_app may DELETE %s", async (table) => {
+    await expectFailure([`GRANT DELETE ON gtm.${table} TO gtm_app`], [`REVOKE DELETE ON gtm.${table} FROM gtm_app`], new RegExp(table), /DELETE/);
+  });
+
+  it.each([
+    ["accounts", "accounts_account_key_key", "account_key"],
+    ["prospects", "prospects_prospect_key_key", "prospect_key"],
+  ])("fails when the %s key is not deferrable", async (table, constraint, column) => {
+    // Postgres can only ALTER CONSTRAINT foreign keys: drop and re-add instead.
+    const replace = (mode: string) => [
+      `ALTER TABLE gtm.${table} DROP CONSTRAINT ${constraint}`,
+      `ALTER TABLE gtm.${table} ADD CONSTRAINT ${constraint} UNIQUE (${column}) ${mode}`,
+    ];
+    const repair = replace("DEFERRABLE INITIALLY DEFERRED");
+    await expectFailure(replace("NOT DEFERRABLE"), repair, new RegExp(`${column}: UNIQUE DEFERRABLE`), /not DEFERRABLE/);
+    await expectFailure(replace("DEFERRABLE INITIALLY IMMEDIATE"), repair, new RegExp(`${column}: UNIQUE DEFERRABLE`), /not INITIALLY DEFERRED/);
+    await expectFailure([`ALTER TABLE gtm.${table} DROP CONSTRAINT ${constraint}`], repair, new RegExp(`${column}: UNIQUE DEFERRABLE`), /missing/);
+  });
+
   it("fails when a gate schema is left over", async () => {
     await expectFailure(["CREATE SCHEMA gtm_gate"], ["DROP SCHEMA gtm_gate"], /gate M0\.11/, /gtm_gate/);
   });
