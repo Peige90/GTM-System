@@ -94,6 +94,32 @@ Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refus
 - `tools/backup/install-launchd.sh` — weekly backup plus a daily warning when the newest backup is over 8 days old.
 - Needs `brew install libpq postgresql@17` (plan U6).
 
+## Business schema, contracts and synthetic data (G0b)
+
+- Business tables (PLAN §3.3) live in `gtm` with uuid keys; `account_key` / `prospect_key` are
+  `UNIQUE DEFERRABLE INITIALLY DEFERRED` (hand-written `drizzle/0005_deferrable_keys.sql`; `pnpm check:db` checks
+  `condeferrable`). `campaign_audit`, `goal_audit` and `user_audit` are append-only for `gtm_app` (grants block v3).
+  The daily cron also clears `staged_rows` of `staged`/`failed` import batches older than 24 h (`staged` → `expired`).
+- Domain contracts in `src/domain/` (pure, no I/O): timeline event registry + shared constructors (`timeline.ts`),
+  status history (`status-history.ts`), `rollup()`, `today()`/day bounds in `APP_TIMEZONE` with an injectable `Clock`
+  (`time.ts`), `ChangeSet` (`changeset.ts`), `Snapshot`, engine signatures (`engine/`, throw `NOT_IMPLEMENTED` until
+  G2), error codes, `AccountFilter`/`ProspectFilter` and sort/column allowlists (`filters.ts`), URL codecs (`url.ts`).
+- `pnpm changeset:schema` — regenerates `src/domain/changeset.schema.json` (the PY wrapper's contract, B′); a unit
+  test fails when it is stale.
+- `pnpm seed:synthetic [--today YYYY-MM-DD] [--seed N] [--reset --confirm]` — loads the synthetic real-size dataset
+  (`scripts/lib/synthetic/`) into the local database (`GTM_LOCAL_DATABASE_URL`, label `local`/`test` only; no
+  production target). Built from the PLAN §1 sizes only; never reads real data.
+- `pnpm seed-goals --target <local|production> [--year 2027]` — draft goals of SPEC §3.8; idempotent, never changes an
+  existing row. Production: owner role via the direct host, retype the database name, evidence in `~/GTM-evidence/`.
+- `pnpm test:e2e [playwright args]` — throwaway Postgres, `next build && next start` connected as `gtm_app`, then
+  Playwright (Chromium 1248, `@playwright/test` 1.64.1). `E2E_SKIP_BUILD=1` reuses `.next`. In CI the e2e job uses the
+  Postgres service (`TEST_PG_OWNER_URL`).
+- PII canary (B-4): commands that read real customer data (`parity:real`, `migrate-excel`) print only through
+  `scripts/lib/diagnostics.ts` (counts, code labels, row numbers, HMACs, character classes); app logs go through
+  `src/server/log.ts`. Each such command gets a canary test with `tests/support/pii-canary.ts` (`canaryRows()`,
+  `runCanary()`), which must pass before the first run on real data.
+- CI runs on every branch push; the `python-oracle` job pins Python 3.9 with `unicodedata` 13.0.0.
+
 ## Known limitations
 
 - `setup:roles` sends role passwords inside `CREATE/ALTER ROLE` text (no bind parameters exist for these, and Neon

@@ -17,7 +17,7 @@ Mọi lệnh `pnpm …` chạy trong `app/` trên Mac. Lệnh ghi vào productio
 3. Xoá rồi nạp lại **chỉ nhóm bảng nghiệp vụ**. Danh sách bảng lấy từ `src/server/db/table-groups.ts` (nguồn duy nhất; test fail nếu có bảng chưa xếp nhóm): `pnpm restore:business-sql` in ra
    - một câu `TRUNCATE gtm.<bảng 1>, gtm.<bảng 2>, … RESTRICT;` liệt kê **từng** bảng nghiệp vụ, **không có `CASCADE`**: thiếu một bảng nghiệp vụ có khoá ngoại tới bảng trong danh sách thì Postgres từ chối thay vì âm thầm xoá lan; bảng truy cập (`auth_*`, `user_audit`) không bao giờ nằm trong câu này;
    - các tham số `--table=…` cho `pg_restore --data-only --schema=gtm --single-transaction`.
-   Chạy TRUNCATE và `pg_restore` bằng role chủ, khi project **đang tạm dừng**. (Hiện chưa có bảng nghiệp vụ nào — chúng đến ở M1–M3 — nên lệnh báo "không có gì để khôi phục".) `app_meta` không bị TRUNCATE (giữ nhãn `environment`); `data_version` được nâng ở bước 4.
+   Chạy TRUNCATE và `pg_restore` bằng role chủ, khi project **đang tạm dừng**. (Từ G0b đã có đủ bảng nghiệp vụ: accounts, prospects, deals, tag, alias, timeline, `research_sources`, `merge_reviews`, `import_batches`, `sources`, `goals`, `goal_audit`, `campaign_audit`; `view_preferences` thuộc nhóm truy cập.) `app_meta` không bị TRUNCATE (giữ nhãn `environment`); `data_version` được nâng ở bước 4.
 4. Đặt `data_version` = max(giá trị trước khi khôi phục, giá trị vừa nạp) **+ 1**, để preview cũ hay bước 2 của D13 không khớp nhầm.
 5. `pnpm check:db --target production` (P-6) phải PASS.
 6. **Bỏ tạm dừng** project.
