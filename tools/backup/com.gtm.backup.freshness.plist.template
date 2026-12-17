@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Daily check: warns when the newest backup is older than 8 days. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.gtm.backup.freshness</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/zsh</string><string>-c</string>
+    <string>export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; cd "__REPO__" &amp;&amp; pnpm --silent exec tsx tools/backup/backup.ts --check-fresh</string>
+  </array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>10</integer><key>Minute</key><integer>0</integer></dict>
+</dict>
+</plist>

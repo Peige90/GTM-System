@@ -1,0 +1,37 @@
+/* Design tokens from the CV site (PRD §5). Light mode only. */
+@theme {
+  --color-paper: #f9fbfa;
+  --color-forest: #001e2b;
+  --color-body: #34464d;
+  --color-cool-gray: #5c6c75;
+  --color-neon: #3dba7e;
+  --color-leaf: #00684a;
+  --color-leaf-soft: #0f7a59;
+  --color-mint: #e6f3ec;
+  --color-mint-line: #cfe5d9;
+  --color-line: #dde6e3;
+  --color-admin-bg: #f4f8f6;
+  --color-danger: #b42318;
+  --color-danger-bg: #fdecea;
+  --color-danger-line: #f3c5c0;
+  --color-amber: #a15c07;
+  --color-amber-bg: #fdf3dc;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-source-serif), ui-serif, Georgia, serif;
+  --font-mono: var(--font-source-code), ui-monospace, monospace;
+
+  --text-title: 40px;
+  --text-title--letter-spacing: -1px;
+  --text-heading: 30px;
+  --text-card-title: 22px;
+  --text-row-title: 19px;
+  --text-ui: 15px;
+  --text-meta: 13px;
+  --text-2xs: 11px;
+
+  --radius-card: 28px;
+  --radius-2xl: 16px;
+  --radius-xl: 12px;
+  --radius-lg: 8px;
+}

@@ -1,0 +1,117 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import { describe, expect, it } from "vitest";
+import { GRANTS_MARKER, GRANTS_SQL } from "../../scripts/db/grants";
+import { createAuth } from "@/server/auth/config";
+import {
+  ACTIONS,
+  DISABLED_AUTH_PATHS,
+  ENABLED_AUTH_PATHS,
+  PAGES,
+  PARAMETERISED_AUTH_PATHS,
+  ROUTES,
+  type Access,
+} from "@/server/auth/registry";
+import * as schema from "@/server/db/schema";
+
+const root = path.resolve(import.meta.dirname, "../..");
+const appDir = path.join(root, "src/app");
+
+function files(dir: string, name: RegExp): string[] {
+  return (readdirSync(dir, { recursive: true }) as string[]).filter((f) => name.test(path.basename(f)));
+}
+
+function routeOf(file: string): string {
+  const segments = path
+    .dirname(file)
+    .split(path.sep)
+    .filter((s) => s !== "." && !/^\(.*\)$/.test(s));
+  return "/" + segments.join("/");
+}
+
+describe("entry-point registry (P-4)", () => {
+  it("lists every page in src/app", () => {
+    const pages = files(appDir, /^page\.tsx$/).map(routeOf).sort();
+    expect(pages).toEqual(Object.keys(PAGES).sort());
+  });
+
+  it("every non-public page calls a guard", () => {
+    for (const file of files(appDir, /^page\.tsx$/)) {
+      const access = PAGES[routeOf(file) as keyof typeof PAGES] as Access;
+      const src = readFileSync(path.join(appDir, file), "utf8");
+      if (access === "public") {
+        expect(src, file).not.toMatch(/requireUser|requireAdmin/);
+        continue;
+      }
+      const guard = access === "admin" ? /await requireAdmin\(\)/ : /await requireUser\(/;
+      expect(src, file).toMatch(guard);
+    }
+  });
+
+  it("lists every route handler", () => {
+    const routes = files(path.join(appDir, "api"), /^route\.ts$/).map((f) => "/api" + routeOf(f)).sort();
+    expect(routes).toEqual(Object.keys(ROUTES).sort());
+  });
+
+  it("every route handler checks access on its first line of work", () => {
+    for (const file of files(path.join(appDir, "api"), /^route\.ts$/)) {
+      const route = "/api" + routeOf(file);
+      const access = ROUTES[route as keyof typeof ROUTES] as Access;
+      const src = readFileSync(path.join(appDir, "api", file), "utf8");
+      if (access === "cron") expect(src, route).toMatch(/if \(!isCronAuthorized\(request\.headers\.get\("authorization"\), process\.env\.CRON_SECRET\)\)/);
+      else if (access !== "public") expect(src, route).toMatch(/routeGuard\(/);
+    }
+  });
+
+  it("every Server Action is listed and wrapped by userAction()/adminAction()", () => {
+    const dir = path.join(root, "src/server/actions");
+    const found: string[] = [];
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "wrap.ts")) {
+      const src = readFileSync(path.join(dir, file), "utf8");
+      expect(src.startsWith('"use server";'), file).toBe(true);
+      const mod = file.replace(/\.ts$/, "");
+      for (const m of src.matchAll(/^export\s+(?:const|async function|function)\s+(\w+)(.*)$/gm)) {
+        found.push(`${mod}#${m[1]}`);
+        expect(m[2], `${mod}#${m[1]}`).toMatch(/=\s*(userAction|adminAction)\(/);
+      }
+    }
+    expect(found.sort()).toEqual(Object.keys(ACTIONS).sort());
+  });
+
+  it("every Better Auth path is either enabled, disabled or parameterised (rejected by hook)", () => {
+    const auth = createAuth(drizzle(new Pool({ connectionString: "postgres://nobody@localhost:1/none" }), { schema }), {
+      baseURL: "http://localhost:3000",
+      secret: "unit-test-secret-unit-test-secret-0123456789",
+    });
+    const paths = Object.values(auth.api as Record<string, { path?: string }>)
+      .map((e) => e.path)
+      .filter((p): p is string => !!p);
+    const known = new Set<string>([...ENABLED_AUTH_PATHS, ...DISABLED_AUTH_PATHS, ...PARAMETERISED_AUTH_PATHS]);
+    expect(paths.filter((p) => !known.has(p))).toEqual([]);
+    expect(ENABLED_AUTH_PATHS.filter((p) => (DISABLED_AUTH_PATHS as readonly string[]).includes(p))).toEqual([]);
+    expect(DISABLED_AUTH_PATHS.filter((p) => p.startsWith("/admin/")).length).toBeGreaterThan(10);
+  });
+});
+
+describe("migrations", () => {
+  it("every migration ends with the grants block", () => {
+    const dir = path.join(root, "drizzle");
+    const sqlFiles = readdirSync(dir).filter((f) => f.endsWith(".sql"));
+    expect(sqlFiles.length).toBeGreaterThan(0);
+    for (const f of sqlFiles) {
+      const sql = readFileSync(path.join(dir, f), "utf8");
+      expect(sql.trimEnd().endsWith(GRANTS_SQL.trimEnd()), f).toBe(true);
+      expect(sql.split(GRANTS_MARKER).length, f).toBe(2);
+    }
+  });
+
+  it("the first migration creates the gtm schema and revokes PUBLIC", () => {
+    const sql = readFileSync(path.join(root, "drizzle/0000_init.sql"), "utf8");
+    expect(sql).toMatch(/CREATE SCHEMA "gtm"/);
+    expect(sql).toMatch(/REVOKE ALL ON SCHEMA "gtm" FROM PUBLIC/);
+    expect(sql).toMatch(/ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
+    expect(sql).not.toMatch(/environment\s*=\s*'/);
+  });
+});

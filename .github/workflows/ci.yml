@@ -1,0 +1,98 @@
+# CI for the GTM System app (plan M0.7). No real data and no production
+# secrets ever reach CI: every password here is generated per run.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: No data or secret files in git
+        run: pnpm check:data-files
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Dependency audit
+        run: pnpm audit --audit-level high
+      - run: pnpm build
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: gtm_owner
+          POSTGRES_PASSWORD: ci-owner-only-for-this-container
+          POSTGRES_DB: gtm_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U gtm_owner -d gtm_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate per-run role passwords
+        run: |
+          app=$(openssl rand -hex 24); backup=$(openssl rand -hex 24)
+          echo "::add-mask::$app"; echo "::add-mask::$backup"
+          {
+            echo "TEST_PG_APP_PASSWORD=$app"
+            echo "TEST_PG_BACKUP_PASSWORD=$backup"
+            echo "TEST_PG_OWNER_URL=postgres://gtm_owner:ci-owner-only-for-this-container@127.0.0.1:5432/gtm_test"
+            echo "TEST_PG_POOLER_URL=postgres://127.0.0.1:6432/gtm_test"
+          } >> "$GITHUB_ENV"
+      - name: PgBouncer in transaction mode (like Neon's -pooler)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq pgbouncer
+          sudo systemctl stop pgbouncer || true
+          mkdir -p "$RUNNER_TEMP/pgb"
+          cat > "$RUNNER_TEMP/pgb/pgbouncer.ini" <<INI
+          [databases]
+          gtm_test = host=127.0.0.1 port=5432 dbname=gtm_test
+          [pgbouncer]
+          listen_addr = 127.0.0.1
+          listen_port = 6432
+          auth_type = scram-sha-256
+          auth_file = $RUNNER_TEMP/pgb/userlist.txt
+          pool_mode = transaction
+          max_prepared_statements = 0
+          default_pool_size = 10
+          max_client_conn = 100
+          logfile = $RUNNER_TEMP/pgb/pgbouncer.log
+          pidfile = $RUNNER_TEMP/pgb/pgbouncer.pid
+          INI
+          printf '"gtm_app" "%s"\n"gtm_backup" "%s"\n' "$TEST_PG_APP_PASSWORD" "$TEST_PG_BACKUP_PASSWORD" > "$RUNNER_TEMP/pgb/userlist.txt"
+          chmod 600 "$RUNNER_TEMP/pgb/userlist.txt"
+          pgbouncer -d "$RUNNER_TEMP/pgb/pgbouncer.ini"
+          sleep 1 && pg_isready -h 127.0.0.1 -p 6432 || (cat "$RUNNER_TEMP/pgb/pgbouncer.log"; exit 1)
+      - run: pnpm test:integration

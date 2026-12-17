@@ -1,0 +1,54 @@
+{
+  "name": "gtm-system",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run --project unit",
+    "prepare": "husky",
+    "check:data-files": "git ls-files | xargs sh scripts/ci/check-no-data-files.sh",
+    "test:integration": "vitest run --project integration",
+    "db:generate": "drizzle-kit generate && tsx scripts/db/finalize-migrations.ts",
+    "db:migrate": "tsx scripts/db/migrate.ts",
+    "create-admin": "tsx scripts/create-admin.ts",
+    "gate:pooler-lock": "tsx scripts/gate-pooler-lock.ts",
+    "backup": "tsx tools/backup/backup.ts --target production",
+    "backup:check-fresh": "tsx tools/backup/backup.ts --check-fresh",
+    "restore:local": "tsx tools/backup/restore.ts"
+  },
+  "dependencies": {
+    "@vercel/functions": "4.0.1",
+    "better-auth": "1.7.30",
+    "drizzle-orm": "0.45.4",
+    "next": "16.5.1",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^20",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "drizzle-kit": "0.31.11",
+    "embedded-postgres": "17.9.0-beta.17",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "husky": "9.1.7",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^5",
+    "vitest": "5.1.2"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22"
+  }
+}

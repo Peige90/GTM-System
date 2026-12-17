@@ -1,0 +1,1 @@
+sh scripts/ci/check-no-data-files.sh

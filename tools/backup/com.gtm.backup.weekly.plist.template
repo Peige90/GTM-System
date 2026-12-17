@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Weekly backup (Monday 09:00). launchd runs a missed job when the Mac wakes.
+     Install: tools/backup/install-launchd.sh -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.gtm.backup.weekly</string>
+  <key>ProgramArguments</key><array><string>__REPO__/tools/backup/Backup_GTM.command</string></array>
+  <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>__HOME__/GTM-backups/backup.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/GTM-backups/backup.log</string>
+</dict>
+</plist>

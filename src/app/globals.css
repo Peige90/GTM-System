@@ -1,0 +1,22 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+  }
+  h1, h2 {
+    color: var(--color-forest);
+    font-family: var(--font-serif);
+  }
+}
+
+@utility eyebrow {
+  font-size: var(--text-2xs);
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  font-weight: 600;
+}
