@@ -16,6 +16,8 @@
     "test:e2e": "tsx scripts/e2e/run.ts",
     "db:generate": "drizzle-kit generate && tsx scripts/db/finalize-migrations.ts",
     "changeset:schema": "tsx scripts/export-changeset-schema.ts",
+    "seed:synthetic": "tsx scripts/seed-synthetic.ts",
+    "seed-goals": "tsx scripts/seed-goals.ts",
     "db:migrate": "tsx scripts/db/migrate.ts",
     "db:migrate:prod": "tsx scripts/db/migrate.ts --target production",
     "create-admin": "tsx scripts/create-admin.ts",

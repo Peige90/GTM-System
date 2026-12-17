@@ -1,0 +1,20 @@
+{
+  "seed": 20261217,
+  "today": "2027-03-15",
+  "counts": {
+    "accounts": 3407,
+    "prospects": 1338,
+    "deals": 368,
+    "dealsWithoutId": 51,
+    "pendingReviews": 32,
+    "tags": 16,
+    "migrationTagCombos": 41,
+    "fieldConflicts": 199,
+    "fieldConflictAccounts": 129,
+    "fieldConflictProspects": 4,
+    "accountsWithoutProspects": 2457,
+    "accountsWithoutSizeBand": 2708,
+    "accountsWithoutIndustry": 530,
+    "events": 5853
+  }
+}
