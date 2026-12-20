@@ -81,7 +81,7 @@
                       "anyOf": [
                         {
                           "type": "string",
-                          "maxLength": 20000
+                          "maxLength": 100000
                         },
                         {
                           "type": "null"
@@ -177,7 +177,7 @@
                       "anyOf": [
                         {
                           "type": "string",
-                          "maxLength": 20000
+                          "maxLength": 100000
                         },
                         {
                           "type": "null"
@@ -284,7 +284,7 @@
                       "anyOf": [
                         {
                           "type": "string",
-                          "maxLength": 20000
+                          "maxLength": 100000
                         },
                         {
                           "type": "null"
@@ -381,7 +381,7 @@
                       "anyOf": [
                         {
                           "type": "string",
-                          "maxLength": 20000
+                          "maxLength": 100000
                         },
                         {
                           "type": "null"
@@ -1205,7 +1205,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "maxLength": 20000
+                        "maxLength": 100000
                       },
                       {
                         "maxItems": 500,
@@ -1224,7 +1224,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "maxLength": 20000
+                        "maxLength": 100000
                       },
                       {
                         "maxItems": 500,
@@ -1330,11 +1330,11 @@
                       },
                       "current": {
                         "type": "string",
-                        "maxLength": 20000
+                        "maxLength": 100000
                       },
                       "incoming": {
                         "type": "string",
-                        "maxLength": 20000
+                        "maxLength": 100000
                       },
                       "source": {
                         "type": "string",
@@ -1363,7 +1363,7 @@
                       "raw": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 20000
+                        "maxLength": 100000
                       }
                     },
                     "required": [
@@ -1698,7 +1698,7 @@
                   "body": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 20000
+                    "maxLength": 100000
                   },
                   "link": {
                     "anyOf": [
@@ -1794,7 +1794,7 @@
                   "body": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 20000
+                    "maxLength": 100000
                   },
                   "link": {
                     "anyOf": [
@@ -1817,7 +1817,7 @@
                             "anyOf": [
                               {
                                 "type": "string",
-                                "maxLength": 20000
+                                "maxLength": 100000
                               },
                               {
                                 "type": "null"
@@ -1828,7 +1828,7 @@
                             "anyOf": [
                               {
                                 "type": "string",
-                                "maxLength": 20000
+                                "maxLength": 100000
                               },
                               {
                                 "type": "null"
@@ -1839,7 +1839,7 @@
                             "anyOf": [
                               {
                                 "type": "string",
-                                "maxLength": 20000
+                                "maxLength": 100000
                               },
                               {
                                 "type": "null"

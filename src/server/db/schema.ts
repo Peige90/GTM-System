@@ -552,6 +552,8 @@ export const timelineEvents = gtm.table(
     check("timeline_events_deleted", sql`${t.deletedAt} is null or ${t.type} in ('note', 'research')`),
     check("timeline_events_superseded", sql`${t.supersededBy} is null or ${t.type} = 'research'`),
     index("timeline_events_account_created_idx").on(t.accountId, t.createdAt.desc()),
+    // Prospect timeline panel, per-prospect status history, and the RESTRICT FK check when a merge deletes a prospect.
+    index("timeline_events_prospect_created_idx").on(t.prospectId, t.createdAt.desc()),
     index("timeline_events_research_hash_idx").on(t.accountId, t.prospectId, t.contentHash),
     index("timeline_events_type_created_idx").on(t.type, t.createdAt),
   ],

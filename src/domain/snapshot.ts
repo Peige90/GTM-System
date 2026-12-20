@@ -2,6 +2,11 @@
 // services in one REPEATABLE READ READ ONLY transaction together with
 // data_version (M3b preview), in write_workbook order (D5: status desc, then
 // company; prospects by account order, status desc, full name). Pure types.
+//
+// D5 ordering is done in TypeScript, never with SQL ORDER BY on text: sort by
+// rolled-up status rank descending, then company lowercased compared by code
+// point (PY 1017 sorts Python str), then `seq`. SQL collation differs between
+// Neon and embedded Postgres and would make parity drift between environments.
 import type { AccountFieldId, ProspectFieldId } from "./fields";
 import type { ReviewDecision, Status } from "./vocab";
 

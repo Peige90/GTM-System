@@ -39,6 +39,10 @@ describe("synthetic 6-sheet workbook (G0b 4b/4c)", () => {
     expect(excl).toBeGreaterThan(1);
     expect(src.slice(2, excl - 2)).toHaveLength(expected.workbook.sources.source);
     expect(src.slice(excl + 1)).toHaveLength(expected.workbook.sources.excluded);
+    const states = grids["Cần kiểm tra"]!.slice(1).map((r) => String(r[8] ?? ""));
+    expect(states.filter((x) => x === "Chờ bạn chọn")).toHaveLength(33);
+    expect(states.filter((x) => x.startsWith("Đã gộp ("))).toHaveLength(1);
+    expect(states.filter((x) => x.startsWith("Giữ riêng ("))).toHaveLength(1);
     expect(rowsDigest(grids)).toBe(expected.workbook.rowsDigest);
   });
 

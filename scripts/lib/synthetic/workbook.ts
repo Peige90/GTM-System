@@ -20,6 +20,8 @@ import {
   PRO_COLS,
   PROSPECT_FIELDS,
   REVIEW_COLS,
+  REVIEW_STATUS_KEPT_PREFIX,
+  REVIEW_STATUS_MERGED_PREFIX,
   REVIEW_STATUS_PENDING,
   SOURCES_COLS,
   SOURCES_TITLE,
@@ -137,6 +139,18 @@ export function workbookGrids(d: SyntheticDataset): SheetRows {
     new Date(Date.UTC(r.detectedAt.getUTCFullYear(), r.detectedAt.getUTCMonth(), r.detectedAt.getUTCDate())),
     REVIEW_STATUS_PENDING,
   ]);
+
+  // Decided and broken review rows (the real workbook has only pending ones) so M2 step 4 maps every state:
+  // one "Đã gộp" (B was merged away, so Key B no longer resolves), one "Giữ riêng", and one pending row
+  // whose Key A resolves to nothing (skipped and reported by migrate-excel).
+  const ordered = [...d.accounts].sort((a, b) => a.seq - b.seq);
+  const [a1, a2, a3] = [ordered[0]!, ordered[1]!, ordered[2]!];
+  const decided = new Date(Date.UTC(2026, 10, 3));
+  reviews.push(
+    ["Account", a1.company, a1.accountKey, "Synthetic Merged Away Co", "syntheticmergedaway|vn", "Tên gần giống", "Yes", decided, `${REVIEW_STATUS_MERGED_PREFIX} (03/11/2026)`],
+    ["Account", a2.company, a2.accountKey, a3.company, a3.accountKey, "Cùng domain", "No", decided, `${REVIEW_STATUS_KEPT_PREFIX} (03/11/2026)`],
+    ["Account", "Synthetic Ghost Co", "syntheticghost|zz", a3.company, a3.accountKey, "Tên gần giống", null, decided, REVIEW_STATUS_PENDING],
+  );
 
   // Only the merge-log row that came from the workbook; later imports are app activity, not Excel.
   const log = d.batches.filter((b) => b.note.includes("Lịch sử gộp")).map((b): Cell[] => [

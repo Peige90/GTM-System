@@ -30,14 +30,21 @@
       "Accounts": 3407,
       "Prospects": 1338,
       "Deals": 368,
-      "Cần kiểm tra": 32,
+      "Cần kiểm tra": 35,
       "Lịch sử gộp": 1
     },
     "sources": {
       "source": 2,
       "excluded": 1
     },
-    "rowsDigest": "b89a666fdb0467c9ee93c368f18de20416a192a0c8061f75f09b5607e0200120",
-    "note": "sha256 over parsed cell values (scripts/lib/synthetic/workbook.ts rowsDigest); the .xlsx bytes carry zip timestamps and are not stable, so no file SHA is recorded"
+    "rowsDigest": "ece1408cca02d1994319bf271abf1b86414c922fb9605ba754034fbcc73593b5",
+    "note": "sha256 over parsed cell values (scripts/lib/synthetic/workbook.ts rowsDigest); the .xlsx bytes carry zip timestamps and are not stable, so no file SHA is recorded",
+    "reviewRows": {
+      "pending": 33,
+      "pendingResolvable": 32,
+      "merged": 1,
+      "kept": 1,
+      "unresolvableKey": 1
+    }
   }
 }

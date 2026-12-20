@@ -13,7 +13,10 @@ const status = z.enum(STATUSES);
 const outcome = z.enum(OUTCOMES);
 const isoDate = z.iso.date();
 /** A field value as stored: text, a date string, a list (Sources, Data flag) or empty. */
-export const FieldValue = z.union([z.string().max(20_000), z.array(z.string().max(2_000)).max(500), z.null()]);
+/** Longest text a field, note or research body may hold. An Excel cell holds 32,767 characters and PY add_note keeps appending to Notes (PY 588), so the cap sits well above both. */
+export const TEXT_MAX = 100_000;
+
+export const FieldValue = z.union([z.string().max(TEXT_MAX), z.array(z.string().max(2_000)).max(500), z.null()]);
 export type FieldValue = z.infer<typeof FieldValue>;
 const fieldId = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/);
 const shortText = z.string().min(1).max(500);
@@ -54,11 +57,11 @@ export const TIMELINE_PAYLOADS = {
     z.strictObject({
       entity,
       field: z.string().min(1).max(100),
-      current: z.string().max(20_000),
-      incoming: z.string().max(20_000),
+      current: z.string().max(TEXT_MAX),
+      incoming: z.string().max(TEXT_MAX),
       source: z.string().max(500),
     }),
-    z.strictObject({ entity, raw: z.string().min(1).max(20_000) }),
+    z.strictObject({ entity, raw: z.string().min(1).max(TEXT_MAX) }),
   ]),
   tag_added: z.strictObject({ entity, tagId: z.uuid(), tagName: shortText }),
   tag_removed: z.strictObject({ entity, tagId: z.uuid(), tagName: shortText }),
@@ -72,7 +75,7 @@ export const TIMELINE_PAYLOADS = {
     reviewId: z.uuid().nullable(),
   }),
   /** Manual note (markdown). Editable and soft-deletable by admins (PLAN M3b notes). */
-  note: z.strictObject({ title: z.string().max(300).nullable(), body: z.string().min(1).max(20_000), link: z.url().max(2_000).nullable() }),
+  note: z.strictObject({ title: z.string().max(300).nullable(), body: z.string().min(1).max(TEXT_MAX), link: z.url().max(2_000).nullable() }),
   /**
    * Research entry (D15). From import: one per row with research content,
    * `origin = import`, `parts` holds the mapped Why now / Signal, Outreach angle
@@ -82,13 +85,13 @@ export const TIMELINE_PAYLOADS = {
   research: z.strictObject({
     origin: z.enum(["import", "manual", "ai"]),
     title: z.string().max(300).nullable(),
-    body: z.string().min(1).max(20_000),
+    body: z.string().min(1).max(TEXT_MAX),
     link: z.url().max(2_000).nullable(),
     parts: z
       .strictObject({
-        why_now_signal: z.string().max(20_000).nullable(),
-        outreach_angle: z.string().max(20_000).nullable(),
-        notes: z.string().max(20_000).nullable(),
+        why_now_signal: z.string().max(TEXT_MAX).nullable(),
+        outreach_angle: z.string().max(TEXT_MAX).nullable(),
+        notes: z.string().max(TEXT_MAX).nullable(),
       })
       .nullable(),
   }),

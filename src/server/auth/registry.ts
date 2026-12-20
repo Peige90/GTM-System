@@ -55,7 +55,6 @@ export const PLANNED = {
     "accounts#setOutcomeAction": "admin",
     "accounts#setNextActionAction": "admin",
     "accounts#unlockFieldAction": "admin",
-    "prospects#createProspectAction": "admin",
     "prospects#updateFieldsAction": "admin",
     "prospects#setStatusAction": "admin",
     "prospects#setOutcomeAction": "admin",

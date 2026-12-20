@@ -7,11 +7,25 @@
 // References: an existing record is its uuid; a record created by this
 // ChangeSet is a temporary id `tmp:acc:<n>` / `tmp:pro:<n>`, replaced by a real
 // uuid in applyChangeSet. Field ids are the column names of src/domain/fields.ts.
+import { TEXT_MAX } from "./timeline";
 import { z } from "zod";
 import { ACCOUNT_FIELD_IDS, PROSPECT_FIELD_IDS } from "./fields";
 import { TIMELINE_PAYLOADS, EVENT_TYPES, type EventType } from "./timeline";
 import { ENTITY_KINDS } from "./vocab";
 
+/*
+ * What applyChangeSet (M3b, gate G3) DERIVES from `merges[]` — there are no
+ * separate review/alias/move operations in a ChangeSet, so G3 must not invent them.
+ * For each merge "drop B into keep A", in one transaction, before B is deleted:
+ *  - pending merge_reviews that point at B become `superseded`;
+ *  - "No" decisions of B move to A; self-pairs (A, A) and pairs A already has are dropped (ON CONFLICT DO NOTHING);
+ *  - key(B) and every alias of B become aliases of A (prospects: B's LinkedIn/email when they differ, D16);
+ *    an alias already owned by another record C stays with C and yields a review A–C (PLAN §3.3);
+ *  - prospects, deals, tags and timeline events of B move to A; a research entry duplicated on A
+ *    (same account, prospect, content hash) gets `superseded_by` the older one and its research_sources move (D15);
+ *  - locked_fields(A) := locked_fields(A) ∪ locked_fields(B) (PLAN §3.4).
+ * RESTRICT foreign keys make a forgotten move fail loudly at B's delete.
+ */
 export const CHANGESET_VERSION = 1;
 
 export const TempAccountId = z.string().regex(/^tmp:acc:[0-9]{1,9}$/);
@@ -19,7 +33,7 @@ export const TempProspectId = z.string().regex(/^tmp:pro:[0-9]{1,9}$/);
 export const AccountRef = z.union([z.uuid(), TempAccountId]);
 export const ProspectRef = z.union([z.uuid(), TempProspectId]);
 
-const value = z.union([z.string().max(20_000), z.null()]);
+const value = z.union([z.string().max(TEXT_MAX), z.null()]);
 const list = z.array(z.string().max(2_000)).max(500);
 
 const accountFieldId = z.enum(ACCOUNT_FIELD_IDS.filter((f) => f !== "account_key") as [string, ...string[]]);
