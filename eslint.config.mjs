@@ -31,6 +31,14 @@ const DB_IMPORT_PATTERNS = [
 
 const commonSyntax = [
   {
+    selector: "MemberExpression[property.name='stream'][object.name=/^(ExcelJS|Excel|exceljs)$/]",
+    message: "exceljs streaming API is banned (breaks under the unzipper@0.12.5 override): load the ≤4 MB upload with workbook.xlsx.load(buffer).",
+  },
+  {
+    selector: "MemberExpression[property.name=/^Workbook(Reader|Writer)$/]",
+    message: "exceljs streaming WorkbookReader/WorkbookWriter is banned: load the ≤4 MB upload with workbook.xlsx.load(buffer).",
+  },
+  {
     selector: "Property[key.name='rejectUnauthorized'][value.value=false]",
     message: "TLS verification must stay on (plan §3.2).",
   },

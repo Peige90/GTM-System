@@ -4,3 +4,5 @@ allowBuilds:
   esbuild: true
   "@embedded-postgres/darwin-arm64": true
   "@embedded-postgres/linux-x64": false
+overrides:
+  unzipper: 0.12.5

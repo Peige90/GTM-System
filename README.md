@@ -109,6 +109,9 @@ Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refus
 - `pnpm seed:synthetic [--today YYYY-MM-DD] [--seed N] [--reset --confirm]` — loads the synthetic real-size dataset
   (`scripts/lib/synthetic/`) into the local database (`GTM_LOCAL_DATABASE_URL`, label `local`/`test` only; no
   production target). Built from the PLAN §1 sizes only; never reads real data.
+- `pnpm synthetic:workbook --out <file.xlsx>` — writes the synthetic 6-sheet workbook in the shape `gtm_merge.py` reads
+  (no real data); prints row counts and the rows digest recorded in `tests/oracle/synthetic/expected-counts.json`.
+  `exceljs` runs with `unzipper` overridden to 0.12.5; its streaming reader/writer is banned by lint.
 - `pnpm seed-goals --target <local|production> [--year 2027]` — draft goals of SPEC §3.8; idempotent, never changes an
   existing row. Production: owner role via the direct host, retype the database name, evidence in `~/GTM-evidence/`.
 - `pnpm test:e2e [playwright args]` — throwaway Postgres, `next build && next start` connected as `gtm_app`, then

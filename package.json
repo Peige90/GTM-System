@@ -35,13 +35,15 @@
     "setup:vercel-env": "tsx scripts/setup/vercel-env.ts",
     "setup:decide": "tsx scripts/setup/decide.ts",
     "vercel": "pnpm --silent --dir tools/vercel-cli --ignore-workspace exec vercel --cwd ../..",
-    "vercel:install": "pnpm --dir tools/vercel-cli install --frozen-lockfile --ignore-workspace"
+    "vercel:install": "pnpm --dir tools/vercel-cli install --frozen-lockfile --ignore-workspace",
+    "synthetic:workbook": "tsx scripts/synthetic-workbook.ts"
   },
   "dependencies": {
     "@tanstack/react-table": "9.3.1",
     "@vercel/functions": "4.0.1",
     "better-auth": "1.7.30",
     "drizzle-orm": "0.45.4",
+    "exceljs": "4.4.0",
     "next": "16.5.1",
     "papaparse": "5.7.2",
     "pg": "8.23.1",

@@ -16,5 +16,28 @@
     "accountsWithoutSizeBand": 2708,
     "accountsWithoutIndustry": 530,
     "events": 5853
+  },
+  "workbook": {
+    "sheets": [
+      "Accounts",
+      "Prospects",
+      "Deals",
+      "Cần kiểm tra",
+      "Lịch sử gộp",
+      "Sources"
+    ],
+    "dataRows": {
+      "Accounts": 3407,
+      "Prospects": 1338,
+      "Deals": 368,
+      "Cần kiểm tra": 32,
+      "Lịch sử gộp": 1
+    },
+    "sources": {
+      "source": 2,
+      "excluded": 1
+    },
+    "rowsDigest": "b89a666fdb0467c9ee93c368f18de20416a192a0c8061f75f09b5607e0200120",
+    "note": "sha256 over parsed cell values (scripts/lib/synthetic/workbook.ts rowsDigest); the .xlsx bytes carry zip timestamps and are not stable, so no file SHA is recorded"
   }
 }
