@@ -175,3 +175,15 @@ describe("URL helpers", () => {
     expect(dashboardFilterUrl.parse(new URLSearchParams("")).data).toMatchObject({ campaign: "running" });
   });
 });
+
+describe("NUL in text (review G-R, H1)", () => {
+  it("is rejected in every free-text field of both modes", () => {
+    for (const key of ["q", "country", "region", "industry", "segment", "dataFlag"]) {
+      expect(accountFilterUrl.parse(new URLSearchParams([[key, "a\u0000b"]])).success, key).toBe(false);
+      expect(accountFilterUrl.parse(new URLSearchParams([[key, "a\u0000"]])).success, key).toBe(false);
+    }
+    for (const key of ["q", "country", "region", "industry", "seniority"]) {
+      expect(prospectFilterUrl.parse(new URLSearchParams([[key, "a\u0000b"]])).success, key).toBe(false);
+    }
+  });
+});

@@ -62,6 +62,12 @@ export function createLogger(sink: { info: LogSink; error: LogSink } = { info: (
     return JSON.stringify({ event, ...clean(fields) });
   };
   return {
+    /**
+     * A failed query (src/server/db/safe-db.ts). The values are SQL identifiers
+     * and SQLSTATEs already checked by shape, so the long-token mask is skipped
+     * (constraint names are often longer than 32 characters).
+     */
+    dbError: (fields: Record<"code" | "constraint" | "table" | "routine", string | null>) => sink.error(JSON.stringify({ event: "db_error", ...fields })),
     info: (event: string, fields: LogFields = {}) => sink.info(line(event, fields)),
     error: (event: string, err: unknown, fields: LogFields = {}) => sink.error(line(event, { ...fields, ...errorFields(err) })),
   };

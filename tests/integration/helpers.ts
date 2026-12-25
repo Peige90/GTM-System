@@ -1,10 +1,9 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { inject } from "vitest";
 import { createAuth } from "@/server/auth/config";
 import type { Db } from "@/server/db/client";
-import * as schema from "@/server/db/schema";
+import { createDb } from "@/server/db/safe-db";
 
 export const BASE_URL = "http://localhost:3000";
 
@@ -38,7 +37,7 @@ export type Harness = {
 export function harness(): Harness {
   const appPool = new Pool({ connectionString: inject("appUrl"), max: 3 });
   const ownerPool = new Pool({ connectionString: inject("ownerUrl"), max: 2 });
-  const appDb = drizzle(appPool, { schema });
+  const appDb = createDb(appPool);
   const secret = randomBytes(32).toString("hex");
   const auth = createAuth(appDb, { baseURL: BASE_URL, secret });
   return {

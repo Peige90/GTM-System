@@ -3,7 +3,6 @@
 // queries run as gtm_app (through PgBouncer in CI), cleanup empties every
 // business table again so other test files see an empty database.
 import { randomUUID } from "node:crypto";
-import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool, PoolClient } from "pg";
 import { businessRestorePlan } from "../../scripts/lib/restore-sql";
 import { seedGoals } from "../../scripts/lib/seed-goals-core";
@@ -11,7 +10,7 @@ import { generateDataset, type SyntheticDataset } from "../../scripts/lib/synthe
 import { assertSeedableDatabase, loadDataset } from "../../scripts/lib/synthetic/load";
 import type { Actor } from "@/server/auth/guards";
 import type { Db } from "@/server/db/client";
-import * as schema from "@/server/db/schema";
+import { createDb } from "@/server/db/safe-db";
 import type { ReadCtx } from "@/server/queries/context";
 import { DEFAULT_TIMEZONE } from "@/domain/time";
 
@@ -28,7 +27,7 @@ export function ctxOf(db: Db, role: "admin" | "viewer" = "viewer", today = FIXTU
 }
 
 export function dbOf(pool: Pool | PoolClient): Db {
-  return drizzle(pool as Pool, { schema });
+  return createDb(pool);
 }
 
 /** Loads the synthetic dataset (and the 2027 draft goals) and commits; returns it. */

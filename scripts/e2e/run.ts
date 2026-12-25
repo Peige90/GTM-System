@@ -5,6 +5,9 @@
 // E2E_SKIP_BUILD=1 reuses an existing .next build.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { freePort, startTestDatabase } from "../../tests/support/test-db";
 
@@ -37,6 +40,9 @@ async function waitForServer(url: string, child: ChildProcess, timeoutMs = 60_00
 async function main() {
   const db = await startTestDatabase({ viaPooler: false });
   let server: ChildProcess | undefined;
+  // Server output also goes to a file, so a test can prove what is not logged (H1).
+  const logDir = await mkdtemp(path.join(tmpdir(), "gtm-e2e-"));
+  const serverLog = path.join(logDir, "server.log");
   try {
     const port = await freePort();
     const baseURL = `http://localhost:${port}`;
@@ -56,7 +62,10 @@ async function main() {
       const code = await run(bin("next"), ["build"], appEnv);
       if (code !== 0) throw new Error(`next build failed (exit ${code}).`);
     }
-    server = spawn(bin("next"), ["start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env: appEnv, stdio: ["ignore", "inherit", "inherit"] });
+    server = spawn(bin("next"), ["start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
+    const logFile = createWriteStream(serverLog);
+    server.stdout!.on("data", (d: Buffer) => (process.stdout.write(d), logFile.write(d)));
+    server.stderr!.on("data", (d: Buffer) => (process.stderr.write(d), logFile.write(d)));
     await waitForServer(`http://127.0.0.1:${port}/login`, server);
 
     const code = await run(bin("playwright"), ["test", ...process.argv.slice(2)], {
@@ -64,6 +73,7 @@ async function main() {
       E2E_BASE_URL: baseURL,
       E2E_CRON_SECRET: appEnv.CRON_SECRET,
       E2E_OWNER_URL: db.ownerUrl,
+      E2E_SERVER_LOG: serverLog,
     });
     process.exitCode = code;
   } finally {
@@ -72,6 +82,7 @@ async function main() {
       await new Promise((r) => server!.once("exit", r));
     }
     await db.stop();
+    await rm(logDir, { recursive: true, force: true });
   }
 }
 

@@ -1,9 +1,8 @@
 // Core of scripts/create-admin.ts, separate from prompting so it is tested.
 import { hashPassword } from "better-auth/crypto";
-import { drizzle } from "drizzle-orm/node-postgres";
 import { eq } from "drizzle-orm";
 import type { Pool } from "pg";
-import * as schema from "../../src/server/db/schema";
+import { createDb } from "../../src/server/db/safe-db";
 import { auth_account, auth_user, userAudit } from "../../src/server/db/schema";
 import { clearFailures } from "../../src/server/auth/failures";
 import { PASSWORD_MAX, PASSWORD_MIN, normalizeEmail } from "../../src/server/auth/policy";
@@ -32,7 +31,7 @@ export async function createAdmin(pool: Pool, input: NewAdmin, hashKey: string):
   if (!hashKey || hashKey.length < 32) throw new Error("BETTER_AUTH_SECRET (at least 32 characters) is required.");
   const email = normalizeEmail(input.email);
   const passwordHash = await hashPassword(input.password);
-  const db = drizzle(pool, { schema });
+  const db = createDb(pool);
   return db.transaction(async (tx) => {
     const existing = await tx.select({ id: auth_user.id }).from(auth_user).where(eq(auth_user.email, email));
     if (existing.length > 0) throw new Error("A user with this email already exists.");

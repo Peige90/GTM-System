@@ -9,7 +9,13 @@ import { BUSINESS_LINES, NONE, OUTCOMES, SIZE_BANDS, STATUSES } from "./vocab";
 export const MAX_PAGE_SIZE = 100;
 export const DEFAULT_PAGE_SIZE = 50;
 
-const text = z.string().trim().min(1).max(200);
+/** Postgres text cannot hold NUL, so a filter value with one is invalid input, not a failed query. */
+const text = z
+  .string()
+  .refine((s) => !s.includes("\u0000"), "NUL character")
+  .trim()
+  .min(1)
+  .max(200);
 const values = z.array(text).max(100);
 const flag = z.literal(true).optional();
 const dir = z.enum(["asc", "desc"]);

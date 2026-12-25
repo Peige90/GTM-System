@@ -2,9 +2,8 @@
 // separate from prompting so it is tested.
 import { hashPassword } from "better-auth/crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
-import * as schema from "../../src/server/db/schema";
+import { createDb } from "../../src/server/db/safe-db";
 import { auth_account, auth_session, auth_user, authFailures, userAudit } from "../../src/server/db/schema";
 import { PASSWORD_MAX, PASSWORD_MIN, hashEmail, normalizeEmail } from "../../src/server/auth/policy";
 
@@ -31,7 +30,7 @@ export async function unlockUser(
     if (input.newPassword.length > PASSWORD_MAX) throw new Error(`The password can have at most ${PASSWORD_MAX} characters.`);
   }
   const passwordHash = input.newPassword !== undefined ? await hashPassword(input.newPassword) : null;
-  const db = drizzle(pool, { schema });
+  const db = createDb(pool);
   return db.transaction(async (tx) => {
     const cleared = await tx
       .delete(authFailures)

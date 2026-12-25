@@ -3,9 +3,8 @@
 // lock/role/password changes made after the backup are lost; so every account
 // except the operator's own approved admin account is disabled until reviewed.
 import { and, eq, ne, or, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
-import * as schema from "../../src/server/db/schema";
+import { createDb } from "../../src/server/db/safe-db";
 import { appMeta, auth_session, auth_user, userAudit } from "../../src/server/db/schema";
 import { clearFailures } from "../../src/server/auth/failures";
 import { normalizeEmail } from "../../src/server/auth/policy";
@@ -32,7 +31,7 @@ export async function postRebuild(pool: Pool, keepEmail: string, hashKey: string
   if (!hashKey || hashKey.length < 32) throw new Error("BETTER_AUTH_SECRET (at least 32 characters) is required.");
   const email = normalizeEmail(keepEmail);
   if (!email) throw new Error("Give --keep <email of your admin account>.");
-  const db = drizzle(pool, { schema });
+  const db = createDb(pool);
   return db.transaction(async (tx) => {
     const [keep] = await tx
       .select({ id: auth_user.id, role: auth_user.role, status: auth_user.status, banned: auth_user.banned })
