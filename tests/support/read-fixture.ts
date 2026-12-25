@@ -1,0 +1,56 @@
+// Shared setup for the read-lane integration tests (G-R): the synthetic
+// real-size dataset committed into the shared test database as the owner,
+// queries run as gtm_app (through PgBouncer in CI), cleanup empties every
+// business table again so other test files see an empty database.
+import { randomUUID } from "node:crypto";
+import { drizzle } from "drizzle-orm/node-postgres";
+import type { Pool, PoolClient } from "pg";
+import { businessRestorePlan } from "../../scripts/lib/restore-sql";
+import { seedGoals } from "../../scripts/lib/seed-goals-core";
+import { generateDataset, type SyntheticDataset } from "../../scripts/lib/synthetic/dataset";
+import { assertSeedableDatabase, loadDataset } from "../../scripts/lib/synthetic/load";
+import type { Actor } from "@/server/auth/guards";
+import type { Db } from "@/server/db/client";
+import * as schema from "@/server/db/schema";
+import type { ReadCtx } from "@/server/queries/context";
+import { DEFAULT_TIMEZONE } from "@/domain/time";
+
+export const FIXTURE_TODAY = "2027-03-15";
+export const TZ = DEFAULT_TIMEZONE;
+
+/** An Actor as the guards would build it (tests only: the brand cannot be forged in app code). */
+export function fakeActor(role: "admin" | "viewer", userId: string = randomUUID()): Actor {
+  return Object.freeze({ userId, sessionId: randomUUID(), role, name: `Test ${role}`, email: `${role}@example.test`, mustChangePassword: false }) as unknown as Actor;
+}
+
+export function ctxOf(db: Db, role: "admin" | "viewer" = "viewer", today = FIXTURE_TODAY): ReadCtx {
+  return { actor: fakeActor(role), db, today, tz: TZ };
+}
+
+export function dbOf(pool: Pool | PoolClient): Db {
+  return drizzle(pool as Pool, { schema });
+}
+
+/** Loads the synthetic dataset (and the 2027 draft goals) and commits; returns it. */
+export async function seedSynthetic(owner: Pool, today = FIXTURE_TODAY): Promise<SyntheticDataset> {
+  const d = generateDataset({ today, timeZone: TZ });
+  const c = await owner.connect();
+  try {
+    await c.query("BEGIN");
+    await assertSeedableDatabase(c);
+    await loadDataset(c, d);
+    await seedGoals(c, 2027);
+    await c.query("COMMIT");
+  } catch (e) {
+    await c.query("ROLLBACK");
+    throw e;
+  } finally {
+    c.release();
+  }
+  await owner.query("ANALYZE");
+  return d;
+}
+
+export async function emptyBusinessTables(owner: Pool): Promise<void> {
+  await owner.query(businessRestorePlan().truncate);
+}
