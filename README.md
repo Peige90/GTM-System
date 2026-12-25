@@ -144,6 +144,9 @@ Queries (`src/server/queries/`):
 - `campaign-sql.ts` holds the campaign window and result rules, used for both the table cells and the `campaignResult` filter.
 - `reach.ts` holds "first time a record reached a status". `IMPORT_RAISED_STATUS_COUNTS = false` means a status raised by an import is not a Call, QL or campaign Meeting; change that one constant to count them.
 
+- Database handle: build it only with `createDb()` in `src/server/db/safe-db.ts` (a unit test checks this). If a query fails, the log line is `db_error` with the SQLSTATE, constraint, table and routine only. The error thrown is a `DbError` with the same fields (`isDbError(e, "23505")`). It never carries the query, its values or Postgres's `detail`.
+- Sidebar colour: one token, `--color-sidebar` in `src/app/tokens.css`. `--color-forest` stays for text and headings.
+
 See them locally: `pnpm db:migrate`, `pnpm seed:synthetic`, `pnpm seed-goals --target local`, `pnpm dev`.
 Tests: `tests/integration/queries-*.test.ts` (number = total, rules, speed) and `tests/e2e/` (`pnpm test:e2e` saves screenshots in `test-results/screens/`).
 

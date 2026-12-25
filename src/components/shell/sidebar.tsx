@@ -16,7 +16,7 @@ function Item({ icon, label, badge }: { icon: IconName; label: string; badge?: n
   return (
     <>
       <Icon name={icon} />
-      <span className="flex-1">{label}</span>
+      <span className="min-w-0 flex-1 truncate whitespace-nowrap">{label}</span>
       {badge ? <span className="rounded-lg bg-neon px-1.5 text-2xs font-semibold leading-5 text-forest">{badge}</span> : null}
     </>
   );
@@ -24,9 +24,9 @@ function Item({ icon, label, badge }: { icon: IconName; label: string; badge?: n
 
 function Inactive({ icon, label, badge }: { icon: IconName; label: string; badge?: number }) {
   return (
-    <span aria-disabled="true" title="Arrives with the write milestone" className="flex cursor-default items-center gap-3 rounded-xl px-3 py-2 text-ui text-white/70">
+    <span aria-disabled="true" title="Arrives with the write milestone" className="flex cursor-default items-center gap-2 rounded-xl px-3 py-2 text-ui text-white/70">
       <Item icon={icon} label={label} badge={badge} />
-      <span className="rounded border border-white/30 px-1 text-2xs leading-4 text-white/80">soon</span>
+      <span className="shrink-0 rounded border border-white/30 px-1 text-[10px] leading-4 text-white/80">soon</span>
     </span>
   );
 }
