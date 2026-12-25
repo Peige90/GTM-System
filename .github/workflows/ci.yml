@@ -107,10 +107,13 @@ jobs:
   # 3.9, whose unicodedata is Unicode 13.0.0 (NFKD and \w behaviour). The
   # vendored copy must match the SHA-256 pinned in PLAN §1; parity:functions
   # compares every ported function with it on synthetic cases, and
-  # parity:workbook-load loads the synthetic workbook with PY DB.__init__.
+  # parity:workbook-load loads the synthetic workbook with PY DB.__init__;
+  # parity:synthetic compares the TS engine with PY's (state after finalize and
+  # the B′ ChangeSet, both schema-checked); parity:canary is the B-4 PII canary
+  # of parity:real on a marker fixture.
   python-oracle:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       GTM_ORACLE_PYTHON: python
@@ -137,6 +140,10 @@ jobs:
         run: pnpm parity:functions
       - name: Synthetic workbook loads under PY DB.__init__
         run: pnpm parity:workbook-load
+      - name: P-2 engine parity on synthetic data (TS vs PY state, B′ ChangeSet + schema)
+        run: pnpm parity:synthetic
+      - name: PII canary for parity:real (B-4)
+        run: pnpm parity:canary
 
   # Playwright against `next build && next start` (PLAN §7 E2E), app connected as
   # gtm_app to a throwaway Postgres 17 service. Synthetic data only.

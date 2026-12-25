@@ -33,8 +33,27 @@ fail (never skip) unless the oracle reports Python 3.9 and Unicode 13.0.0.
   copy of `src/domain` and reruns the P-1 cases against the same PY results. Fails when a mutant survives that is not
   documented as equivalent. Run it after changing `src/domain` or the cases; when it reports a survivor, add a case.
   Options: `--jobs N`, `--only <text>`.
+- `pnpm parity:synthetic` — P-2 (G2): the synthetic workbook plus synthetic inbox files (the `synthetic/inbox/`
+  fixtures and files built from the loaded state by `engine/inbox.ts`: matches, conflicts, reviews, subdomain key
+  collisions, rows without a company, ESG, two sheets, …). Per run (review answers + finalize; each file) the vendored
+  PY engine runs in state mode and in B′ mode (`engine_wrapper.py`), the TS engine on the Snapshot equivalent to
+  PY's loaded DB (`engine/dump.ts`). Compared: state after finalize (`engine/compare-state.ts`) and the ChangeSets
+  (`engine/compare-changeset.ts`), Deviation-Register-aware (D1, D5, D8 counted; D12 proved by a second TS run with
+  the app's aliases); every ChangeSet passes Zod and `changeset.schema.json` (`schema_check.py`). `--dump <file>`
+  writes raw mismatch values (synthetic only, mode 600).
+- `pnpm parity:real` — the same on `~/gtm-oracle-real/GTM_Prospect_Database.xlsx` (Mac with FileVault on; fails,
+  never skips, when the file is missing; SHA-256 must match PLAN §1 unless `--accept-new-source`). Inbox files are
+  built from the loaded real state plus any file in `~/gtm-oracle-real/Inbox/`; all dumps live in
+  `~/gtm-oracle-real/tmp/run-*` (mode 700) and are deleted at the end (`tmp_deleted`). Output and the evidence file
+  (`~/GTM-evidence/parity-real-*.log`) carry counts, classes, character-class signatures, lengths and row ordinals
+  only; `G2-repro-*.json` holds synthetic strings with the signature of each mismatch class. `--show-row <n>` writes
+  that row's mismatching values to `~/GTM-evidence/show-row-<n>.txt` (mode 600) for the user to open — not for Claude.
+- `pnpm parity:canary` — B-4 for `parity:real`: runs it on a marker fixture with forced mismatches; fails if a marker
+  reaches stdout, stderr or evidence (other than the `--show-row` file), or if the temp dir survives.
+- `pnpm parity:mutations` also mutates `src/domain/engine` (`engine/` entries of `mutation-list.ts`): each engine
+  mutant is replayed against cached PY runs (state + ChangeSet parity), then against the engine unit tests.
 - `python3 make_xlsx_fixtures.py` — rewrites `synthetic/xlsx/` (byte-identical on every run).
-- `python run_engine.py --mode=meta|functions|workbook` — see the docstring.
+- `python run_engine.py --mode=meta|functions|workbook|load-state|state|changeset|schema-check` — see the docstring.
 
 The two CI commands print through `scripts/lib/diagnostics.ts` (counts and labels only). CI runs them in the
 `python-oracle` job.
