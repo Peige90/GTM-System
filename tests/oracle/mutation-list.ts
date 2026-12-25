@@ -166,3 +166,79 @@ export const MUTATIONS: Mutation[] = [
   m(D, `Math.abs(days) === 1 ? "" : "s"`, `"s"`),
   m(D, `if (cell.value instanceof Date && DURATION_RE`, `if (false && DURATION_RE`),
 ];
+
+// MergeEngine (G2): replayed against cached PY runs (engine-mutant-worker.ts: state + ChangeSet parity,
+// then the engine unit tests). One per rule of PY 472-954 and per deviation / lock rule.
+const E = "engine/db.ts";
+const I = "engine/ingest.ts";
+const C = "engine/emit.ts";
+MUTATIONS.push(
+  // match_account
+  m(E, `if (d && d.startsWith("mail.") && this.idxDom.has(d.slice(5)))`, `if (false)`),
+  m(E, `if (best === null || (ac === cc && cc)) best = iid;`, `if (best === null || ac === cc) best = iid;`),
+  m(E, `if (d && ad && rootDomain(ad) !== rootDomain(d)) continue;`, ``),
+  m(E, `...(cc ? [] : [...this.idxAlias.keys()].filter((k) => k.startsWith(\`\${nn}|\`)))`, ``),
+  // similar_accounts
+  m(E, `if (pyLen(nn) < 3) {`, `if (pyLen(nn) < 2) {`),
+  m(E, `if (ra && rb && ra === rb && ha !== hb)`, `if (ra && rb && ra === rb)`),
+  m(E, `(short.length >= 2 || (sj.length >= 5 && !GENERIC.has(sj)))`, `(short.length >= 2 || sj.length >= 5)`),
+  m(E, `(short.length >= 2 || (sj.length >= 5 && !GENERIC.has(sj)))`, `(short.length >= 2 || (sj.length >= 4 && !GENERIC.has(sj)))`),
+  m(E, `sequenceRatio(nn, bn) >= 0.9`, `sequenceRatio(nn, bn) > 0.9`),
+  m(E, `Math.min(nn.length, bn.length) >= 6`, `Math.min(nn.length, bn.length) >= 5`),
+  m(E, `.sort((x, y) => this.acc(x).seq - this.acc(y).seq || x - y)`, ``),
+  m(E, `for (const [j, why] of this.similarAccountsAll(iid).slice(0, 3))`, `for (const [j, why] of this.similarAccountsAll(iid).slice(0, 4))`),
+  // upsert_account
+  m(E, `if (fld === "Website") val = rootDomain(val) || val;`, ``),
+  m(E, `else if (HIST_A.has(fld)) this.addConflict(t, fld, cur, val, src);`, ``),
+  m(E, `this.addNote(t, src, \`\${fld}: \${val}\`);`, `void 0;`),
+  m(E, `if (rank(st) > rank(a.own)) a.own = asStatus(st);`, ``),
+  m(E, `if (rec.conflicts.some((x) => x.field === c.field && x.incoming === c.incoming && x.source === c.source)) return;`, ``),
+  m(E, `if (cur.includes(line)) return;`, ``),
+  m(E, `if (fld === "Website") this.indexAcc(a);`, ``),
+  // upsert_prospect
+  m(E, `if (li) p = this.idxLi.get(li) ?? this.proAlias.get(\`li:\${li}\`) ?? null;`, ``),
+  m(E, `p = this.idxEmail.get(email) ?? this.proAlias.get(\`email:\${email}\`) ?? null;`, `p = this.idxEmail.get(email) ?? null;`),
+  m(E, `if ((li && qli && li !== qli) || (email.includes("@") && qe.includes("@") && email !== qe))`, `if (email.includes("@") && qe.includes("@") && email !== qe)`),
+  m(E, `if (fld === "LinkedIn" && liKey(cur) === liKey(val)) continue;`, ``),
+  m(E, `if (p.acc !== iid) this.addConflict(t, "Company"`, `if (false) this.addConflict(t, "Company"`),
+  m(E, `else if (!p.newThisRun) this.report.proMatch++;`, `else this.report.proMatch++;`),
+  // locks
+  m(E, `        if (locked) {
+          this.addConflict(t, fld, a.f[fld], val, src);
+          continue;
+        }`, ``),
+  m(E, `if (a.locked.has("own_status")) {`, `if (false) {`),
+  m(E, `if (rec.locked.has("notes")) return this.addConflict(target, "Notes", rec.f.Notes, line, src);`, ``),
+  m(E, `for (const fid of B.locked) A.locked.add(fid);`, ``),
+  // merges
+  m(E, String.raw`for (const line of v2.split("\n")) if (!acc.includes(line)) acc = pyStrip(${"`"}${"${acc}"}\n${"${line}"}${"`"});` + "\n        A.f[k] = acc;", "acc = v2;\n        A.f[k] = acc;"),
+  m(E, `todate(v)! < todate(A.f[k])!`, `todate(v)! > todate(A.f[k])!`),
+  m(E, `} else if (STATUS_RANK[B.own] > STATUS_RANK[A.own]) A.own = B.own;`, `}`),
+  m(E, `if (al && al !== accountKey(A.f)) {`, `if (al) {`),
+  m(E, `if (bli && bli !== liKey(pa.f.LinkedIn)) this.proAlias.set(\`li:\${bli}\`, pa);`, ``),
+  // finalize
+  m(E, `clash = [seen.get(k)!, iid];`, `clash = [iid, seen.get(k)!];`),
+  m(E, `if (!s(a.f.Country) && truthy(a.f.Website)) set("Country", "country", countryFromDomain(a.f.Website));`, ``),
+  m(E, `seg.startsWith("Chưa phân loại") || seg.endsWith(" ?")`, `seg.startsWith("Chưa phân loại")`),
+  m(E, `else if (a.f.Outcome === "Not started" && a.f.Status !== "Target") set("Outcome", "outcome", "Open");`, ``),
+  m(E, `if (!a.locked.has("segment")) a.f.Segment`, `a.f.Segment`),
+  m(E, `      this.flagConflicts(t.a);`, ``),
+  m(E, `if (A.f["Account key"] === B.f["Account key"]) continue;`, ``, "after finalize's merge loop no two live accounts share a key (PY 847 is unreachable for new rows too); the pair is already dropped as merged"),
+  m(E, `if (!s(p.f.Seniority) && !p.locked.has("seniority"))`, `if (!s(p.f.Seniority))`),
+  // ingest_file
+  m(I, "pyRegex(String.raw`\\besg\\b`)", "pyRegex(String.raw`esg`)"),
+  m(I, '![...personCols].every((c) => c === "email")', "true"),
+  m(I, "const d = rootDomain(email) || rootDomain(v.website ?? null);", "const d = rootDomain(v.website ?? null);"),
+  m(I, "|stt|", "|"),
+  m(I, '.join(" / "), 0, 150)', '.join(" / "), 0, 149)'),
+  m(I, "if (v.location && v.country)", "if (v.location)"),
+  m(I, 'if (!("company_linkedin" in v)) v.company_linkedin = li;', "v.company_linkedin = li;"),
+  m(I, "sheet && tables.length > 1 ?", "sheet && tables.length > 9 ?"),
+  m(I, "if (!cur || d > cur) {", "if (!cur || d < cur) {"),
+  // ChangeSet
+  m(C, "accountRef: finalAcc(r.acc!).ref, prospectRef: r.pro ? finalPro(r.pro).ref : null", 'accountRef: db.accounts.get(r.acc!)?.ref ?? "tmp:acc:0", prospectRef: r.pro ? finalPro(r.pro).ref : null'),
+  m(C, "    if (m.dropIsNew) continue;\n    const keepRef", "    const keepRef"),
+  m(C, '!same(before[fid], pre.get(ref)?.[fid]) ? "import"', 'same(before[fid], pre.get(ref)?.[fid]) ? "import"'),
+  m(C, "for (const al of splitList(a.f[KEY_ALIAS_COL])) if (!skip.has(al))", "for (const al of splitList(a.f[KEY_ALIAS_COL])) if (al)"),
+);
+

@@ -349,3 +349,70 @@ describe("checkInvariants", () => {
     expect(orphan).toEqual({ ok: false, counts: expect.objectContaining({ orphanProspects: 1 }) });
   });
 });
+
+describe("PY boundary rules (each kills one engine mutant of parity:mutations)", () => {
+  it("match_account: without countries on either side the first candidate stays (PY 523 `ac == cc and cc`)", () => {
+    const x = acc({ company: "Twin Co", country: null });
+    const y = acc({ company: "Twin Co", country: null });
+    const db = new MergeDb(snap({ accounts: [x, y] }));
+    expect(db.acc(db.matchAccount({ Company: "Twin Co" })[0]!).ref).toBe(x.id);
+  });
+  it("similar_accounts boundaries: names of 2 characters, one-token prefixes under 5, ratio exactly 0.9, names under 6", () => {
+    // Fuzzy cases share one website so the other name is a candidate (same root, same host: PY 553 does not fire).
+    const pairs: [string, string, string | null, boolean][] = [
+      ["Qx", "QX", null, false], // len(nn) < 3: no suggestion even for the same name on another website
+      ["Nova", "Nova Data", null, false], // one-token prefix "nova" is shorter than 5
+      ["Novas", "Novas Data", "Tên này là phần đầu của tên kia", false],
+      ["Abcdefghij", "Abcdefghix", "Tên gần giống (có thể sai chính tả)", true], // ratio exactly 0.9
+      ["Abcde", "Abcdex", null, true], // ratio 0.909 but the shorter name has 5 characters
+    ];
+    for (const [neu, old, why, shared] of pairs) {
+      const b = acc({ company: old, website: shared ? "shared.test" : `${old.length}-old.test`, country: "Vietnam" });
+      const db = new MergeDb(snap({ accounts: [b] }));
+      // Created under another country (else "Qx" would match "QX" by name), then moved to the same country.
+      const [id, created] = db.findOrCreate({ Company: neu, Country: "Japan" }, false);
+      expect(created).toBe(true);
+      db.acc(id).f.Country = "Vietnam";
+      db.acc(id).f.Website = shared ? "shared.test" : "other-new.test";
+      expect(db.similarAccountsAll(id).map(([, w]) => w)).toEqual(why ? [why] : []);
+    }
+  });
+  it("add_note keeps one copy of the same note; same name with another LinkedIn is a new prospect", () => {
+    const a = acc({ company: "Acme", website: "acme.com" }, { key: "acme.com" });
+    const p = pro(a, { full_name: "Lan Tran", linkedin: "https://linkedin.com/in/lan-a" }, { key: "li:lan-a" });
+    const r = run(snap({ accounts: [a], prospects: [p] }), [
+      { Company: "Acme", Website: "acme.com", Notes: "same" },
+      { Company: "Acme", Website: "acme.com", Notes: "same" },
+      { Company: "Acme", Website: "acme.com", "Full name": "Lan Tran", LinkedIn: "linkedin.com/in/lan-b" },
+    ]);
+    expect(r.db.accounts.values().next().value!.f.Notes).toBe("[Import: file.csv] same");
+    expect(r.changeSet.prospects.create).toHaveLength(1);
+    expect(r.changeSet.reviews.create.map((x) => x.reason)).toEqual(["Cùng tên, cùng công ty nhưng LinkedIn/email khác"]);
+  });
+  it("prospect merge: a differing LinkedIn of B becomes an alias of A (D16)", () => {
+    const a = acc({ company: "Acme", website: "acme.com" });
+    const p = pro(a, { full_name: "Lan", email: "lan@acme.com", linkedin: "https://linkedin.com/in/lan-a" });
+    const q = pro(a, { full_name: "Lan", email: "lan@acme.com", linkedin: "https://linkedin.com/in/lan-b" });
+    const r = runEngine({ snapshot: snap({ accounts: [a], prospects: [p, q] }), sourceLabel: "S", merges: [{ entity: "prospect", keepId: p.id, dropId: q.id, reviewId: null }] });
+    expect(r.db.prospectAliasesOf(r.db.prospects[0]!)).toEqual([{ kind: "li", value: "lan-b" }]);
+  });
+  it("finalize recomputes a segment ending in ' ?' on an untouched account; a locked empty seniority stays empty", () => {
+    const a = acc({ company: "Acme", website: "acme.com.au", country: "Australia", region: "ANZ", industry: "Fintech", segment: "Fintech ?" }, { key: "acme.com.au" });
+    const p = pro(a, { full_name: "Lan", email: "lan@acme.com.au", title: "CTO", seniority: null }, { key: "lan@acme.com.au", lockedFields: ["seniority"] });
+    const r = runEngine({ snapshot: snap({ accounts: [a], prospects: [p] }), sourceLabel: "S" });
+    expect(r.db.accounts.values().next().value!.f.Segment).not.toBe("Fintech ?");
+    expect(r.db.prospects[0]!.f.Seniority).toBeNull();
+  });
+  it("ingest: Sub-segment is cut at 150 characters; Location needs a Country on the row; a company LinkedIn column wins over a /company/ URL", () => {
+    const long = "x".repeat(160);
+    const t = table({ ...MAP, "Company LinkedIn": "company_linkedin" }, ["Company", "Industry", "Country", "Location", "Company LinkedIn", "LinkedIn"], [
+      ["One", long, "", "Hanoi", "https://linkedin.com/company/one-page", "https://linkedin.com/company/one-other"],
+    ]);
+    const r = runEngine({ snapshot: snap({}), sourceLabel: "S", tables: [t] });
+    const f = r.changeSet.accounts.create[0]!.fields;
+    expect((f.sub_segment as string).length).toBe(150);
+    expect(f.linkedin_company).toBe("https://linkedin.com/company/one-page");
+    const loc = runEngine({ snapshot: snap({}), sourceLabel: "S", tables: [table(MAP, ["Company", "Country", "Location"], [["Two", "", "Hanoi"], ["Three", "Vietnam", "Hanoi"]])] });
+    expect(loc.changeSet.accounts.create.map((x) => x.fields.notes ?? null)).toEqual([null, "[S] Location: Hanoi"]);
+  });
+});

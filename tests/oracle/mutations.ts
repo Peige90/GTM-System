@@ -10,6 +10,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { type Mutation, KEYWORD_REGEXES, MUTATIONS } from "./mutation-list";
+import { prepareEngineOracle } from "./engine/oracle-prep";
 import { oracleRun } from "./oracle-run";
 import { type OracleMeta, assertOracleVersion, runOracle } from "./python";
 
@@ -42,15 +43,27 @@ function mutate(x: Mutation): string {
 function makeCopy(dir: string): void {
   mkdirSync(path.join(dir, "tests/oracle"), { recursive: true });
   cpSync(DOMAIN, path.join(dir, "src/domain"), { recursive: true });
-  for (const f of ["compare.ts", "port.ts", "typed.ts", "mutant-worker.ts"]) cpSync(path.join(ROOT, "tests/oracle", f), path.join(dir, "tests/oracle", f));
+  for (const f of ["compare.ts", "port.ts", "typed.ts", "mutant-worker.ts", "engine-mutant-worker.ts", "engine"]) cpSync(path.join(ROOT, "tests/oracle", f), path.join(dir, "tests/oracle", f), { recursive: true });
+  // Engine mutants: the engine unit tests run in the copy too.
+  mkdirSync(path.join(dir, "tests/unit/domain"), { recursive: true });
+  mkdirSync(path.join(dir, "tests/support"), { recursive: true });
+  for (const f of ["engine.test.ts", "engine-deviations.test.ts"]) cpSync(path.join(ROOT, "tests/unit/domain", f), path.join(dir, "tests/unit/domain", f));
+  cpSync(path.join(ROOT, "tests/support/engine-fixtures.ts"), path.join(dir, "tests/support/engine-fixtures.ts"));
+  cpSync(path.join(ROOT, "scripts/lib/synthetic"), path.join(dir, "scripts/lib/synthetic"), { recursive: true });
+  writeFileSync(
+    path.join(dir, "vitest.mutant.mts"),
+    `import path from "node:path";\nexport default { resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } }, test: { include: ["tests/unit/domain/engine*.test.ts"], environment: "node" } };\n`,
+  );
   symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"));
   writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2022", module: "esnext", moduleResolution: "bundler", esModuleInterop: true, resolveJsonModule: true, paths: { "@/*": ["./src/*"] } } }));
 }
 
 /** "survived", or "killed <by>": a function name, or crash/timeout (reported apart: the mutant may not even compile). */
 function runMutant(dir: string, runDir: string, file: string): Promise<string> {
+  const engine = file.startsWith("engine/");
+  const worker = engine ? ["tests/oracle/engine-mutant-worker.ts", path.join(runDir, "engine")] : ["tests/oracle/mutant-worker.ts", runDir, file];
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(ROOT, "node_modules/tsx/dist/cli.mjs"), "tests/oracle/mutant-worker.ts", runDir, file], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(process.execPath, [path.join(ROOT, "node_modules/tsx/dist/cli.mjs"), ...worker], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), TIMEOUT_MS);
     child.stdout.on("data", (x) => (out += x));
@@ -76,11 +89,20 @@ async function main(): Promise<number> {
     const runDir = path.join(work, "run");
     mkdirSync(runDir);
     await oracleRun(runDir, meta, { fuzzPerFn: 150, seed: 20261220 });
+    const withEngine = all.some((x) => x.file.startsWith("engine/"));
+    if (withEngine) {
+      mkdirSync(path.join(runDir, "engine"));
+      await prepareEngineOracle(path.join(runDir, "engine"));
+    }
 
     const baseline = path.join(work, "baseline");
     makeCopy(baseline);
     const base = await runMutant(baseline, runDir, "");
     if (base !== "survived") throw new Error(`the unmutated port must pass first (${base}); run pnpm parity:functions`);
+    if (withEngine) {
+      const eb = await runMutant(baseline, runDir, "engine/db.ts");
+      if (eb !== "survived") throw new Error(`the unmutated engine must pass first (${eb}); run pnpm parity:synthetic`);
+    }
 
     const verdicts: string[] = new Array(all.length);
     let next = 0;
@@ -118,6 +140,10 @@ async function main(): Promise<number> {
         console.log(`${alive ? "SURVIVED" : `NOT EQUIVALENT (${verdicts[i]})`} ${x.file}: ${JSON.stringify(x.find)} -> ${JSON.stringify(x.replace)}`);
       }
     });
+    const engineAll = all.filter((x) => x.file.startsWith("engine/"));
+    const engineKilled = engineAll.filter((x) => verdicts[all.indexOf(x)] !== "survived").length;
+    const byParity = engineAll.filter((x) => verdicts[all.indexOf(x)]!.startsWith("killed parity")).length;
+    console.log(`parity_mutations_engine mutants=${engineAll.length} killed=${engineKilled} by_parity=${byParity} by_unit=${engineAll.filter((x) => verdicts[all.indexOf(x)] === "killed unit").length}`);
     console.log(`parity_mutations mutants=${all.length} killed=${killed} crashed=${crashed} equivalent=${equivalent} unexpected=${bad} jobs=${jobs} seconds=${Math.round((Date.now() - started) / 1000)}`);
     return bad === 0 ? 0 : 1;
   } finally {
