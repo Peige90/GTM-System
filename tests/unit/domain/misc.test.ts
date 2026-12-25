@@ -26,7 +26,7 @@ describe("errors", () => {
   });
 });
 
-describe("engine signatures (G2 lands the port)", () => {
+describe("engine signatures (port landed in G2)", () => {
   const ctx = {
     snapshot: { dataVersion: 0, accounts: [], prospects: [], accountAliases: [], prospectAliases: [], reviews: [], conflicts: [], researchHashes: [] },
     sourceLabel: "Import: x.csv",
@@ -34,23 +34,19 @@ describe("engine signatures (G2 lands the port)", () => {
     timeZone: "Asia/Ho_Chi_Minh",
     mode: "standard" as const,
   };
-  it("every entry point throws NOT_IMPLEMENTED", () => {
-    const calls = [
-      () => engine.ingestRecords([], {}, ctx),
-      () => engine.finalize(ctx),
-      () => engine.mergeRecords("account", "a", "b", null, ctx),
-      () => engine.editFields("account", "a", {}, {}, ctx),
-      () => engine.checkInvariants(ctx.snapshot),
-    ];
-    for (const c of calls) {
-      expect(c).toThrow(NotImplementedError);
+  it("entry points run on an empty snapshot; only the app-export mode (D9, gate G3) is not implemented", () => {
+    expect(engine.ingestRecords([], {}, ctx)).toEqual(emptyChangeSet());
+    expect(engine.finalize(ctx)).toEqual(emptyChangeSet());
+    expect(engine.checkInvariants(ctx.snapshot).ok).toBe(true);
+    for (const c of [() => engine.mergeRecords("account", "a", "b", null, ctx), () => engine.editFields("account", "a", {}, {}, ctx)]) {
       try {
         c();
+        throw new Error("expected NOT_FOUND");
       } catch (e) {
-        expect(isDomainError(e, "NOT_IMPLEMENTED")).toBe(true);
+        expect(isDomainError(e, "NOT_FOUND")).toBe(true);
       }
     }
-    expect(emptyChangeSet().engine).toBe("ts");
+    expect(() => engine.ingestRecords([], {}, { ...ctx, mode: "app-export" })).toThrow(NotImplementedError);
   });
 });
 
