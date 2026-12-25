@@ -37,6 +37,12 @@ export async function seedSynthetic(owner: Pool, change: (d: SyntheticDataset) =
   const c = await owner.connect();
   try {
     await c.query("BEGIN");
+    // The test database is shared by every integration file and their order differs between
+    // runs (it did in CI): start from empty business tables instead of assuming the previous
+    // file cleaned up. Only ever on a database labelled `test`.
+    const { rows } = await c.query<{ environment: string | null }>("SELECT environment FROM gtm.app_meta WHERE id = 1");
+    if (rows[0]?.environment !== "test") throw new Error("seedSynthetic only runs on a database labelled test.");
+    await c.query(businessRestorePlan().truncate);
     await assertSeedableDatabase(c);
     await loadDataset(c, d);
     await seedGoals(c, 2027);
@@ -51,6 +57,9 @@ export async function seedSynthetic(owner: Pool, change: (d: SyntheticDataset) =
   return d;
 }
 
+/** Empties every business table of the shared test database (label `test` only). Files that commit business rows call it in afterAll; files that need an empty database call it first. */
 export async function emptyBusinessTables(owner: Pool): Promise<void> {
+  const { rows } = await owner.query<{ environment: string | null }>("SELECT environment FROM gtm.app_meta WHERE id = 1");
+  if (rows[0]?.environment !== "test") throw new Error("emptyBusinessTables only runs on a database labelled test.");
   await owner.query(businessRestorePlan().truncate);
 }

@@ -5,10 +5,13 @@ import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { EVENT_TYPES } from "@/domain/timeline";
+import { emptyBusinessTables } from "../support/read-fixture";
 
 const owner = new Pool({ connectionString: inject("ownerUrl"), max: 2 });
 const app = new Pool({ connectionString: inject("appUrl"), max: 2 });
 afterAll(async () => {
+  // This file commits business rows; leave the shared test database empty for the next file.
+  await emptyBusinessTables(owner);
   await owner.end();
   await app.end();
 });

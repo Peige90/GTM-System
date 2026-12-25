@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { ctxOf, dbOf, TZ } from "../support/read-fixture";
+import { ctxOf, dbOf, emptyBusinessTables, TZ } from "../support/read-fixture";
 import { DashboardFilter, type ProspectFilterInput, type AccountFilterInput } from "@/domain/filters";
 import { addDays, startOfDay } from "@/domain/time";
 import { actors, events, sourceLabels, type TimelineEventInput } from "@/domain/timeline";
@@ -27,6 +27,13 @@ const at = (date: string, hour = 10) => new Date(startOfDay(date, TZ).getTime() 
 const day = (n: number) => addDays(TODAY, n);
 
 beforeAll(async () => {
+  // Hand-built cases need an empty business database; don't rely on the previous file (order varies).
+  const owner = new Pool({ connectionString: inject("ownerUrl"), max: 1 });
+  try {
+    await emptyBusinessTables(owner);
+  } finally {
+    await owner.end();
+  }
   client = await app.connect();
   await client.query("BEGIN");
   const { rows } = await client.query<{ n: number }>("SELECT count(*)::int AS n FROM gtm.accounts");
