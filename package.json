@@ -39,7 +39,9 @@
     "synthetic:workbook": "tsx scripts/synthetic-workbook.ts",
     "parity:functions": "tsx tests/oracle/parity-functions.ts",
     "parity:workbook-load": "tsx tests/oracle/workbook-load.ts",
-    "parity:mutations": "tsx tests/oracle/mutations.ts"
+    "parity:mutations": "tsx tests/oracle/mutations.ts",
+    "parity:synthetic": "tsx tests/oracle/parity-engine.ts --synthetic",
+    "parity:real": "tsx tests/oracle/parity-engine.ts --real"
   },
   "dependencies": {
     "@tanstack/react-table": "9.3.1",
