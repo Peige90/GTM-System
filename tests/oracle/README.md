@@ -20,13 +20,21 @@ fail (never skip) unless the oracle reports Python 3.9 and Unicode 13.0.0.
 - `pnpm parity:functions` — P-1. Builds the cases (`cases.ts`: hand-picked edge cases, seeded fuzz, an exhaustive
   sweep over every Unicode 13 code point for title/lower/strip_accents/`\W`/headers/name tokens, and `read_table_rows`
   on the files in `synthetic/` plus generated edge files), runs them through `run_engine.py --mode=functions` and
-  through the port in `src/domain/` (`port.ts`), and compares typed values (`typed.ts`). Counted, allowed
-  differences: **D6** (`s()` of an integral float: PY `"5.0"`, port `"5"`) and **D12** (the port maps Last touch
-  headers to `last_touch`; PY leaves them unmapped). Options: `--fuzz N` (cases per function, default 150),
+  through the port in `src/domain/` (`port.ts`), and compares typed values (`typed.ts`, `compare.ts`). Deviations
+  registered in PLAN §3.4 are proved by rule and counted apart from `exact`: `d6` (a value derived from an integral
+  float: PY reads `"250.0"`, the port `"250"`, so size band and keys can differ), `d6ReaderFiles`/`d6ReaderCells`
+  (xlsx cells that PY reads as such a float and the port as the equal number), `d12` (the port maps Last touch
+  headers; PY leaves them unmapped), `d17` (a wrong `<dimension>` tag: the port reads every cell, PY what the tag
+  covers). Options: `--fuzz N` (cases per function, default 150),
   `--seed N`, `--dump <file>` (raw values of mismatches, mode 600, for local debugging).
 - `pnpm parity:workbook-load` — the synthetic 6-sheet workbook (`pnpm synthetic:workbook`) loads under PY
   `DB.__init__` with the counts of `synthetic/expected-counts.json`.
+- `pnpm parity:mutations` — local only, about a minute: applies each source mutation of `mutation-list.ts` to a temp
+  copy of `src/domain` and reruns the P-1 cases against the same PY results. Fails when a mutant survives that is not
+  documented as equivalent. Run it after changing `src/domain` or the cases; when it reports a survivor, add a case.
+  Options: `--jobs N`, `--only <text>`.
+- `python3 make_xlsx_fixtures.py` — rewrites `synthetic/xlsx/` (byte-identical on every run).
 - `python run_engine.py --mode=meta|functions|workbook` — see the docstring.
 
-Both commands print through `scripts/lib/diagnostics.ts` (counts and labels only). CI runs them in the
+The two CI commands print through `scripts/lib/diagnostics.ts` (counts and labels only). CI runs them in the
 `python-oracle` job.
