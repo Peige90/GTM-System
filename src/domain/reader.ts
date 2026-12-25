@@ -4,7 +4,7 @@
 // xlsx sheets (skipping README/instruction/list/pivot sheets), and find the
 // header row in the first 15 rows. Parses a given Buffer; no other I/O.
 // The CSV state machine is a port of CPython 3.9 _csv.c (excel dialect) rather
-// than papaparse: PY splits the text with str.splitlines() first, so a quoted
+// than a CSV package: PY splits the text with str.splitlines() first, so a quoted
 // field never keeps its line break, and odd quoting follows csv's non-strict rules.
 import ExcelJS from "exceljs";
 import { type AliasField, mapHeaders, normHeader } from "./aliases";
@@ -178,9 +178,24 @@ const SKIP_SHEET_RE = pyRegex(String.raw`readme|huong dan|instruction|lists?$|pi
 
 const pad = (n: number, w: number) => String(n).padStart(w, "0");
 
+const EXCEL_EPOCH_MS = Date.UTC(1899, 11, 30);
+/** openpyxl TIMEDELTA_RE: an elapsed-time format ([h]:mm, [mm]:ss, …), looked up in the first format section. */
+const DURATION_RE = /\[hh?\]|\[mm?\]|\[ss?\]/i;
+
+/** Python str(timedelta): "10:30:00", "1 day, 12:00:00", "2 days, 6:00:00.500000". */
+function durationText(ms: number): string {
+  const days = Math.floor(ms / 86_400_000);
+  const rest = ms - days * 86_400_000;
+  const sec = Math.floor(rest / 1000);
+  const time = `${Math.floor(sec / 3600)}:${pad(Math.floor(sec / 60) % 60, 2)}:${pad(sec % 60, 2)}${rest % 1000 ? `.${pad((rest % 1000) * 1000, 6)}` : ""}`;
+  return days ? `${days} day${Math.abs(days) === 1 ? "" : "s"}, ${time}` : time;
+}
+
 /** openpyxl (data_only) value of an exceljs cell. */
 function cellValue(cell: ExcelJS.Cell | undefined): ReaderCell {
   if (!cell || cell.type === ExcelJS.ValueType.Merge) return null; // openpyxl: only the merge's top-left cell has a value
+  // An elapsed-time cell: openpyxl yields datetime.timedelta, whose s() is str(timedelta).
+  if (cell.value instanceof Date && DURATION_RE.test((cell.numFmt ?? "").split(";")[0]!)) return durationText(cell.value.getTime() - EXCEL_EPOCH_MS);
   return plain(cell.value);
 }
 
@@ -202,7 +217,11 @@ function plain(v: ExcelJS.CellValue | undefined): ReaderCell {
   return null;
 }
 
-/** openpyxl read-only iter_rows(values_only=True): rows 1..max_row, each padded to columns 1..max_column. */
+/**
+ * openpyxl read-only iter_rows(values_only=True): rows 1..max_row, each padded to
+ * columns 1..max_column. D17: the size is the real extent of the cells; openpyxl
+ * trusts the sheet's <dimension> tag and drops cells outside a tag that is too small.
+ */
 function sheetGrid(ws: ExcelJS.Worksheet): ReaderCell[][] {
   const maxRow = ws.rowCount;
   let maxCol = 0;

@@ -14,6 +14,9 @@ Everything here is generated or hand-written; nothing is copied from the real wo
   fullwidth/Greek text), `contacts_utf16.tsv` (UTF-16-LE with BOM, person list), `accounts_name_location.csv`
   (account list with "Name" and "Location" columns). `pnpm parity:functions` also writes more edge files (cp1258,
   latin-1, UTF-16 without BOM, NUL, field limit, a multi-sheet xlsx) to a temp dir.
+- `xlsx/` — hand-made workbooks written by `tests/oracle/make_xlsx_fixtures.py`: `dimension_*.xlsx` (the same table with
+  a correct, too small, oversized or missing `<dimension>` tag, D17) and `cell_types.xlsx` (numbers stored as `250.0`,
+  elapsed-time/time/date cells, sheet titles for the skip rule).
 - `expected-counts.json` — counts of `scripts/lib/synthetic/dataset.ts` for the recorded seed and day (PLAN §1 sizes).
   `tests/unit/synthetic-dataset.test.ts` fails when the generator drifts. A future `migrate-excel` test mode checks a
   migrated synthetic workbook against these counts.

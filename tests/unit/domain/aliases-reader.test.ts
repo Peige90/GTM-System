@@ -103,6 +103,31 @@ describe("reader (PY read_table_rows 347-373)", () => {
     expect(tables[0]!.body).toEqual([["Acme", 250, new Date(Date.UTC(2024, 0, 15)), "ab", null]]);
   });
 
+  it("D17: the <dimension> tag does not change what is read (openpyxl drops or pads cells by it)", async () => {
+    const table = (name: string) => readTableRows(read(`xlsx/dimension_${name}.xlsx`), "research.xlsx");
+    const correct = await table("correct");
+    expect(correct[0]!.headers).toEqual(["Company", "Website", "Country", "Employees", "Notes"]);
+    expect(correct[0]!.body).toEqual([
+      ["Siam Lotus Test", "siamlotus-test.co.th", "Thailand", 250, "first"],
+      ["Sao Mai Test", "saomai-test.vn", "Vietnam", 40, null],
+      ["Kangaroo Paws Test", "kpanalytics-test.com.au", "Australia", null, "last"],
+    ]);
+    for (const wrong of ["a1", "a1_c2", "oversized", "missing"]) expect(await table(wrong)).toEqual(correct);
+  });
+
+  it("sheet titles ('Listing' is read, 'Hướng dẫn' and '… list' are not) and elapsed-time cells", async () => {
+    const tables = await readTableRows(read("xlsx/cell_types.xlsx"), "cell_types.xlsx");
+    expect(tables.map((t) => t.sheet)).toEqual(["Research", "Listing"]);
+    expect(tables[0]!.body[0]).toEqual(["Float Co", 250, 4, 1000]); // stored as "250.0": D6
+    expect(tables[0]!.body[3]).toEqual(["Duration Co", "10:30:00", "1 day, 12:00:00", "2 days, 6:00:00"]);
+    expect(tables[0]!.body[4]).toEqual(["Duration Co 2", "0:45:00", "10 days, 0:00:01", "0:00:00"]);
+  });
+
+  it("';' wins only with more than twice the other delimiter's count", async () => {
+    expect((await readTableRows(Buffer.from("Company;Country;Notes,x\n"), "a.csv"))).toEqual([]);
+    expect((await readTableRows(Buffer.from("Company;Country;Notes;City,x\n"), "a.csv"))[0]!.headers).toEqual(["Company", "Country", "Notes", "City,x"]);
+  });
+
   it("a broken workbook is IMPORT_UNREADABLE; suffix picks the branch", async () => {
     await expect(readTableRows(Buffer.from("not a zip"), "x.xlsx")).rejects.toSatisfy((e: unknown) => isDomainError(e, "IMPORT_UNREADABLE"));
     expect(fileSuffix("Inbox/a.b.CSV")).toBe(".csv");

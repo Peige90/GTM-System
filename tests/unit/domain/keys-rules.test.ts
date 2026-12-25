@@ -60,6 +60,13 @@ describe("rules (PY 71-235)", () => {
     expect(countryNorm("côte d'ivoire")).toBe("Côte D'Ivoire");
   });
 
+  it("D6: an integral number is read as '250', not Python's '250.0' (size band, keys)", () => {
+    expect(sizeBand(250)).toBe("201-500"); // PY size_band(250.0) reads 250 and 0: 51-200
+    expect(sizeBand("250.0")).toBe("51-200");
+    expect(sizeBand(1000)).toBe("501-1000"); // PY size_band(1000.0): 201-500
+    expect(accountKey({ Company: 7 })).toBe("7|?"); // PY account_key: 70|?
+  });
+
   it("country_from_domain, country_code, region", () => {
     expect(countryFromDomain("siam.co.th")).toBe("Thailand");
     expect(countryFromDomain("foo.com")).toBe("");
