@@ -5,7 +5,7 @@
 // re-renders with the filter, and every other picker / chip of the same field
 // reads the same URL, so the header filter and the chip bar stay one.
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import { withParams } from "../links";
 import { Icon } from "../ui/icons";
 
@@ -38,16 +38,28 @@ export function MultiSelect({ label, param, options, selected, basePath, query, 
     const close = (e: MouseEvent) => {
       if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
-  const chosen = new Set(selected);
+  // Ticks show at once and add up while the server re-renders the page.
+  const [current, setCurrent] = useOptimistic(selected);
+  const chosen = new Set(current);
   const toggle = (value: string) => {
-    const next = chosen.has(value) ? selected.filter((v) => v !== value) : [...selected, value];
+    const next = chosen.has(value) ? current.filter((v) => v !== value) : [...current, value];
     const changes: Record<string, string[] | undefined> = { [param]: next };
     for (const r of reset) changes[r] = undefined;
-    start(() => router.push(withParams(query, changes, basePath), { scroll: false }));
+    start(() => {
+      setCurrent(next);
+      router.push(withParams(query, changes, basePath), { scroll: false });
+    });
   };
   const shown = options.filter((o) => o.label.toLowerCase().includes(needle.trim().toLowerCase()));
 
@@ -55,15 +67,15 @@ export function MultiSelect({ label, param, options, selected, basePath, query, 
     <div ref={box} className="relative inline-block">
       <button
         type="button"
-        aria-haspopup="listbox"
+        aria-haspopup="true"
         aria-expanded={open}
         aria-label={variant === "icon" ? `Filter ${label}` : undefined}
         data-testid={`filter-${param}`}
         onClick={() => setOpen((o) => !o)}
         className={
           variant === "icon"
-            ? `rounded p-0.5 ${selected.length ? "text-leaf" : "text-cool-gray"} hover:text-forest`
-            : `inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-meta font-medium ${selected.length ? "border-mint-line bg-mint text-leaf" : "border-line bg-white text-forest"} hover:border-leaf-soft`
+            ? `rounded p-0.5 ${current.length ? "text-leaf" : "text-cool-gray"} hover:text-forest`
+            : `inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-meta font-medium ${current.length ? "border-mint-line bg-mint text-leaf" : "border-line bg-white text-forest"} hover:border-leaf-soft`
         }
       >
         {variant === "icon" ? (
@@ -71,13 +83,13 @@ export function MultiSelect({ label, param, options, selected, basePath, query, 
         ) : (
           <>
             {label}
-            {selected.length > 0 && <span className="rounded bg-white px-1 text-2xs">{selected.length}</span>}
+            {current.length > 0 && <span className="rounded bg-white px-1 text-2xs">{current.length}</span>}
             <Icon name="chevron" size={14} />
           </>
         )}
       </button>
       {open && (
-        <div role="listbox" aria-multiselectable="true" aria-label={label} className="absolute left-0 z-30 mt-2 w-72 rounded-2xl border border-line bg-white p-2 normal-case tracking-normal shadow-[0_8px_24px_rgba(0,30,43,0.12)]">
+        <div role="group" aria-label={label} className="absolute left-0 z-30 mt-2 w-72 rounded-2xl border border-line bg-white p-2 normal-case tracking-normal shadow-[0_8px_24px_rgba(0,30,43,0.12)]">
           {options.length > 7 && (
             <input
               autoFocus

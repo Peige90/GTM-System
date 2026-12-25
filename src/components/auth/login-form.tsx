@@ -8,7 +8,8 @@ import { postAuth, type AuthCallResult } from "./post-auth";
 
 /** Sign-in messages of the Pen frame "Auth Messages". Wrong email and wrong password share one message. */
 function noticeFor(r: Exclude<AuthCallResult, { ok: true }>): AuthNotice {
-  if (r.code === "ACCOUNT_NOT_ACTIVE") return { tone: "amber", title: "Your account is waiting for approval or is turned off.", body: "An admin approves every new account. No email is sent; ask your admin." };
+  // BANNED_USER is the admin plugin's own check; pending and disabled accounts are both banned (PLAN §3.5).
+  if (r.code === "ACCOUNT_NOT_ACTIVE" || r.code === "BANNED_USER") return { tone: "amber", title: "Your account is waiting for approval or is turned off.", body: "An admin approves every new account. No email is sent; ask your admin." };
   if (r.code === "TEMP_PASSWORD_EXPIRED") return { tone: "danger", title: "Your temporary password has expired.", body: "It was valid for 24 hours. Ask your admin for a new one." };
   if (r.code === "TEMPORARILY_LOCKED") return { tone: "amber", title: "This email is locked for a while.", body: "Too many wrong passwords. Try again later, or ask your admin." };
   if (r.status === 429) return { tone: "amber", title: "Too many attempts from this network.", body: "Wait a minute, then try again." };

@@ -1,4 +1,5 @@
 import "server-only";
+import { io } from "next/cache";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
@@ -56,6 +57,9 @@ function makeActor(user: SessionUser, sessionId: string, role: UserRole): Actor 
 async function enforce(opts: AccessOptions, mode: Mode): Promise<Actor> {
   const session = await loadSession();
   const user = (session?.user ?? null) as SessionUser | null;
+  // With partialPrefetching, headers() can resolve while a link is being
+  // prefetched; the access check reads the clock, so it waits for the request.
+  await io();
   const decision = await applyAccess(getDb(), user, opts);
   if (decision.kind === "ok") return makeActor(user as SessionUser, session!.session.id, decision.role);
   if (mode === "action") throw new AuthError(decisionStatus(decision));
