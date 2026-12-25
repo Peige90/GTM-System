@@ -176,7 +176,11 @@ export async function campaignResults(
   return { count: q.count, dim: q.dim, rows, all };
 }
 
-/** Sort within groups: dated campaigns first, legacy tags after (SPEC §3.2f "nhóm riêng"). Ties by label. */
+/**
+ * Sort within groups: dated campaigns first, legacy tags after (SPEC §3.2f
+ * "nhóm riêng"). Ties by label. "campaign" is by start date for dated ones;
+ * legacy tags have no date, so newest-first (desc) shows them A to Z.
+ */
 function sortRows(rows: CampaignResultRow[], q: CampaignResultsQueryT): CampaignResultRow[] {
   const sign = q.dir === "asc" ? 1 : -1;
   const key = (r: CampaignResultRow): number | string | null => {
@@ -198,7 +202,7 @@ function sortRows(rows: CampaignResultRow[], q: CampaignResultsQueryT): Campaign
     if (a !== b) {
       if (a === null) return 1;
       if (b === null) return -1;
-      return (a < b ? -1 : 1) * sign;
+      return (a < b ? -1 : 1) * (q.sort === "campaign" && x.legacy ? -sign : sign);
     }
     return x.label.toLowerCase() < y.label.toLowerCase() ? -1 : x.label.toLowerCase() > y.label.toLowerCase() ? 1 : 0;
   });

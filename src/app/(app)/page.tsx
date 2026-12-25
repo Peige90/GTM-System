@@ -28,7 +28,7 @@ function greeting(tz: string): string {
 function GoalCard({ title, cell, money, caption, testId }: { title: string; cell: GoalCell; money?: boolean; caption: React.ReactNode; testId: string }) {
   const fmt = money ? formatUsdShort : formatInt;
   return (
-    <Card className="p-4" data-testid={testId}>
+    <Card radius="card" className="p-4" data-testid={testId}>
       <p className="text-meta text-cool-gray">{title}</p>
       <p className="mt-2 flex items-baseline gap-1.5">
         <span className="font-serif text-heading leading-none text-forest">{cell.actual === null ? "—" : fmt(cell.actual)}</span>
@@ -183,7 +183,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
               ["Need follow-up", queue.followUp, "Meeting or QL, 31–90 days", "text-forest"],
             ] as const
           ).map(([title, cell, caption, tone]) => (
-            <Card key={title} className="p-4" data-testid={`action-${title}`}>
+            <Card radius="card" key={title} className="p-4" data-testid={`action-${title}`}>
               <p className="text-meta text-cool-gray">{title}</p>
               <p className={`mt-2 font-serif text-heading leading-none ${tone}`}>
                 <NumberLink href={accountsHref(cell.accounts.filter)} value={formatInt(cell.accounts.count)} label={`${title} accounts`} />
@@ -193,7 +193,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
               <p className="mt-2 text-2xs text-cool-gray">accounts · prospects · {caption}</p>
             </Card>
           ))}
-          <Card className="p-4" data-testid="action-research">
+          <Card radius="card" className="p-4" data-testid="action-research">
             <p className="text-meta text-cool-gray">New research, not contacted</p>
             <p className="mt-2 font-serif text-heading leading-none text-leaf-soft">
               <NumberLink href={accountsHref(queue.newResearch.accounts.filter)} value={formatInt(queue.newResearch.accounts.count)} label="New research accounts" />
@@ -205,7 +205,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
 
       {/* b. Follow up now + c. New research */}
       <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4">
-        <Card className="p-5" data-testid="follow-up">
+        <Card radius="card" className="p-5" data-testid="follow-up">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-sans text-ui font-semibold text-forest">
               Follow up now <Badge tone="gray">{formatInt(followUp.counts.all)}</Badge>
@@ -265,7 +265,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
           )}
         </Card>
 
-        <Card className="p-5" data-testid="research">
+        <Card radius="card" className="p-5" data-testid="research">
           <h2 className="font-sans text-ui font-semibold text-forest">New research · last {RESEARCH_DAYS} days</h2>
           <p className="mt-3 flex items-baseline gap-2">
             <span className="font-serif text-[40px] leading-none text-leaf-soft">
@@ -314,7 +314,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
 
       {/* d. Accounts by status + e. Dormant */}
       <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4">
-        <Card className="p-5" data-testid="funnel">
+        <Card radius="card" className="p-5" data-testid="funnel">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-sans text-ui font-semibold text-forest">Accounts by status</h2>
             <span className="text-2xs text-cool-gray">
@@ -345,7 +345,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
             ))}
           </p>
         </Card>
-        <Card className="p-5" data-testid="dormant">
+        <Card radius="card" className="p-5" data-testid="dormant">
           <h2 className="font-sans text-ui font-semibold text-forest">Dormant</h2>
           <p className="mt-3 font-serif text-[40px] leading-none text-amber">
             <NumberLink href={accountsHref(dormantN.total.filter)} value={formatInt(dormantN.total.count)} label="Dormant accounts" />
@@ -364,7 +364,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
       </div>
 
       {/* f. Campaign results */}
-      <Card className="p-5" data-testid="campaign-results">
+      <Card radius="card" className="p-5" data-testid="campaign-results">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-sans text-ui font-semibold text-forest">Campaign results · counted inside each run</h2>
           <div className="flex gap-2">

@@ -43,6 +43,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
     tab === "timeline" ? timeline(ctx, { accountId: id }, { types, onlyResearch, page: tpage }) : null,
     selected ? timeline(ctx, { accountId: id, prospectId: selected.id }, { onlyResearch: one(sp.presearch) === "1" }) : null,
   ]);
+  const prospectTotal = Object.values(prospects.byStatus).reduce((s, n) => s + n, 0);
   const eventTotal = Object.values(typeCounts).reduce((s, n) => s + (n ?? 0), 0);
   const statusFrom = account.statusSource.kind === "prospect" ? account.statusSource.name : null;
   const subtitle = [account.website, [account.country, account.region].filter(Boolean).join(", "), [account.industry, account.segment].filter(Boolean).join(" / "), account.sizeBand ? `${account.sizeBand} staff` : null, account.accountType]
@@ -82,7 +83,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
               ["Owner", account.ownerPic ?? "—", "owner_pic"],
               ["Business line", account.businessLine ?? "—", "business_line"],
               ["Outcome", <OutcomeText key="o" outcome={account.outcome} />, "outcome"],
-              ["Last touch", formatDay(account.lastTouch), "last_touch"],
+              ["Last touch", formatDay(account.lastTouch), "own_last_touch"],
               ["Next action", account.nextAction ? `${account.nextAction}${account.nextActionDue ? ` · ${formatDay(account.nextActionDue)}` : ""}` : "—", "next_action"],
               ["Sources", account.sources.length ? `${account.sources.length} source${account.sources.length > 1 ? "s" : ""}` : "—", "sources"],
             ] as const
@@ -119,7 +120,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
           <div className="flex gap-6 border-b border-line px-5 pt-4" role="tablist">
             {(
               [
-                ["prospects", `Prospects ${prospects.rows.length}`],
+                ["prospects", `Prospects ${prospectTotal}`],
                 ["deals", `Deals ${deals.length}`],
                 ["timeline", `Timeline ${eventTotal}`],
               ] as const
@@ -141,7 +142,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <Segmented
                   items={[
-                    { label: `All ${Object.values(prospects.byStatus).reduce((s, n) => s + n, 0)}`, href: withParams(query, { pstatus: undefined }, base), active: prospectQuery.status.length === 0 },
+                    { label: `All ${prospectTotal}`, href: withParams(query, { pstatus: undefined }, base), active: prospectQuery.status.length === 0 },
                     ...STATUSES.filter((s) => prospects.byStatus[s]).map((s) => ({
                       label: `${s} ${prospects.byStatus[s]}`,
                       href: withParams(query, { pstatus: s }, base),

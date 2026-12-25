@@ -2,6 +2,7 @@
 // research entries list every source and date (D15).
 import { formatDay, formatInstant } from "../ui/format";
 import { Markdown } from "./markdown";
+import { ACCOUNT_FIELDS, PROSPECT_FIELDS } from "@/domain/fields";
 import type { TimelineItem } from "@/server/queries/detail";
 
 const DOT: Record<string, string> = {
@@ -27,6 +28,9 @@ export const EVENT_LABEL: Record<string, string> = {
   field_unlocked: "Field unlocked",
 };
 
+const FIELD_LABEL = new Map<string, string>([...PROSPECT_FIELDS, ...ACCOUNT_FIELDS].map((f) => [f.id, f.excel]));
+const fieldName = (id: unknown) => (id === "next_action_due" ? "Next action due" : (FIELD_LABEL.get(String(id)) ?? String(id)));
+
 const v = (x: unknown) => (x === null || x === undefined || x === "" ? "(empty)" : Array.isArray(x) ? x.join("; ") : String(x));
 
 function Body({ e }: { e: TimelineItem }) {
@@ -44,7 +48,7 @@ function Body({ e }: { e: TimelineItem }) {
     case "field_changed":
       return (
         <p>
-          {String(p.field)}: {v(p.from)} → <span className="font-medium text-forest">{v(p.to)}</span>
+          {fieldName(p.field)}: {v(p.from)} → <span className="font-medium text-forest">{v(p.to)}</span>
         </p>
       );
     case "field_conflict":
@@ -52,7 +56,7 @@ function Body({ e }: { e: TimelineItem }) {
         <p className="whitespace-pre-wrap">{String(p.raw)}</p>
       ) : (
         <p>
-          {String(p.field)}: {String(p.source)} says “{String(p.incoming)}”; kept “{String(p.current)}”.
+          {fieldName(p.field)}: {String(p.source)} says “{String(p.incoming)}”; kept “{String(p.current)}”.
         </p>
       );
     case "tag_added":
@@ -65,7 +69,7 @@ function Body({ e }: { e: TimelineItem }) {
       return <p>{to.text ? `${to.text}${to.due ? ` · due ${formatDay(to.due)}` : ""}` : "Cleared"}</p>;
     }
     case "field_unlocked":
-      return <p>{String(p.field)} can be filled by imports again.</p>;
+      return <p>{fieldName(p.field)} can be filled by imports again.</p>;
     case "note":
     case "research":
       return (

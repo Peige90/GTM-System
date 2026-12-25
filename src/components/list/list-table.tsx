@@ -11,7 +11,7 @@ import { MultiSelect, type PickerOption } from "../filters/multi-select";
 import { withParams } from "../links";
 import { formatDay, formatInt, formatUsd } from "../ui/format";
 import { Icon } from "../ui/icons";
-import { OutcomeText, StatusChip, TagList } from "../ui/primitives";
+import { ariaSort, OutcomeText, StatusChip, TagList } from "../ui/primitives";
 
 export type ListColumn = { id: string; label: string; sortable: boolean };
 export type HeaderFilter = { param: string; label: string; options: PickerOption[]; selected: string[] };
@@ -171,10 +171,10 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
                 const f = headerFilters[c.id];
                 const active = sort === c.id;
                 return (
-                  <th key={c.id} scope="col" className="whitespace-nowrap px-3 py-2.5 text-left">
+                  <th key={c.id} scope="col" aria-sort={c.sortable ? ariaSort(active, dir) : undefined} className="whitespace-nowrap px-3 py-2.5 text-left">
                     <span className="inline-flex items-center gap-1">
                       {c.sortable ? (
-                        <Link href={sortHref(c.id)} className={`eyebrow inline-flex items-center gap-1 hover:text-forest ${active ? "text-forest" : "text-cool-gray"}`} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : undefined} data-testid={`sort-${c.id}`}>
+                        <Link href={sortHref(c.id)} className={`eyebrow inline-flex items-center gap-1 hover:text-forest ${active ? "text-forest" : "text-cool-gray"}`} data-testid={`sort-${c.id}`}>
                           {c.label}
                           <span aria-hidden className={active ? "text-forest" : "text-cool-gray/50"}>
                             {active ? (dir === "asc" ? "↑" : "↓") : "↕"}

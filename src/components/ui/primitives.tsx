@@ -2,12 +2,18 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-export function Card({ children, className = "", as: As = "section", ...rest }: { children: ReactNode; className?: string; as?: "section" | "div" | "article"; "data-testid"?: string }) {
+/** SPEC §5 radius: dashboard cards 28px (`card`), panels 16px (`panel`). */
+export function Card({ children, className = "", radius = "panel", ...rest }: { children: ReactNode; className?: string; radius?: "card" | "panel"; "data-testid"?: string }) {
   return (
-    <As {...rest} className={`rounded-2xl border border-line bg-white ${className}`}>
+    <section {...rest} className={`${radius === "card" ? "rounded-card" : "rounded-2xl"} border border-line bg-white ${className}`}>
       {children}
-    </As>
+    </section>
   );
+}
+
+/** aria-sort of a sortable column header cell. */
+export function ariaSort(active: boolean, dir: "asc" | "desc"): "ascending" | "descending" | "none" {
+  return active ? (dir === "asc" ? "ascending" : "descending") : "none";
 }
 
 export function Eyebrow({ children, className = "text-cool-gray" }: { children: ReactNode; className?: string }) {
@@ -171,7 +177,7 @@ export function SortHeader({ label, href, active, dir, align = "left" }: { label
   );
   const cls = `eyebrow inline-flex items-center gap-1 ${align === "right" ? "justify-end" : ""} ${active ? "text-forest" : "text-cool-gray"}`;
   return href ? (
-    <Link href={href} className={`${cls} hover:text-forest`} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : undefined}>
+    <Link href={href} className={`${cls} hover:text-forest`}>
       {content}
     </Link>
   ) : (

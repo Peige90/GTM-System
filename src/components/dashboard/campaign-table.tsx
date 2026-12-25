@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { listHref } from "../links";
 import { formatDay, formatInt, formatPercent } from "../ui/format";
-import { NumberLink, SortHeader, nextSort } from "../ui/primitives";
+import { ariaSort, NumberLink, SortHeader, nextSort } from "../ui/primitives";
 import type { CampaignResultRow, CampaignResults } from "@/server/queries/campaigns";
 
 export function campaignPeriod(row: Pick<CampaignResultRow, "campaign">): string {
@@ -70,11 +70,11 @@ export function CampaignTable({ results, sort, sortHref, highlight, nameHref }: 
       <table className="w-full text-meta" data-testid="campaign-table">
         <thead>
           <tr>
-            <th className="py-2 pl-3 pr-2 text-left">
+            <th scope="col" aria-sort={ariaSort(sort.sort === "campaign", sort.dir)} className="py-2 pl-3 pr-2 text-left">
               <SortHeader label={results.dim === "country" ? "Country" : "Campaign · period"} href={sortHref(nextSort(sort, "campaign"))} active={sort.sort === "campaign"} dir={sort.dir} />
             </th>
             {NUMBER_COLUMNS.map(([k, label]) => (
-              <th key={k} className="px-2 py-2 text-right">
+              <th key={k} scope="col" aria-sort={ariaSort(sort.sort === k, sort.dir)} className="px-2 py-2 text-right">
                 <SortHeader label={label} href={sortHref(nextSort(sort, k, true))} active={sort.sort === k} dir={sort.dir} align="right" />
               </th>
             ))}

@@ -4,7 +4,7 @@
 import { MultiSelect } from "@/components/filters/multi-select";
 import { withParams } from "@/components/links";
 import { formatInstant } from "@/components/ui/format";
-import { Badge, Card, PageHeader, Segmented, SortHeader, nextSort } from "@/components/ui/primitives";
+import { ariaSort, Badge, Card, PageHeader, Segmented, SortHeader, nextSort } from "@/components/ui/primitives";
 import { UsersQuery } from "@/domain/filters";
 import { requireAdmin } from "@/server/auth/guards";
 import { readCtx } from "@/server/queries/context";
@@ -73,7 +73,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
                     ["lastSignIn", "Last sign-in"],
                   ] as const
                 ).map(([k, label]) => (
-                  <th key={k} className="px-3 py-2">
+                  <th key={k} scope="col" aria-sort={ariaSort(q.sort === k, q.dir)} className="px-3 py-2">
                     <SortHeader label={label} href={href({ sort: k, dir: nextSort(q, k, k === "lastSignIn").dir })} active={q.sort === k} dir={q.dir} />
                   </th>
                 ))}
