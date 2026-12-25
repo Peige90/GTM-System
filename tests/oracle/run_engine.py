@@ -7,7 +7,7 @@ Modes (synthetic inputs only; never point this at real customer files):
   --mode=functions --cases F --out O   call PY functions on typed cases, write typed results
   --mode=workbook --file X             load a workbook with DB.__init__ and print counts
 
-Typed encoding: {"t": "str"|"int"|"float"|"bool"|"none"|"date"|"datetime"|"time"|
+Typed encoding: {"t": "str"|"int"|"float"|"bool"|"none"|"date"|"datetime"|"time"|"timedelta"|
 "list"|"tuple"|"set"|"dict"|"path"|"error", "v": ...}. Floats nan/inf are strings.
 """
 import datetime as dt
@@ -46,6 +46,8 @@ def enc(v):
         return {'t': 'date', 'v': v.isoformat()}
     if isinstance(v, dt.time):
         return {'t': 'time', 'v': v.isoformat()}
+    if isinstance(v, dt.timedelta):  # [h]:mm cells; s() reads str(timedelta)
+        return {'t': 'timedelta', 'v': str(v)}
     if isinstance(v, list):
         return {'t': 'list', 'v': [enc(x) for x in v]}
     if isinstance(v, tuple):

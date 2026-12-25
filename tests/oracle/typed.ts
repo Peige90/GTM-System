@@ -1,6 +1,5 @@
-// Typed values exchanged with tests/oracle/run_engine.py (P-1). Python keeps
-// int/float/date/tuple apart; JS has one number type, so the comparison treats
-// PY int and float and the port's number as one class ("num").
+// Typed values exchanged with tests/oracle/run_engine.py (P-1), and the mapping
+// from and to the port's JS values. The comparison is in compare.ts.
 export type Typed =
   | { t: "none" }
   | { t: "str"; v: string }
@@ -8,13 +7,14 @@ export type Typed =
   | { t: "float"; v: number | "nan" | "inf" | "-inf" }
   | { t: "num"; v: number }
   | { t: "bool"; v: boolean }
-  | { t: "date" | "datetime" | "time"; v: string }
+  | { t: "date" | "datetime" | "time" | "timedelta"; v: string }
   | { t: "list" | "tuple" | "set"; v: Typed[] }
   | { t: "dict"; v: [Typed, Typed][] }
   | { t: "path"; v: string }
   | { t: "error"; v: string };
 
-export type Case = { fn: string; args: Typed[]; dev?: "D6" };
+/** `dev`: the registered deviation (PLAN §3.4) this case is allowed to show; compare.ts still proves it. */
+export type Case = { fn: string; args: Typed[]; dev?: "D6" | "D17" };
 
 export const T = {
   none: { t: "none" } as Typed,
@@ -47,7 +47,6 @@ export function decode(e: Typed): unknown {
     case "date":
       return new Date(`${e.v}T00:00:00Z`);
     case "datetime":
-    case "time":
       return new Date(`${e.v.slice(0, 23)}Z`);
     case "list":
     case "tuple":
@@ -57,8 +56,8 @@ export function decode(e: Typed): unknown {
       return Object.fromEntries(e.v.map(([k, x]) => [String(decode(k)), decode(x)]));
     case "path":
       return { path: e.v } satisfies PathArg;
-    case "error":
-      throw new Error("an error is not an argument");
+    default:
+      throw new Error(`${e.t} is not an argument`);
   }
 }
 
@@ -82,65 +81,4 @@ export function encode(v: unknown): Typed {
   if (v instanceof Map) return { t: "dict", v: [...v].map(([k, x]) => [encode(k), encode(x)]) };
   if (v instanceof Set) return { t: "set", v: [...v].map(encode) };
   throw new Error(`cannot encode ${typeof v}`);
-}
-
-const numOf = (e: Typed): number | null => {
-  if (e.t === "num" || e.t === "int") return e.v;
-  if (e.t === "float") return e.v === "nan" ? NaN : e.v === "inf" ? Infinity : e.v === "-inf" ? -Infinity : e.v;
-  return null;
-};
-
-export type CompareOptions = {
-  /** D12: drop the port's `last_touch` mapping entries that PY does not have. */
-  d12?: boolean;
-  /** Counter for dropped D12 entries. */
-  onD12?: () => void;
-};
-
-const canonical = (e: Typed): string => JSON.stringify(e);
-
-/** Deep typed equality (PY value first, port value second). */
-export function equal(py: Typed, ts: Typed, opts: CompareOptions = {}): boolean {
-  const pn = numOf(py);
-  const tn = numOf(ts);
-  if (pn !== null || tn !== null) return pn !== null && tn !== null && (Object.is(pn, tn) || (pn === tn && pn === 0) || (Number.isNaN(pn) && Number.isNaN(tn)));
-  if (py.t === "time" && ts.t === "str") return py.v === ts.v; // the port yields str(time) for time-only cells
-  if (py.t !== ts.t) return false;
-  switch (py.t) {
-    case "none":
-      return true;
-    case "str":
-    case "bool":
-    case "date":
-    case "datetime":
-    case "time":
-    case "path":
-      return py.v === (ts as typeof py).v;
-    case "error":
-      return true; // both sides raised; exception classes differ by language
-    case "list":
-    case "tuple": {
-      const b = (ts as typeof py).v;
-      return py.v.length === b.length && py.v.every((x, i) => equal(x, b[i]!, opts));
-    }
-    case "set": {
-      const a = py.v.map(canonical).sort();
-      const b = (ts as typeof py).v.map(canonical).sort();
-      return a.length === b.length && a.every((x, i) => x === b[i]);
-    }
-    case "dict": {
-      let b = (ts as typeof py).v;
-      if (opts.d12) {
-        const pyKeys = new Set(py.v.map(([k]) => canonical(k)));
-        b = b.filter(([k, x]) => {
-          const drop = x.t === "str" && x.v === "last_touch" && !pyKeys.has(canonical(k));
-          if (drop) opts.onD12?.();
-          return !drop;
-        });
-      }
-      return py.v.length === b.length && py.v.every(([k, x], i) => equal(k, b[i]![0], opts) && equal(x, b[i]![1], opts));
-    }
-    default:
-      return false;
-  }
 }
