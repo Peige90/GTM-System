@@ -39,6 +39,10 @@ describe("aliases (PY 266-341)", () => {
   it("D12: Last touch headers map to last_touch (PY has no such alias)", () => {
     expect(PY_ALIASES.some(([k]) => (k as string) === "last_touch")).toBe(false);
     expect([...mapHeaders(["Company", "Last touch", "Last contacted"])]).toEqual([[0, "company"], [1, "last_touch"]]);
+    // Parity cannot see a missing alias (PY has no such field), so pin the PLAN §3.4 D12 list literally.
+    for (const h of ["last touch", "last contacted", "last activity", "last contact date"]) {
+      expect([...mapHeaders(["Company", h])], h).toEqual([[0, "company"], [1, "last_touch"]]);
+    }
   });
 
   it("guess_llm", () => {
