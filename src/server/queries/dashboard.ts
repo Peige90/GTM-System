@@ -25,7 +25,8 @@ import type { CampaignSelection } from "./campaign-sql";
 import { filterBarFields, runningCampaigns, type Campaign } from "./campaigns";
 import { assertAdmin, type ReadCtx } from "./context";
 import { countProspects } from "./prospects";
-import { buildAccountWhere, buildProspectWhere, prospectTodoCond } from "./where";
+import { textKey } from "./sql";
+import { buildAccountWhere, buildProspectWhere } from "./where";
 
 export type Drill<F> = { count: number; filter: F };
 export type AccountDrill = Drill<AccountFilterInput>;
@@ -133,7 +134,7 @@ export async function researchSignals(ctx: ReadCtx, scope: DashboardScope, days 
       WHERE ${where} ${tagLimit}
       GROUP BY t.id, t.name ORDER BY n DESC, lower(t.name), t.id LIMIT 5`),
     ctx.db.execute<{ country: string | null; n: number }>(sql`
-      SELECT CASE WHEN btrim(coalesce(a.country, '')) = '' THEN NULL ELSE a.country END AS country, count(*)::int AS n
+      SELECT nullif(${textKey(sql`a.country`)}, '') AS country, count(*)::int AS n
       FROM gtm.accounts a WHERE ${where} GROUP BY 1 ORDER BY n DESC, 1 NULLS LAST LIMIT 5`),
     ctx.db.execute<{ eventId: string; accountId: string; company: string | null; sourceLabel: string; at: Date; body: string }>(sql`
       SELECT e.id AS "eventId", e.account_id AS "accountId", a.company,
@@ -216,15 +217,21 @@ export type TodoRow = {
   label: string;
 };
 
-export type Todo = { rows: TodoRow[]; counts: { all: number; account: number; prospect: number }; limit: number };
+export type Todo = {
+  rows: TodoRow[];
+  counts: { all: number; account: number; prospect: number };
+  /** The full lists behind the two counts. */
+  drill: { accounts: AccountDrill; prospects: ProspectDrill };
+};
 
-export const TODO_LIMIT = 100;
+/** Rows shown on the dashboard; the rest is one click away in the lists. */
+export const TODO_LIMIT = 8;
 
 /** Follow up now (SPEC §3.2b): account rows use the rolled-up status and last touch. */
 export async function todo(ctx: ReadCtx, scope: DashboardScope, query: Partial<TodoQueryT> = {}): Promise<Todo> {
   const q = TodoQuery.parse(query);
   const aWhere = buildAccountWhere(AccountFilter.parse({ ...scope.account, todo: true }), ctx);
-  const pWhere = buildProspectWhere(ProspectFilter.parse(scope.prospect), ctx);
+  const pWhere = buildProspectWhere(ProspectFilter.parse({ ...scope.prospect, todo: true }), ctx);
   const prio = (t: string) => {
     const s = sql.raw(t);
     return sql`CASE WHEN ${s}.next_action_due < ${ctx.today}::date THEN 0 WHEN ${s}.next_action_due = ${ctx.today}::date THEN 1 ELSE 2 END`;
@@ -237,7 +244,7 @@ export async function todo(ctx: ReadCtx, scope: DashboardScope, query: Partial<T
     SELECT 'prospect' AS kind, p.id, p.account_id AS "accountId", p.full_name AS name,
       concat_ws(' · ', p.title, pa.company) AS detail, pa.country, p.status,
       p.next_action AS "nextAction", p.next_action_due::text AS "nextActionDue", p.last_touch::text AS "lastTouch", ${prio("p")} AS priority
-    FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id WHERE ${pWhere} AND ${prospectTodoCond(ctx)}`;
+    FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id WHERE ${pWhere}`;
   const union = q.kind === "account" ? accounts : q.kind === "prospect" ? prospects : sql`${accounts} UNION ALL ${prospects}`;
   const d = sql.raw(q.dir === "asc" ? "ASC" : "DESC");
   const order =
@@ -264,7 +271,10 @@ export async function todo(ctx: ReadCtx, scope: DashboardScope, query: Partial<T
   return {
     rows: rows.rows.map((r) => ({ ...r, priority: Number(r.priority) as 0 | 1 | 2, tags: tagRows.get(`${r.kind}:${r.id}`) ?? [], label: label(r) })),
     counts: { account: c.account, prospect: c.prospect, all: c.account + c.prospect },
-    limit: TODO_LIMIT,
+    drill: {
+      accounts: { count: c.account, filter: { ...scope.account, todo: true } },
+      prospects: { count: c.prospect, filter: { ...scope.prospect, todo: true } },
+    },
   };
 }
 
@@ -299,7 +309,8 @@ export async function dataHealth(ctx: ReadCtx): Promise<DataHealth> {
     accountDrill(ctx, { missingIndustry: true }),
     ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.merge_reviews WHERE decision = 'pending'`),
     ctx.db.execute<{ flag: string; n: number }>(sql`
-      SELECT f AS flag, count(DISTINCT a.id)::int AS n FROM gtm.accounts a, unnest(a.data_flags) AS f GROUP BY f ORDER BY n DESC, f`),
+      SELECT ${textKey(sql`f`)} AS flag, count(DISTINCT a.id)::int AS n FROM gtm.accounts a, unnest(a.data_flags) AS f
+      WHERE ${textKey(sql`f`)} <> '' GROUP BY 1 ORDER BY n DESC, 1`),
   ]);
   return {
     noProspects,

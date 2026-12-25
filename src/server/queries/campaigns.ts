@@ -16,6 +16,7 @@ import {
 import { NONE } from "../../domain/vocab";
 import { resultsRelation, runningCond, type CampaignMetric, type CampaignSelection } from "./campaign-sql";
 import type { ReadCtx } from "./context";
+import { textKey } from "./sql";
 import { buildAccountWhere, buildProspectWhere } from "./where";
 
 export type CampaignState = "upcoming" | "running" | "done" | "legacy";
@@ -153,7 +154,7 @@ export async function campaignResults(
   } else {
     const country = isAccount ? sql`a.country` : sql`pa.country`;
     const { rows: counted } = await ctx.db.execute<Counts & { country: string | null }>(sql`
-      SELECT CASE WHEN btrim(coalesce(${country}, '')) = '' THEN NULL ELSE ${country} END AS country, ${COUNT_COLUMNS}
+      SELECT nullif(${textKey(country)}, '') AS country, ${COUNT_COLUMNS}
       ${from(resultsRelation(q.count, input.selection, ctx))}
       GROUP BY 1 ORDER BY 2 DESC, 1 NULLS LAST`);
     const named = counted.filter((r) => r.country !== null).slice(0, 15);

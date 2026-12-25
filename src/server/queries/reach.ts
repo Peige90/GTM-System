@@ -10,7 +10,8 @@
 //   first reach (a later manual change cannot "reach" it again), and it still
 //   counts as "contacted before the window closed". Flip the constant below to
 //   count import-raised statuses.
-// tests/integration/queries-reach.test.ts checks this against firstReach.
+// tests/integration/queries-oracle.test.ts checks this against an independent
+// computation (tests/support/read-oracle.ts).
 import { sql, type SQL } from "drizzle-orm";
 import { statusRank } from "./sql";
 

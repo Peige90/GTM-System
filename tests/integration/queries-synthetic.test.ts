@@ -4,17 +4,15 @@
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { datasetCounts, type SyntheticDataset } from "../../scripts/lib/synthetic/dataset";
-import { ctxOf, dbOf, emptyBusinessTables, seedSynthetic, TZ } from "../support/read-fixture";
+import { ctxOf, dbOf, emptyBusinessTables, seedSynthetic } from "../support/read-fixture";
 import { DashboardFilter, type AccountFilterInput, type ProspectFilterInput } from "@/domain/filters";
 import { searchAccounts } from "@/server/queries/accounts";
 import { campaignResults, listCampaigns } from "@/server/queries/campaigns";
 import type { ReadCtx } from "@/server/queries/context";
 import { actionQueue, dashboardScope, dataHealth, dormant, funnel, researchSignals, todo, type DashboardScope } from "@/server/queries/dashboard";
-import { goalProgress, goalTable } from "@/server/queries/goals";
+import { goalProgress } from "@/server/queries/goals";
 import { searchProspects } from "@/server/queries/prospects";
-import { firstReach, reachedBefore, reachedWithin, type StatusEvent } from "@/domain/status-history";
-import { addDays, monthBounds, startOfDay, windowStart } from "@/domain/time";
-import type { Status } from "@/domain/vocab";
+
 
 const owner = new Pool({ connectionString: inject("ownerUrl"), max: 2 });
 const app = new Pool({ connectionString: inject("appUrl"), max: 3 });
@@ -57,6 +55,9 @@ async function checkDashboard(df: DashboardFilter) {
     await p(cell.prospects);
   }
   await a(q.newResearch.accounts);
+  const t = await todo(ctx, scope);
+  await a(t.drill.accounts);
+  await p(t.drill.prospects);
   const r = await researchSignals(ctx, scope);
   await a(r.total);
   await a(r.stillTarget);
@@ -125,8 +126,6 @@ describe("dashboard numbers equal the totals of their lists (AC-17, AC-22, AC-24
   it("Follow up now holds exactly the SPEC §3.2b records (AC-8)", async () => {
     const scope = await dashboardScope(ctx, DashboardFilter.parse({ campaign: "all" }));
     const t = await todo(ctx, scope, { kind: "all" });
-    const accTodo = await accountTotal({ todo: true });
-    expect(t.counts.account).toBe(accTodo);
     const day = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
     const age = (iso: string | null) => (iso ? (day(d.today) - day(iso)) / 86_400_000 : null);
     const open = (o: string) => !["Won", "Lost", "Disqualified"].includes(o);
@@ -137,6 +136,16 @@ describe("dashboard numbers equal the totals of their lists (AC-17, AC-22, AC-24
       return (p.status === "Meeting" || p.status === "Qualified Lead") && p.outcome === "Open" && a !== null && a >= 31 && a <= 90;
     });
     expect(t.counts.prospect).toBe(expected.length);
+    expect(await prospectTotal({ todo: true })).toBe(expected.length);
+    const expectedAccounts = d.accounts.filter((x) => {
+      if (!open(x.outcome)) return false;
+      if (x.nextActionDue && x.nextActionDue <= d.today) return true;
+      const a = age(x.lastTouch);
+      return (x.status === "Meeting" || x.status === "Qualified Lead") && x.outcome === "Open" && a !== null && a >= 31 && a <= 90;
+    });
+    expect(expectedAccounts.length).toBeGreaterThan(0);
+    expect(t.counts.account).toBe(expectedAccounts.length);
+    expect(await accountTotal({ todo: true })).toBe(expectedAccounts.length);
     // Outreach without a due next action is never listed.
     expect(t.rows.filter((r) => r.status === "Outreach" && r.priority === 2)).toHaveLength(0);
     // Priority order: overdue, due today, then the rest.
@@ -162,108 +171,6 @@ describe("AC-5 on the synthetic dataset", () => {
     const expected = datasetCounts(d).accountsWithoutSizeBand;
     expect(await accountTotal({ sizeBand: ["none"] })).toBe(expected);
     expect(expected).toBe(2708);
-  });
-});
-
-// ---- independent oracle: the same rules computed in TypeScript from the dataset ----
-
-type Ev = SyntheticDataset["events"][number];
-const statusEvents = (evs: readonly Ev[]): StatusEvent[] =>
-  evs.flatMap((e): StatusEvent[] => {
-    if (e.type === "created") return [{ type: "created", at: e.createdAt, actor: e.actor, status: (e.payload as { status: Status }).status }];
-    if (e.type === "status_changed") return [{ type: "status_changed", at: e.createdAt, actor: e.actor, to: (e.payload as { to: Status }).to }];
-    return [];
-  });
-
-function byMember(ds: SyntheticDataset): Map<string, StatusEvent[]> {
-  const m = new Map<string, Ev[]>();
-  for (const e of ds.events) if (e.type === "created" || e.type === "status_changed") m.set(e.prospectId ?? e.accountId, [...(m.get(e.prospectId ?? e.accountId) ?? []), e]);
-  return new Map([...m].map(([k, v]) => [k, statusEvents(v)]));
-}
-
-/** Campaign results of one dated campaign in account mode, straight from SPEC §3.2f with src/domain helpers. */
-function oracleAccountResults(ds: SyntheticDataset, tagId: string) {
-  const tag = ds.tags.find((t) => t.id === tagId)!;
-  const start = startOfDay(tag.startDate!, TZ);
-  const end = startOfDay([addDays(tag.endDate ?? ds.today, 31), addDays(ds.today, 1)].sort()[0]!, TZ);
-  const members = byMember(ds);
-  const tagEvents = ds.events.filter((e) => e.type === "tag_added" && (e.payload as { tagId: string }).tagId === tagId);
-  const res = { inCampaign: 0, contacted: 0, meetings: 0, ql: 0 };
-  for (const a of ds.accounts) {
-    const people = ds.prospects.filter((p) => p.accountId === a.id);
-    const links: (string | null)[] = [];
-    if (ds.accountTags.some((x) => x.accountId === a.id && x.tagId === tagId)) links.push(null);
-    for (const p of people) if (ds.prospectTags.some((x) => x.prospectId === p.id && x.tagId === tagId)) links.push(p.id);
-    if (!links.length) continue;
-    res.inCampaign++;
-    const first = Math.min(
-      ...links.map((via) => {
-        const ts = tagEvents.filter((e) => e.accountId === a.id && e.prospectId === via).map((e) => e.createdAt.getTime());
-        return ts.length ? Math.min(...ts) : start.getTime();
-      }),
-    );
-    const wStart = new Date(Math.max(start.getTime(), first));
-    if (wStart >= end) continue;
-    const ids = [a.id, ...people.map((p) => p.id)];
-    const reach = (s: Status) => ids.map((id) => firstReach(members.get(id) ?? [], s));
-    if (reach("Outreach").some((r) => reachedBefore(r, end))) res.contacted++;
-    if (reach("Meeting").some((r) => reachedWithin(r, wStart, end))) res.meetings++;
-    if (reach("Qualified Lead").some((r) => reachedWithin(r, wStart, end))) res.ql++;
-  }
-  return res;
-}
-
-describe("oracle: SQL numbers match the domain rules computed in TypeScript", () => {
-  it("campaign results of every dated campaign (account mode)", async () => {
-    const res = await campaignResults(ctx, { selection: "all", dim: "campaign", count: "account" }, DashboardFilter.parse({}));
-    let nonZero = 0;
-    for (const t of d.tags.filter((x) => x.startDate)) {
-      const row = res.rows.find((r) => r.key === t.id)!;
-      const want = oracleAccountResults(d, t.id);
-      expect({ inCampaign: row.inCampaign, contacted: row.contacted, meetings: row.meetings, ql: row.ql }, t.name).toEqual(want);
-      if (want.meetings > 0) nonZero++;
-    }
-    expect(nonZero).toBeGreaterThan(0);
-  });
-
-  it("calls and qualified leads of the month (AC-23 read part)", async () => {
-    const g = await goalProgress(ctx);
-    expect(g.month).toBe("2027-03");
-    const { start, end } = monthBounds("2027-03", TZ);
-    const members = byMember(d);
-    const calls = d.prospects.filter((p) => reachedWithin(firstReach(members.get(p.id) ?? [], "Meeting"), start, end));
-    const ql = d.prospects.filter((p) => reachedWithin(firstReach(members.get(p.id) ?? [], "Qualified Lead"), start, end));
-    expect(g.calls.actual).toBe(calls.length);
-    expect(g.calls.target).toBe(5);
-    expect(g.calls.isDraft).toBe(true);
-    expect(g.qualifiedLeads.actual).toBe(ql.length);
-    expect(g.qualifiedLeads.pairs.map((x) => x.prospectId).sort()).toEqual(ql.map((p) => p.id).sort());
-    expect(calls.length + ql.length).toBeGreaterThan(0);
-    expect(g.revenue.target).toBe(350_000);
-    expect(g.pipeline.target).toBe(1_000_000);
-    const table = await goalTable(ctx, "2027");
-    expect(table.months).toHaveLength(12);
-    expect(table.months[2]!.calls.actual).toBe(g.calls.actual);
-    expect(table.months[11]!.calls.actual).toBeNull();
-    expect(table.totals.revenue.target).toBe(350_000);
-  });
-
-  it("dormant, follow-up and research-30-days counts", async () => {
-    const day = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
-    const age = (iso: string | null) => (iso ? (day(d.today) - day(iso)) / 86_400_000 : null);
-    const open = (o: string) => !["Won", "Lost", "Disqualified"].includes(o);
-    const dormantWant = d.accounts.filter((a) => a.status !== "Target" && open(a.outcome) && (a.lastTouch === null || age(a.lastTouch)! > 90)).length;
-    expect(await accountTotal({ dormant: true })).toBe(dormantWant);
-    const followWant = d.accounts.filter((a) => ["Meeting", "Qualified Lead"].includes(a.status) && a.outcome === "Open" && a.lastTouch && age(a.lastTouch)! >= 31 && age(a.lastTouch)! <= 90).length;
-    expect(await accountTotal({ followUp: true })).toBe(followWant);
-    const since = windowStart(d.today, 30, TZ).getTime();
-    const live = d.events.filter((e) => e.type === "research" && !e.deletedAt && !e.supersededBy);
-    const recent = new Set(
-      live.filter((e) => e.createdAt.getTime() >= since || d.researchSources.some((s) => s.eventId === e.id && s.observedAt.getTime() >= since)).map((e) => e.accountId),
-    );
-    expect(await accountTotal({ researchWithinDays: 30 })).toBe(recent.size);
-    // The manual entries 29 and 30 days ago are inside, 31 is outside, the deleted one never counts.
-    expect(recent.size).toBeGreaterThan(0);
   });
 });
 

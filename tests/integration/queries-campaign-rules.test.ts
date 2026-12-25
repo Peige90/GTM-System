@@ -155,6 +155,28 @@ describe("campaign windows (AC-17)", () => {
     expect(await rowOf(t)).toMatchObject({ inCampaign: 1, contacted: 1, meetings: 1 });
   });
 
+  it("tagged in Excel (no event), untagged and tagged again: the campaign keeps its results (review M1)", async () => {
+    const t = await tag("Rules: Excel re-tag", "2027-02-01", null);
+    const a = await account("Excel retag");
+    await tagAccount(a, t, null);
+    await setStatus(a, null, "Target", "Qualified Lead", "2027-02-05");
+    const cells = (r: { contacted: number; meetings: number; ql: number }) => [r.contacted, r.meetings, r.ql];
+    expect(cells(await rowOf(t))).toEqual([1, 1, 1]);
+    await ev(events.tagRemoved(manual("2027-02-10"), { accountId: a }, { tagId: t, tagName: "t" }));
+    await ev(events.tagAdded(manual("2027-02-11"), { accountId: a }, { tagId: t, tagName: "t" }));
+    expect(cells(await rowOf(t))).toEqual([1, 1, 1]);
+    // The same through a prospect's own tag, in both modes.
+    const t2 = await tag("Rules: Excel re-tag, prospect", "2027-02-01", null);
+    const b = await account("Excel retag P");
+    const p = await prospect(b, "Excel retag person");
+    await tagProspect(b, p, t2, null);
+    await setStatus(b, p, "Target", "Qualified Lead", "2027-02-05");
+    await ev(events.tagRemoved(manual("2027-02-10"), { accountId: b, prospectId: p }, { tagId: t2, tagName: "t" }));
+    await ev(events.tagAdded(manual("2027-02-11"), { accountId: b, prospectId: p }, { tagId: t2, tagName: "t" }));
+    expect(cells(await rowOf(t2, "prospect"))).toEqual([1, 1, 1]);
+    expect(cells(await rowOf(t2, "account"))).toEqual([1, 1, 1]);
+  });
+
   it("two merged prospects are not counted twice", async () => {
     const t = await tag("Rules: merge", day(-60), null);
     const a = await account("Merge A");
@@ -250,6 +272,32 @@ describe("goals of the month (AC-23 read part)", () => {
     const g = await goalProgress(ctx);
     expect(g.unlinkedQl.map((x) => x.accountId)).toContain(a);
     expect(g.qualifiedLeads.pairs.map((x) => x.accountId)).not.toContain(a);
+  });
+
+  it("an account whose prospect reached QL is linked even after that prospect's status went down (review L5)", async () => {
+    const a = await account("Linked then lowered");
+    const p = await prospect(a, "Lowered P");
+    await setStatus(a, p, "Target", "Qualified Lead", day(-5));
+    await setStatus(a, p, "Qualified Lead", "Outreach", day(-3));
+    await setStatus(a, null, "Target", "Qualified Lead", day(-1));
+    expect((await goalProgress(ctx)).unlinkedQl.map((x) => x.accountId)).not.toContain(a);
+  });
+
+  it("pipeline at New Year: this year's target, the last value an admin entered (review M2)", async () => {
+    await db().insert(schema.goals).values([
+      { period: "2025", metric: "pipeline", target: "500000", actualOverride: "111000", isDraft: false },
+      { period: "2026", metric: "pipeline", target: "900000", actualOverride: "294000", isDraft: false },
+      { period: "2027", metric: "pipeline", target: "1000000", actualOverride: null, isDraft: true },
+    ]);
+    const at = (today: string) => goalProgress({ ...ctx, today });
+    expect((await at("2026-12-31")).pipeline).toMatchObject({ target: 900_000, actual: 294_000, enteredFor: "2026", isDraft: false });
+    expect((await at("2027-01-02")).pipeline).toMatchObject({ target: 1_000_000, actual: 294_000, enteredFor: "2026", isDraft: true });
+    expect((await at("2028-01-02")).pipeline).toMatchObject({ target: null, actual: 294_000, enteredFor: "2026", isDraft: false });
+  });
+
+  it("no goal row: no target and no draft label", async () => {
+    const g = await goalProgress({ ...ctx, today: "2029-05-05" });
+    for (const c of [g.calls, g.qualifiedLeads, g.revenue]) expect(c).toMatchObject({ target: null, isDraft: false });
   });
 
   it("an admin's actual_override wins over the count", async () => {

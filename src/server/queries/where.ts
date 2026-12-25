@@ -8,16 +8,16 @@ import type { AccountFilter, ProspectFilter } from "../../domain/filters";
 import { addDays, windowStart } from "../../domain/time";
 import { NONE } from "../../domain/vocab";
 import { campaignResultCond, type CampaignEnv } from "./campaign-sql";
-import { and, blank, containsPattern, list, openOutcome, or } from "./sql";
+import { and, blank, containsPattern, list, openOutcome, or, textKey } from "./sql";
 
 export type WhereEnv = CampaignEnv;
 
-/** `values` of a text column, `none` = empty. */
+/** `values` of a text column by its filter key (sql.ts textKey), `none` = empty. */
 function textIn(column: SQL, values: readonly string[]): SQL | null {
   if (values.length === 0) return null;
   const real = values.filter((v) => v !== NONE);
   const parts: SQL[] = [];
-  if (real.length) parts.push(sql`${column} IN (${list(real)})`);
+  if (real.length) parts.push(sql`${textKey(column)} IN (${list(real)})`);
   if (real.length !== values.length) parts.push(blank(column));
   return or(parts);
 }
@@ -39,6 +39,12 @@ function accountUntagged(accountId: SQL): SQL {
 const FOLLOW_UP_STATUSES = ["Meeting", "Qualified Lead"] as const;
 const CONTACTED_STATUSES = ["Outreach", "Meeting", "Qualified Lead"] as const;
 
+/** Follow up now (SPEC §3.2b): open outcome and (next action due today or earlier, or the 31–90 day rule). */
+function todoCond(t: string, today: string): SQL {
+  const s = sql.raw(t);
+  return sql`${openOutcome(sql`${s}.outcome`)} AND (${s}.next_action_due <= ${today}::date OR (${followUpCond(t, today)}))`;
+}
+
 /** Meeting/QL, outcome Open, last touch 31–90 days before today (SPEC §3.2a/b). */
 function followUpCond(t: string, today: string): SQL {
   const s = sql.raw(t);
@@ -46,8 +52,9 @@ function followUpCond(t: string, today: string): SQL {
     AND ${s}.last_touch >= ${addDays(today, -90)}::date AND ${s}.last_touch <= ${addDays(today, -31)}::date`;
 }
 
-function dueConds(t: string, f: { overdue?: true; dueToday?: true; followUp?: true; contacted?: true }, today: string, out: SQL[]) {
+function dueConds(t: string, f: { todo?: true; overdue?: true; dueToday?: true; followUp?: true; contacted?: true }, today: string, out: SQL[]) {
   const s = sql.raw(t);
+  if (f.todo) out.push(todoCond(t, today));
   if (f.overdue) out.push(sql`${openOutcome(sql`${s}.outcome`)} AND ${s}.next_action_due < ${today}::date`);
   if (f.dueToday) out.push(sql`${openOutcome(sql`${s}.outcome`)} AND ${s}.next_action_due = ${today}::date`);
   if (f.followUp) out.push(followUpCond(t, today));
@@ -78,10 +85,7 @@ export function buildAccountWhere(f: AccountFilter, env: WhereEnv): SQL {
   }
   if (f.noProspects) c.push(sql`NOT EXISTS (SELECT 1 FROM gtm.prospects np WHERE np.account_id = a.id)`);
   if (f.missingIndustry) c.push(blank(sql`a.industry`));
-  if (f.dataFlag) c.push(sql`${f.dataFlag} = ANY(a.data_flags)`);
-  if (f.todo) {
-    c.push(sql`${openOutcome(sql`a.outcome`)} AND (a.next_action_due <= ${env.today}::date OR (${followUpCond("a", env.today)}))`);
-  }
+  if (f.dataFlag) c.push(sql`EXISTS (SELECT 1 FROM unnest(a.data_flags) AS df WHERE ${textKey(sql`df`)} = ${f.dataFlag})`);
   if (f.dormant) {
     c.push(sql`a.status IN (${list(CONTACTED_STATUSES)}) AND ${openOutcome(sql`a.outcome`)}
       AND (a.last_touch IS NULL OR a.last_touch < ${addDays(env.today, -90)}::date)`);
@@ -102,15 +106,6 @@ export function buildAccountWhere(f: AccountFilter, env: WhereEnv): SQL {
   }
   if (f.campaignResult) c.push(campaignResultCond(sql`a.id`, "account", f.campaignResult, env));
   return and(c);
-}
-
-/**
- * Follow up now, prospect rows (SPEC §3.2b): open outcome and (next action due
- * today or earlier, or Meeting/QL + Open + last touch 31–90 days). ProspectFilter
- * has no `todo` field (contract gap, reported), so this list has no drill-down.
- */
-export function prospectTodoCond(env: WhereEnv): SQL {
-  return sql`${openOutcome(sql`p.outcome`)} AND (p.next_action_due <= ${env.today}::date OR (${followUpCond("p", env.today)}))`;
 }
 
 export function buildProspectWhere(f: ProspectFilter, env: WhereEnv): SQL {

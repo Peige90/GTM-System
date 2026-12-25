@@ -238,6 +238,8 @@ export const ProspectFilter = z.strictObject({
   seniority: values.default([]),
   /** Name / email / title / company. */
   q: text.optional(),
+  /** Follow up now (SPEC §3.2b), prospect rows. */
+  todo: flag,
   overdue: flag,
   dueToday: flag,
   followUp: flag,

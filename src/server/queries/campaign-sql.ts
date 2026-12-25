@@ -8,10 +8,19 @@
 // - in campaign: the record carries the tag. Account mode: the account or one
 //   of its prospects; prospect mode: the prospect or its account (same as the
 //   Tags filter, SPEC §3.3).
-// - entry = the earliest tag_added of a current link (account mode: of the
+// - entry = the earliest entry of a current link (account mode: of the
 //   account's own link and its prospects' links; prospect mode: of the
-//   prospect's link and its account's link). A link with no tag_added event
-//   (tagged at migration) entered at start_date.
+//   prospect's link and its account's link). A link enters at its first tag
+//   event when that is a tag_added. When the first one is a tag_removed, or
+//   there is none, the tag came from Excel (migration writes no event) and the
+//   link entered at start_date, also if it was removed and added again later.
+//
+//   For merges (G3): moving B's events to A must not hide A's Excel tag. If one
+//   side carries the tag from Excel (no event, or first event tag_removed) and
+//   the other has a tag_added, the merged link's first event would be that
+//   tag_added and the campaign would lose earlier results. applyChangeSet must
+//   then write a tag_added with actor `migration` at the migration time for the
+//   kept record (entry = max(start_date, that) = start_date).
 // - window = [max(start_date, entry), min(end_date + 30 days, today)], days
 //   in APP_TIMEZONE, end_date counted in full. `w_e` is exclusive (next day 00:00).
 // - contacted: reached Outreach or higher before the window closed (baseline
@@ -89,9 +98,10 @@ export function resultsRelation(mode: CountMode, sel: CampaignSelection, env: Ca
     links AS (${links(mode)}),
     entry AS (
       SELECT l.rec, l.tag_id, min(coalesce(
-        (SELECT min(e.created_at) FROM gtm.timeline_events e
-          WHERE e.account_id = l.acc AND e.type = 'tag_added' AND e.payload->>'tagId' = l.tag_id::text
-            AND ((l.via IS NULL AND e.prospect_id IS NULL) OR e.prospect_id = l.via)),
+        (SELECT CASE WHEN e.type = 'tag_added' THEN e.created_at END FROM gtm.timeline_events e
+          WHERE e.account_id = l.acc AND e.type IN ('tag_added', 'tag_removed') AND e.payload->>'tagId' = l.tag_id::text
+            AND ((l.via IS NULL AND e.prospect_id IS NULL) OR e.prospect_id = l.via)
+          ORDER BY e.created_at, e.type = 'tag_removed' DESC LIMIT 1),
         ts.s_ts)) AS first_tag
       FROM links l JOIN ts ON ts.id = l.tag_id
       GROUP BY l.rec, l.tag_id

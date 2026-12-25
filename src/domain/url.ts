@@ -134,6 +134,7 @@ export const prospectFilterUrl = codec(ProspectFilter, {
   status: "list",
   outcome: "list",
   seniority: "list",
+  todo: "flag",
   overdue: "flag",
   dueToday: "flag",
   followUp: "flag",

@@ -30,9 +30,10 @@ export function dbOf(pool: Pool | PoolClient): Db {
   return createDb(pool);
 }
 
-/** Loads the synthetic dataset (and the 2027 draft goals) and commits; returns it. */
-export async function seedSynthetic(owner: Pool, today = FIXTURE_TODAY): Promise<SyntheticDataset> {
+/** Loads the synthetic dataset (and the 2027 draft goals) and commits; returns it. `change` edits the dataset in memory first. */
+export async function seedSynthetic(owner: Pool, change: (d: SyntheticDataset) => unknown = () => {}, today = FIXTURE_TODAY): Promise<SyntheticDataset> {
   const d = generateDataset({ today, timeZone: TZ });
+  change(d);
   const c = await owner.connect();
   try {
     await c.query("BEGIN");

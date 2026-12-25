@@ -5,7 +5,7 @@ import { formatInstant, formatInt, formatUsdShort, shortMonth } from "@/componen
 import { Badge, Card, Eyebrow, Notice, PageHeader } from "@/components/ui/primitives";
 import { requireAdmin } from "@/server/auth/guards";
 import { readCtx } from "@/server/queries/context";
-import { goalTable, type GoalCell } from "@/server/queries/goals";
+import { GOAL_YEARS, goalTable, isGoalYear, type GoalCell } from "@/server/queries/goals";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[v.length - 1] : v);
 
@@ -27,7 +27,7 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
   const ctx = readCtx(actor);
   const sp = await searchParams;
   const y = one(sp.year);
-  const year = y && /^\d{4}$/.test(y) ? y : ctx.today.slice(0, 4);
+  const year = y && isGoalYear(y) ? y : ctx.today.slice(0, 4);
   const t = await goalTable(ctx, year);
   const draft = t.months.some((m) => m.calls.isDraft || m.qualifiedLeads.isDraft || m.revenue.isDraft) || t.pipeline.isDraft;
 

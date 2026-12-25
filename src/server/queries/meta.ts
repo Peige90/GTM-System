@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { BUSINESS_LINES, OUTCOMES, SENIORITIES, SIZE_BANDS, STATUSES } from "../../domain/vocab";
 import { listCampaigns, type Campaign } from "./campaigns";
 import { assertAdmin, type ReadCtx } from "./context";
+import { textKey } from "./sql";
 
 export type Option = { value: string; label: string; count: number | null };
 
@@ -28,9 +29,9 @@ export type FilterOptions = {
 const fixed = (values: readonly string[]): Option[] => values.map((v) => ({ value: v, label: v, count: null }));
 
 async function distinct(ctx: ReadCtx, column: "country" | "region" | "industry" | "segment"): Promise<Option[]> {
-  const col = sql.raw(`a.${column}`);
+  const col = textKey(sql.raw(`a.${column}`));
   const { rows } = await ctx.db.execute<{ v: string; n: number }>(sql`
-    SELECT ${col} AS v, count(*)::int AS n FROM gtm.accounts a WHERE btrim(coalesce(${col}, '')) <> '' GROUP BY 1 ORDER BY n DESC, 1`);
+    SELECT ${col} AS v, count(*)::int AS n FROM gtm.accounts a WHERE ${col} <> '' GROUP BY 1 ORDER BY n DESC, 1`);
   return rows.map((r) => ({ value: r.v, label: r.v, count: r.n }));
 }
 
@@ -58,7 +59,7 @@ export async function filterOptions(ctx: ReadCtx, mode: "accounts" | "prospects"
     distinct(ctx, "industry"),
     distinct(ctx, "segment"),
     ctx.db.execute<{ v: string; n: number }>(sql`
-      SELECT seniority AS v, count(*)::int AS n FROM gtm.prospects WHERE btrim(coalesce(seniority, '')) <> '' GROUP BY 1 ORDER BY n DESC, 1`),
+      SELECT ${textKey(sql`seniority`)} AS v, count(*)::int AS n FROM gtm.prospects WHERE ${textKey(sql`seniority`)} <> '' GROUP BY 1 ORDER BY n DESC, 1`),
   ]);
   const counts = new Map(tagCounts.rows.map((r) => [r.id, r.n]));
   const known = new Set(seniority.rows.map((r) => r.v));
