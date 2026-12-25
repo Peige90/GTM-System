@@ -11,6 +11,12 @@ export const PAGES = {
   "/pending": "public",
   "/": "user",
   "/account/password": "user:password-change",
+  // G-R (read pages), moved from PLANNED as their files appeared.
+  "/accounts": "user",
+  "/accounts/[id]": "user",
+  "/campaigns": "user",
+  "/goals": "admin",
+  "/admin/users": "admin",
 } as const satisfies Record<string, Access>;
 
 /** Server Actions, by `<module>#<export>` under src/server/actions. Sign-in, sign-up and sign-out post to /api/auth/* from the browser so the IP rate limit applies. */
@@ -34,15 +40,10 @@ export const ROUTES = {
  */
 export const PLANNED = {
   pages: {
-    "/accounts": "user",
-    "/accounts/[id]": "user",
-    "/campaigns": "user",
-    "/goals": "admin",
     "/import": "admin",
     "/import/[batchId]": "admin",
     "/review": "admin",
     "/export": "admin",
-    "/admin/users": "admin",
   },
   routes: {
     "/api/import/upload": "admin",

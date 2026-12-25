@@ -1,28 +1,18 @@
-import Link from "next/link";
-import { SignOutButton } from "@/components/auth/sign-out-button";
+import { Sidebar } from "@/components/shell/sidebar";
 
-// Static shell only. Layouts do not re-run on client navigation, so every
-// page.tsx under (app) calls requireUser()/requireAdmin() itself.
+// App shell: forest sidebar + content (PLAN M5.2). Layouts do not re-run on
+// client navigation, so every page.tsx under (app) calls
+// requireUser()/requireAdmin() itself; the sidebar's own guard call only
+// decides what it shows.
 // Every page here reads the session at request time, so navigations into the
 // group cannot be instant; opt out of the dev-time instant-navigation check.
 export const instant = false;
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="min-h-dvh bg-paper">
-      <header className="flex items-center justify-between border-b border-line bg-white px-8 py-4">
-        <Link href="/" className="leading-tight">
-          <span className="eyebrow block text-forest">GTM System</span>
-          <span className="font-serif text-row-title text-forest">Pipeline</span>
-        </Link>
-        <nav className="flex items-center gap-3">
-          <Link href="/account/password" className="text-meta font-medium text-leaf hover:underline">
-            Change password
-          </Link>
-          <SignOutButton />
-        </nav>
-      </header>
-      <main className="px-8 py-10">{children}</main>
+    <div className="flex min-h-dvh bg-paper">
+      <Sidebar />
+      <main className="min-w-0 flex-1 px-8 py-8">{children}</main>
     </div>
   );
 }

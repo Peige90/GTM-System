@@ -1,0 +1,112 @@
+// Timeline entries (SPEC §3.4, §4.3): every event shows its source label;
+// research entries list every source and date (D15).
+import { formatDay, formatInstant } from "../ui/format";
+import { Markdown } from "./markdown";
+import type { TimelineItem } from "@/server/queries/detail";
+
+const DOT: Record<string, string> = {
+  research: "bg-neon",
+  status_changed: "bg-forest",
+  outcome_changed: "bg-forest",
+  field_conflict: "bg-amber",
+  note: "bg-cool-gray",
+};
+
+export const EVENT_LABEL: Record<string, string> = {
+  created: "Created",
+  status_changed: "Status",
+  outcome_changed: "Outcome",
+  field_changed: "Field changed",
+  field_conflict: "Source conflict",
+  tag_added: "Tag added",
+  tag_removed: "Tag removed",
+  merged: "Merged",
+  note: "Note",
+  research: "Research",
+  next_action_set: "Next action",
+  field_unlocked: "Field unlocked",
+};
+
+const v = (x: unknown) => (x === null || x === undefined || x === "" ? "(empty)" : Array.isArray(x) ? x.join("; ") : String(x));
+
+function Body({ e }: { e: TimelineItem }) {
+  const p = e.payload as Record<string, unknown>;
+  switch (e.type) {
+    case "created":
+      return <p>Record created at {v(p.status)}.</p>;
+    case "status_changed":
+    case "outcome_changed":
+      return (
+        <p>
+          {v(p.from)} → <span className="font-medium text-forest">{v(p.to)}</span>
+        </p>
+      );
+    case "field_changed":
+      return (
+        <p>
+          {String(p.field)}: {v(p.from)} → <span className="font-medium text-forest">{v(p.to)}</span>
+        </p>
+      );
+    case "field_conflict":
+      return "raw" in p ? (
+        <p className="whitespace-pre-wrap">{String(p.raw)}</p>
+      ) : (
+        <p>
+          {String(p.field)}: {String(p.source)} says “{String(p.incoming)}”; kept “{String(p.current)}”.
+        </p>
+      );
+    case "tag_added":
+    case "tag_removed":
+      return <p>{String(p.tagName)}</p>;
+    case "merged":
+      return <p>Merged {String(p.droppedLabel || p.droppedKey)} into this record.</p>;
+    case "next_action_set": {
+      const to = p.to as { text: string | null; due: string | null };
+      return <p>{to.text ? `${to.text}${to.due ? ` · due ${formatDay(to.due)}` : ""}` : "Cleared"}</p>;
+    }
+    case "field_unlocked":
+      return <p>{String(p.field)} can be filled by imports again.</p>;
+    case "note":
+    case "research":
+      return (
+        <div>
+          {p.title ? <p className="font-medium text-forest">{String(p.title)}</p> : null}
+          <Markdown>{String(p.body)}</Markdown>
+          {typeof p.link === "string" && /^https?:\/\//i.test(p.link) ? (
+            <a href={String(p.link)} target="_blank" rel="noopener noreferrer nofollow" className="text-2xs text-leaf underline">
+              Source link
+            </a>
+          ) : null}
+        </div>
+      );
+    default:
+      return null;
+  }
+}
+
+export function TimelineList({ items, tz, showPerson = true }: { items: TimelineItem[]; tz: string; showPerson?: boolean }) {
+  if (items.length === 0) return <p className="py-6 text-center text-meta text-cool-gray">No events.</p>;
+  return (
+    <ol className="space-y-5" data-testid="timeline">
+      {items.map((e) => (
+        <li key={e.id} className="grid grid-cols-[14px_minmax(0,1fr)] gap-3" data-testid="timeline-item" data-type={e.type}>
+          <span className={`mt-1.5 size-2.5 rounded-full ${DOT[e.type] ?? "bg-line"}`} aria-hidden />
+          <div>
+            <p className="text-meta font-semibold text-forest">
+              {EVENT_LABEL[e.type] ?? e.type}
+              {showPerson && e.prospectName ? <span className="font-normal text-cool-gray"> · {e.prospectName}</span> : null}
+            </p>
+            <div className="mt-0.5 text-meta text-body">
+              <Body e={e} />
+            </div>
+            <p className="mt-1 text-2xs text-cool-gray">
+              {e.type === "research" && e.sources.length > 0
+                ? `Sources: ${e.sources.map((s) => `${s.sourceLabel} · ${formatInstant(s.observedAt, tz, { short: true })}`).join("  ·  ")}`
+                : `${e.sourceLabel} · ${e.actorName} · ${formatInstant(e.createdAt, tz, { time: true })}`}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
