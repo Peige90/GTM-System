@@ -6,6 +6,14 @@ Modes (synthetic inputs only; never point this at real customer files):
   --mode=meta                          Python and Unicode versions, Unicode 13 assigned ranges
   --mode=functions --cases F --out O   call PY functions on typed cases, write typed results
   --mode=workbook --file X             load a workbook with DB.__init__ and print counts
+  --mode=load-state --workbook W --today D --out O
+                                       typed state of DB.__init__ (engine_wrapper.dump_initial)
+  --mode=state --workbook W --runs R --today D --out O
+                                       P-2: per run apply_review_answers + ingest + finalize; typed state,
+                                       merges, FULL similar_accounts candidate lists (D5), row refs
+  --mode=changeset --in I --out O      B': PY engine on a Snapshot + rows, emits a ChangeSet with rowRefs
+  --mode=schema-check --schema S --in I
+                                       validate ChangeSet JSON files against changeset.schema.json
 
 Typed encoding: {"t": "str"|"int"|"float"|"bool"|"none"|"date"|"datetime"|"time"|"timedelta"|
 "list"|"tuple"|"set"|"dict"|"path"|"error", "v": ...}. Floats nan/inf are strings.
@@ -142,6 +150,12 @@ def run_workbook(path):
                       'excluded': len(db.excluded), 'orphanDeals': orphan_deals}))
 
 
+def write_json(path, obj):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=True)
+
+
 def main():
     args = dict(a.split('=', 1) if '=' in a else (a, '') for a in sys.argv[1:])
     mode = args.get('--mode')
@@ -151,6 +165,24 @@ def main():
         run_functions(args['--cases'], args['--out'])
     elif mode == 'workbook':
         run_workbook(args['--file'])
+    elif mode in ('load-state', 'state'):
+        import engine_wrapper as ew
+        runs = json.loads(Path(args['--runs']).read_text(encoding='utf-8')) if mode == 'state' else []
+        out = ew.run_state(Path(args['--workbook']), runs, args['--today'], load_only=mode == 'load-state')
+        write_json(args['--out'], out)
+    elif mode == 'changeset':
+        import engine_wrapper as ew
+        write_json(args['--out'], ew.run_changeset(json.loads(Path(args['--in']).read_text(encoding='utf-8'))))
+    elif mode == 'schema-check':
+        import schema_check
+        schema = json.loads(Path(args['--schema']).read_text(encoding='utf-8'))
+        bad = 0
+        for f in args['--in'].split(','):
+            errs = schema_check.validate(schema, json.loads(Path(f).read_text(encoding='utf-8')))
+            bad += 1 if errs else 0
+            # paths and rule names only, never values
+            print(json.dumps({'file': Path(f).name, 'errors': errs[:20]}))
+        return 1 if bad else 0
     else:
         print(__doc__, file=sys.stderr)
         return 2
