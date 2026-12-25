@@ -3,7 +3,8 @@
 `vendor/gtm_merge.py` is a byte copy of `Consolidated Database/tools/gtm_merge.py`, pinned by SHA-256 in PLAN §1
 (`vendor/SHA256SUMS`, `tests/unit/oracle-vendor.test.ts`). Never edit it; a new PY version means a new pin in the PLAN.
 The oracle runs on Python 3.9 (`.python-version`), whose `unicodedata` is Unicode 13.0.0; fixtures stay within
-Unicode 13.0. Inputs are synthetic only (`synthetic/`, or generated into a temp dir) — never customer files.
+Unicode 13.0. Inputs are synthetic only (`synthetic/`, or generated into a temp dir) — never customer files, with one
+declared exception: `pnpm parity:real` (build plan Principle 2a, below).
 
 ## Local setup (dev Mac, system Python 3.9)
 
@@ -55,5 +56,5 @@ fail (never skip) unless the oracle reports Python 3.9 and Unicode 13.0.0.
 - `python3 make_xlsx_fixtures.py` — rewrites `synthetic/xlsx/` (byte-identical on every run).
 - `python run_engine.py --mode=meta|functions|workbook|load-state|state|changeset|schema-check` — see the docstring.
 
-The two CI commands print through `scripts/lib/diagnostics.ts` (counts and labels only). CI runs them in the
+The CI commands print through `scripts/lib/diagnostics.ts` (counts and labels only). CI runs them in the
 `python-oracle` job.
