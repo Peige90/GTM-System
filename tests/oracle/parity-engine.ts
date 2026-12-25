@@ -90,7 +90,8 @@ async function main(): Promise<number> {
   const pySha = sha256(readFileSync(path.join(import.meta.dirname, "vendor/gtm_merge.py")));
   if (pySha !== PINNED_PY_SHA) throw Object.assign(new Error("vendored PY differs from the PLAN §1 pin"), { code: "SOURCE_MISMATCH" });
 
-  const realRoot = path.join(homedir(), "gtm-oracle-real");
+  // GTM_ORACLE_REAL_DIR: only the PII canary (tests/oracle/canary-parity-real.ts) points it at a marker fixture.
+  const realRoot = process.env.GTM_ORACLE_REAL_DIR || path.join(homedir(), "gtm-oracle-real");
   let tmp: string;
   if (args.real) {
     const base = path.join(realRoot, "tmp");
@@ -185,6 +186,11 @@ async function main(): Promise<number> {
       }
       const ts = runEngine({ snapshot: built.snapshot, sourceLabel, tables, merges: built.merges, keepCandidates: true });
       finalizeMs = Math.max(finalizeMs, ts.finalizeMs);
+      // Canary only: force value mismatches so the printer's paths run over marker data (B-4).
+      if (process.env.GTM_PARITY_CANARY_PERTURB === "1") {
+        for (const a of [...ts.db.accounts.values()].slice(0, 5)) a.f.Company = `${a.f.Company ?? ""}~`;
+        for (const p of ts.db.prospects.slice(0, 5)) p.f.Email = `${p.f.Email ?? ""}~`;
+      }
       const zod = ChangeSet.safeParse(ts.changeSet);
       if (!zod.success) all.push({ run: run.name, m: { cls: "changeset.ts_zod_invalid", ordinal: null, isNew: false, py: "", ts: zod.error.issues[0]?.path.join(".") ?? "" } });
       const st = compareState(built, initial, py, ts.db, ts.changeSet);
