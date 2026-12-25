@@ -2,6 +2,10 @@
 @theme {
   --color-paper: #f9fbfa;
   --color-forest: #001e2b;
+  /* Sidebar and campaign bar: the approved Pen green (review 21/12). One token,
+     so a switch back to navy is a one-line change; the active item (#2c5042)
+     and the user card (#23483a) are white at 11% / 7% over it. */
+  --color-sidebar: #123a2b;
   --color-body: #34464d;
   --color-cool-gray: #5c6c75;
   --color-neon: #3dba7e;

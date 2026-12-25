@@ -139,41 +139,44 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
           <span className="text-meta text-cool-gray">{isAccounts ? "accounts" : "prospects"} match</span>
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-2" data-testid="list-filters">
-        <SearchBox key={f.q ?? ""} value={f.q ?? ""} basePath="/accounts" query={query} placeholder={isAccounts ? "Company, website or key" : "Name, email, title or company"} />
-        {bar("tags", "Tags", tagOptions, f.tags, tagHint)}
-        {bar("country", "Country", countryOptions, f.country)}
-        {bar("industry", "Industry", options.industry, f.industry)}
-        {bar("sizeBand", "Size band", sizeOptions, f.sizeBand)}
-        {bar("status", "Status", options.status, f.status)}
-        {bar("outcome", "Outcome", options.outcome, f.outcome)}
-        {!isAccounts && bar("seniority", "Seniority", options.seniority, f.seniority)}
-        {bar("businessLine", "Business line", options.businessLine, f.businessLine)}
-      </div>
-      {active.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2" data-testid="filter-chips">
-          {active.map((c) => (
-            <Link key={c.label} href={c.remove} className="inline-flex items-center gap-1 rounded-lg border border-mint-line bg-mint px-2 py-1 text-2xs font-medium text-leaf hover:bg-mint-line" aria-label={`Remove filter ${c.label}`}>
-              {c.label} <Icon name="close" size={12} />
-            </Link>
-          ))}
-          <Link href={isAccounts ? "/accounts" : "/accounts?mode=prospects"} className="text-meta font-medium text-leaf hover:underline">
-            Clear all
-          </Link>
-        </div>
-      )}
-      <div className="pt-12">
-        <ListTable
-          mode={mode}
-          columns={columns}
-          defaultColumns={isAccounts ? DEFAULT_ACCOUNT_COLUMNS : DEFAULT_PROSPECT_COLUMNS}
-          rows={page.rows as unknown as (Record<string, unknown> & { id: string })[]}
-          sort={filter.sort}
-          dir={filter.dir}
-          query={query}
-          headerFilters={header}
-        />
-      </div>
+      <ListTable
+        mode={mode}
+        columns={columns}
+        // Website sits under the company and title under the name (as in the Pen frame), so the table fits (review design 3).
+        defaultColumns={isAccounts ? DEFAULT_ACCOUNT_COLUMNS.filter((c) => c !== "website") : DEFAULT_PROSPECT_COLUMNS.filter((c) => c !== "title")}
+        rows={page.rows as unknown as (Record<string, unknown> & { id: string })[]}
+        sort={filter.sort}
+        dir={filter.dir}
+        query={query}
+        headerFilters={header}
+        toolbar={
+          <>
+            <SearchBox key={f.q ?? ""} value={f.q ?? ""} basePath="/accounts" query={query} placeholder={isAccounts ? "Company, website or key" : "Name, email, title or company"} />
+            {bar("tags", "Tags", tagOptions, f.tags, tagHint)}
+            {bar("country", "Country", countryOptions, f.country)}
+            {bar("industry", "Industry", options.industry, f.industry)}
+            {bar("sizeBand", "Size band", sizeOptions, f.sizeBand)}
+            {bar("status", "Status", options.status, f.status)}
+            {bar("outcome", "Outcome", options.outcome, f.outcome)}
+            {!isAccounts && bar("seniority", "Seniority", options.seniority, f.seniority)}
+            {bar("businessLine", "Business line", options.businessLine, f.businessLine)}
+          </>
+        }
+        chips={
+          active.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2" data-testid="filter-chips">
+              {active.map((c) => (
+                <Link key={c.label} href={c.remove} className="inline-flex items-center gap-1 rounded-lg border border-mint-line bg-mint px-2 py-1 text-2xs font-medium text-leaf hover:bg-mint-line" aria-label={`Remove filter ${c.label}`}>
+                  {c.label} <Icon name="close" size={12} />
+                </Link>
+              ))}
+              <Link href={isAccounts ? "/accounts" : "/accounts?mode=prospects"} className="text-meta font-medium text-leaf hover:underline">
+                Clear all
+              </Link>
+            </div>
+          )
+        }
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-2xs text-cool-gray">
           {page.total ? `Rows ${formatInt(first)}–${formatInt(last)} of ${formatInt(page.total)}` : "No rows"} · sorted by {columns.find((c) => c.id === filter.sort)?.label.toLowerCase()} ({filter.dir === "asc" ? "ascending" : "descending"}), then{" "}

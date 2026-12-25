@@ -168,7 +168,7 @@ test("detail: prospect panel, timeline filter and research sources", async () =>
 
 test("markdown in notes is sanitized", async () => {
   const id = data.accounts[1]!.id;
-  const body = "**bold** <img src=x onerror=\"window.__xss=1\"> <script>window.__xss=1</script> [bad](javascript:window.__xss=1) [ok](https://example.com/a)";
+  const body = "![tracker](https://tracker.example/pixel.png) **bold** <img src=x onerror=\"window.__xss=1\"> <script>window.__xss=1</script> [bad](javascript:window.__xss=1) [ok](https://example.com/a)";
   await owner.query(
     "INSERT INTO gtm.timeline_events (account_id, type, payload, source_label, actor) VALUES ($1, 'note', $2, 'Manual', $3)",
     [id, JSON.stringify({ title: "Sanitize", body, link: null }), `user:${data.adminUserId}`],
@@ -177,6 +177,7 @@ test("markdown in notes is sanitized", async () => {
   const note = viewer.getByTestId("timeline-item").filter({ hasText: "Sanitize" });
   await expect(note.locator("strong")).toHaveText("bold");
   await expect(note.locator("img, script")).toHaveCount(0);
+  await expect(note).toContainText("tracker");
   await expect(note.locator('a[href^="javascript"]')).toHaveCount(0);
   await expect(note.locator('a[href="https://example.com/a"]')).toHaveCount(1);
   expect(await viewer.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
@@ -198,7 +199,10 @@ test("admin: administration pages render, still without write controls in this l
 
 test("AC-14: computed styles match the CV tokens", async () => {
   await viewer.goto("/");
-  await expect(viewer.getByTestId("sidebar")).toHaveCSS("background-color", "rgb(0, 30, 43)");
+  // Sidebar and campaign bar: the approved Pen green, one token (--color-sidebar).
+  await expect(viewer.getByTestId("sidebar")).toHaveCSS("background-color", "rgb(18, 58, 43)");
+  await expect(viewer.getByTestId("campaign-bar")).toHaveCSS("background-color", "rgb(18, 58, 43)");
+  expect(await viewer.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--color-sidebar").trim())).toBe("#123a2b");
   await expect(viewer.locator("html")).toHaveCSS("background-color", "rgb(249, 251, 250)");
   const title = viewer.getByRole("heading", { level: 1 });
   await expect(title).toHaveCSS("font-family", /Source Serif 4/);
@@ -218,6 +222,89 @@ test("AC-14: computed styles match the CV tokens", async () => {
   await expect(chip).toHaveCSS("border-radius", "8px");
   await viewer.goto(`/accounts/${data.accounts[0]!.id}`);
   await expect(viewer.getByText(data.accounts[0]!.accountKey, { exact: true })).toHaveCSS("font-family", /Source Code Pro/);
+});
+
+test("keyboard focus is visible, inactive menu items say soon and are readable", async () => {
+  await admin.goto("/");
+  await expect(admin.getByTestId("admin-nav").getByText("soon").first()).toBeVisible();
+  // Let the browser resolve the colour (Tailwind writes color-mix / color(srgb …)): paint it over the sidebar and read the pixel.
+  const ratio = await admin.getByTestId("admin-nav").locator('[aria-disabled="true"]').first().evaluate((e) => {
+    const pixel = (fill: string) => {
+      const c = document.createElement("canvas").getContext("2d")!;
+      c.fillStyle = getComputedStyle(document.querySelector('[data-testid="sidebar"]')!).backgroundColor;
+      c.fillRect(0, 0, 1, 1);
+      c.fillStyle = fill;
+      c.fillRect(0, 0, 1, 1);
+      return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const lum = (rgb: number[]) => {
+      const [r, g, b] = rgb.map((x) => x / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const [l1, l2] = [lum(pixel(getComputedStyle(e).color)), lum(pixel("transparent"))];
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  });
+  expect(ratio).toBeGreaterThanOrEqual(4.5);
+  await admin.keyboard.press("Tab");
+  await admin.keyboard.press("Tab");
+  expect(await admin.evaluate(() => getComputedStyle(document.activeElement as HTMLElement).outlineStyle)).toBe("solid");
+});
+
+test("odd addresses do not break pages (review L1)", async () => {
+  await viewer.goto("/accounts?page=99999");
+  await expect(viewer.getByTestId("list-row").first()).toBeVisible();
+  await expect(viewer.getByText(/Rows 3,401–3,407 of 3,407/)).toBeVisible();
+  const id = data.accounts[0]!.id;
+  await viewer.goto(`/accounts/${id}?tab=timeline&tpage=1.5&${Array.from({ length: 30 }, () => "type=created").join("&")}`);
+  await expect(viewer.getByTestId("timeline-item").first()).toBeVisible();
+  await viewer.goto(`/accounts/${id}?tab=timeline&tpage=-4`);
+  await expect(viewer.getByTestId("timeline-item").first()).toBeVisible();
+  for (const year of ["1800", "9999", "abcd"]) {
+    await admin.goto(`/goals?year=${year}`);
+    await expect(admin.getByTestId("goals-table")).toBeVisible();
+  }
+});
+
+test("Follow up now shows a few rows and opens the full lists with the same counts", async () => {
+  await viewer.goto("/?campaign=all");
+  const box = viewer.getByTestId("follow-up");
+  await expect(box.getByTestId("todo-row")).toHaveCount(8);
+  expect(await box.locator("ul").evaluate((e) => getComputedStyle(e).overflowY)).not.toBe("auto");
+  for (const name of ["Follow up now accounts", "Follow up now prospects"]) {
+    const link = box.getByRole("link", { name });
+    const n = Number((await link.textContent())!.replace(/\D/g, ""));
+    await link.click();
+    await expect(viewer.getByTestId("list-total")).toHaveText(n.toLocaleString("en-US"));
+    await viewer.goBack();
+  }
+});
+
+test("upcoming campaigns say not started, not small sample", async () => {
+  await viewer.goto("/campaigns?state=upcoming");
+  const row = viewer.getByTestId("campaign-row").first();
+  await expect(row).toContainText("not started");
+  await expect(row).not.toContainText("small sample");
+});
+
+test("screenshots at 1280 and 1024 wide", async () => {
+  test.setTimeout(120_000);
+  const account = data.accounts.find((a) => data.prospects.filter((p) => p.accountId === a.id).length > 1)!;
+  for (const width of [1280, 1024]) {
+    for (const [page, url, name] of [
+      [admin, "/", "dashboard"],
+      [viewer, "/accounts", "accounts-list"],
+      [viewer, `/accounts/${account.id}`, "account-detail"],
+      [viewer, "/campaigns", "campaigns"],
+    ] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(url, { waitUntil: "networkidle" });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `${name} at ${width}`).toBeLessThanOrEqual(0);
+      await shot(page, `${name}-${width}`);
+    }
+  }
+  await admin.setViewportSize({ width: 1440, height: 1000 });
+  await viewer.setViewportSize({ width: 1440, height: 1000 });
 });
 
 test("screenshots for the gate report", async () => {

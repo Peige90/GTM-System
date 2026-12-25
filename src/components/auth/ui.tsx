@@ -30,7 +30,7 @@ export function PrimaryButton({ children, pending }: { children: ReactNode; pend
     <button
       type="submit"
       disabled={pending}
-      className="w-full rounded-xl bg-neon px-4 py-3 text-ui font-semibold text-white transition hover:brightness-95 disabled:opacity-60"
+      className="w-full rounded-xl bg-neon px-4 py-3 text-ui font-semibold text-forest transition hover:brightness-95 disabled:opacity-60"
     >
       {children}
     </button>

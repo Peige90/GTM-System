@@ -12,7 +12,7 @@ export function NavLink({ href, children, exact = false }: { href: string; child
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-ui transition ${active ? "bg-white/10 font-medium text-white" : "text-white/80 hover:bg-white/5 hover:text-white"}`}
+      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-ui transition ${active ? "bg-white/[0.11] font-medium text-white" : "text-white/85 hover:bg-white/[0.07] hover:text-white"}`}
     >
       {children}
     </Link>

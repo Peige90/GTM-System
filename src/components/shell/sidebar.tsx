@@ -24,8 +24,9 @@ function Item({ icon, label, badge }: { icon: IconName; label: string; badge?: n
 
 function Inactive({ icon, label, badge }: { icon: IconName; label: string; badge?: number }) {
   return (
-    <span aria-disabled="true" title="Arrives with the write milestone" className="flex cursor-default items-center gap-3 rounded-xl px-3 py-2 text-ui text-white/45">
+    <span aria-disabled="true" title="Arrives with the write milestone" className="flex cursor-default items-center gap-3 rounded-xl px-3 py-2 text-ui text-white/70">
       <Item icon={icon} label={label} badge={badge} />
+      <span className="rounded border border-white/30 px-1 text-2xs leading-4 text-white/80">soon</span>
     </span>
   );
 }
@@ -48,7 +49,7 @@ async function SidebarNav() {
       </nav>
       {counts && (
         <nav aria-label="Administration" data-testid="admin-nav" className="mt-4 space-y-1 border-t border-white/10 pt-3">
-          <p className="eyebrow px-3 pb-1 text-white/55">Administration</p>
+          <p className="eyebrow px-3 pb-1 text-white/70">Administration</p>
           <Inactive icon="import" label="Import" />
           <Inactive icon="review" label="Review & data" badge={counts.pendingReviews} />
           <NavLink href="/goals">
@@ -60,12 +61,12 @@ async function SidebarNav() {
           </NavLink>
         </nav>
       )}
-      <div className="mt-auto rounded-2xl bg-white/5 p-3">
+      <div className="mt-auto rounded-2xl bg-white/[0.07] p-3">
         <div className="flex items-center gap-3">
           <span className="flex size-9 items-center justify-center rounded-full bg-neon text-meta font-semibold text-forest">{initials(actor.name)}</span>
           <div className="min-w-0 leading-tight">
             <p className="truncate text-meta font-medium text-white">{actor.name}</p>
-            <p className="text-2xs text-white/60">{actor.role === "admin" ? "Admin" : "Viewer"}</p>
+            <p className="text-2xs text-white/75">{actor.role === "admin" ? "Admin" : "Viewer"}</p>
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between gap-2">
@@ -81,7 +82,7 @@ async function SidebarNav() {
 
 export function Sidebar() {
   return (
-    <aside data-testid="sidebar" className="sticky top-0 flex h-dvh w-[232px] shrink-0 flex-col bg-forest px-4 py-7 text-white">
+    <aside data-testid="sidebar" className="on-dark sticky top-0 flex h-dvh w-[232px] shrink-0 flex-col bg-sidebar px-4 py-7 text-white">
       <Link href="/" className="px-2 leading-tight">
         <span className="eyebrow block text-white/70">GTM System</span>
         <span className="font-serif text-card-title text-white">Pipeline</span>

@@ -32,9 +32,9 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
   const tab = one(sp.tab) === "deals" ? "deals" : one(sp.tab) === "timeline" ? "timeline" : "prospects";
   const pq = DetailProspectsQuery.safeParse({ status: all(sp.pstatus), sort: one(sp.psort), dir: one(sp.pdir) });
   const prospectQuery = pq.success ? pq.data : DetailProspectsQuery.parse({});
-  const types = all(sp.type).filter((t): t is EventType => (EVENT_TYPES as string[]).includes(t));
+  const types = [...new Set(all(sp.type))].filter((t): t is EventType => (EVENT_TYPES as string[]).includes(t));
   const onlyResearch = one(sp.research) === "1";
-  const tpage = Math.max(1, Math.min(10_000, Number(one(sp.tpage)) || 1));
+  const tpage = Math.max(1, Math.min(10_000, Math.floor(Number(one(sp.tpage))) || 1));
 
   const [prospects, deals, typeCounts] = await Promise.all([accountProspects(ctx, id, prospectQuery), accountDeals(ctx, id), timelineTypeCounts(ctx, id)]);
   const selectedId = one(sp.prospect);
@@ -67,7 +67,11 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
               <h1 className="text-heading leading-tight">{account.company ?? "(no name)"}</h1>
               <p className="mt-1 text-meta text-body">{subtitle || "—"}</p>
               <p className="mt-1 font-mono text-2xs text-cool-gray">{account.accountKey}</p>
-              {account.linkedinCompany && <p className="mt-1 text-2xs text-cool-gray">{account.linkedinCompany}</p>}
+              {account.linkedinCompany && (
+                <p className="mt-1 max-w-[520px] truncate text-2xs text-cool-gray" title={account.linkedinCompany}>
+                  {account.linkedinCompany}
+                </p>
+              )}
             </div>
           </div>
           <div className="rounded-2xl border border-mint-line bg-mint px-4 py-2" data-testid="status-chip">
@@ -77,7 +81,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
             </p>
           </div>
         </div>
-        <dl className="mt-5 grid grid-cols-6 gap-4 border-t border-line pt-4 text-meta">
+        <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4 text-meta xl:grid-cols-6">
           {(
             [
               ["Owner", account.ownerPic ?? "—", "owner_pic"],
@@ -115,7 +119,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
         )}
       </Card>
 
-      <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Card className="p-0">
           <div className="flex gap-6 border-b border-line px-5 pt-4" role="tablist">
             {(
@@ -174,7 +178,9 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
                     >
                       <span className="flex size-9 items-center justify-center rounded-full bg-admin-bg text-2xs font-semibold text-forest">{initials(p.fullName)}</span>
                       <span className="min-w-0">
-                        <span className="block truncate font-medium text-forest">{p.fullName ?? "(no name)"}</span>
+                        <span className="block truncate font-medium text-forest" title={p.fullName ?? undefined}>
+                          {p.fullName ?? "(no name)"}
+                        </span>
                         <span className="flex items-center gap-1 truncate text-2xs text-cool-gray">
                           {[p.title, p.seniority].filter(Boolean).join(" · ")} <TagList tags={p.tags} empty={null} />
                         </span>
@@ -270,7 +276,9 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
                 ).map(([k, val]) => (
                   <div key={k}>
                     <dt className="eyebrow text-cool-gray">{k}</dt>
-                    <dd className="truncate text-meta text-forest">{val ?? "—"}</dd>
+                    <dd className="truncate text-meta text-forest" title={val ?? undefined}>
+                      {val ?? "—"}
+                    </dd>
                   </div>
                 ))}
               </dl>

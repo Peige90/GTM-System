@@ -55,25 +55,31 @@ export function OutcomeText({ outcome }: { outcome: string | null }) {
   return <span className={OUTCOME_STYLE[outcome ?? ""] ?? "text-body"}>{outcome ?? "—"}</span>;
 }
 
-export function TagChip({ children, href }: { children: ReactNode; href?: string }) {
-  const cls = "inline-flex max-w-[200px] items-center truncate rounded-lg border border-mint-line bg-mint px-2 py-0.5 text-2xs font-medium text-leaf";
+export function TagChip({ children, href, title }: { children: ReactNode; href?: string; title?: string }) {
+  const cls = "inline-block max-w-[150px] truncate whitespace-nowrap rounded-lg border border-mint-line bg-mint px-2 py-0.5 text-2xs font-medium text-leaf";
   return href ? (
-    <Link href={href} className={`${cls} hover:underline`}>
+    <Link href={href} className={`${cls} hover:underline`} title={title}>
       {children}
     </Link>
   ) : (
-    <span className={cls}>{children}</span>
+    <span className={cls} title={title}>
+      {children}
+    </span>
   );
 }
 
 export function TagList({ tags, max = 1, empty = "—" }: { tags: { id: string; name: string }[]; max?: number; empty?: string | null }) {
   if (tags.length === 0) return empty ? <span className="text-cool-gray">{empty}</span> : null;
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className="inline-flex min-w-0 flex-nowrap items-center gap-1 whitespace-nowrap">
       {tags.slice(0, max).map((t) => (
-        <TagChip key={t.id}>{t.name}</TagChip>
+        <TagChip key={t.id} title={t.name}>{t.name}</TagChip>
       ))}
-      {tags.length > max && <span className="text-2xs text-cool-gray">+{tags.length - max}</span>}
+      {tags.length > max && (
+        <span className="shrink-0 text-2xs text-cool-gray" title={tags.slice(max).map((t) => t.name).join(", ")}>
+          +{tags.length - max}
+        </span>
+      )}
     </span>
   );
 }

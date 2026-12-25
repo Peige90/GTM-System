@@ -36,13 +36,16 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
       <PageHeader title={`Goals · ${year}`} aside={draft ? <Badge tone="amber">draft targets</Badge> : undefined}>
         Calls and qualified leads are counted from the timeline (first Meeting / first Qualified Lead of a prospect, not migration, not imports). Revenue and pipeline are entered by an admin.
         <span className="ml-2">
-          <Link href={`/goals?year=${Number(year) - 1}`} className="text-leaf hover:underline">
-            ← {Number(year) - 1}
-          </Link>{" "}
-          ·{" "}
-          <Link href={`/goals?year=${Number(year) + 1}`} className="text-leaf hover:underline">
-            {Number(year) + 1} →
-          </Link>
+          {Number(year) > GOAL_YEARS.min && (
+            <Link href={`/goals?year=${Number(year) - 1}`} className="text-leaf hover:underline">
+              ← {Number(year) - 1}
+            </Link>
+          )}{" "}
+          {Number(year) < GOAL_YEARS.max && (
+            <Link href={`/goals?year=${Number(year) + 1}`} className="text-leaf hover:underline">
+              {Number(year) + 1} →
+            </Link>
+          )}
         </span>
       </PageHeader>
       <Card className="overflow-x-auto p-2">
@@ -50,7 +53,7 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
           <thead>
             <tr className="text-left">
               <th className="px-3 py-2"><Eyebrow>Month</Eyebrow></th>
-              {["Calls · target", "Calls · actual", "QL · target", "QL · actual", "Revenue · target", "Revenue · actual"].map((h) => (
+              {["Calls · target", "Calls · actual", "Qualified leads · target", "Qualified leads · actual", "Revenue · target", "Revenue · actual"].map((h) => (
                 <th key={h} className="px-3 py-2 text-right">
                   <Eyebrow>{h}</Eyebrow>
                 </th>
@@ -73,7 +76,7 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
               <td className="px-3 py-2 text-right tabular-nums">{formatInt(t.totals.qualifiedLeads.target)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{formatInt(t.totals.qualifiedLeads.actual)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{formatUsdShort(t.totals.revenue.target)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{formatUsdShort(t.totals.revenue.actual)}</td>
+              <td className="px-3 py-2 text-right tabular-nums">{t.totals.revenue.actual === null ? "—" : formatUsdShort(t.totals.revenue.actual)}</td>
             </tr>
           </tbody>
         </table>

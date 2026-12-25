@@ -86,7 +86,12 @@ async function main() {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : "e2e run failed");
-  process.exitCode = 1;
-});
+// Exit explicitly: embedded-postgres registers async-exit-hook, whose beforeExit
+// handler calls process.exit(0) and would turn a failed Playwright run into a pass.
+main().then(
+  () => process.exit(process.exitCode ?? 0),
+  (err: unknown) => {
+    console.error(err instanceof Error ? err.message : "e2e run failed");
+    process.exit(1);
+  },
+);

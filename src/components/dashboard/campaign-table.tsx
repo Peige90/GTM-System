@@ -31,7 +31,7 @@ const NUMBER_COLUMNS = [
   ["contacted", "Contacted"],
   ["meetings", "Meetings"],
   ["meetingRate", "% of contacted"],
-  ["ql", "QL"],
+  ["ql", "Qualified leads"],
   ["qlRate", "% of contacted"],
 ] as const;
 
@@ -54,8 +54,12 @@ export function CampaignTable({ results, sort, sortHref, highlight, nameHref }: 
             <span className={total ? "" : "font-medium text-forest"}>{r.label}</span>
           )}
           {r.kind === "campaign" && !r.legacy && <span className="ml-2 text-2xs text-cool-gray">{campaignPeriod(r)}</span>}
-          {r.legacy && <span className="ml-2 rounded bg-admin-bg px-1.5 text-2xs text-cool-gray">legacy tag · by current status</span>}
-          {r.smallSample && !total && <span className="ml-2 text-2xs text-amber">small sample</span>}
+          {r.legacy && <span className="ml-2 rounded bg-admin-bg px-1.5 text-2xs text-cool-gray">legacy</span>}
+          {r.campaign?.state === "upcoming" ? (
+            <span className="ml-2 text-2xs text-cool-gray">not started</span>
+          ) : (
+            r.smallSample && !total && <span className="ml-2 text-2xs text-amber">small sample</span>
+          )}
         </td>
         {NUMBER_COLUMNS.map(([k]) => (
           <td key={k} className="px-2 py-2.5 text-right tabular-nums">
@@ -87,7 +91,7 @@ export function CampaignTable({ results, sort, sortHref, highlight, nameHref }: 
       </table>
       <p className="mt-3 text-2xs text-cool-gray">
         In campaign = tagged into the campaign, not yet necessarily contacted. Contacted = reached Outreach or later before the run closed (30 days after the end). Percentages are of contacted. A record in two campaigns counts in both; the
-        last row counts each record once. Legacy tags have no dates and use the current status.
+        last row counts each record once. <span className="rounded bg-admin-bg px-1">legacy</span> = a tag without dates, counted by current status.
       </p>
     </div>
   );

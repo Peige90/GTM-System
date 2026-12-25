@@ -25,7 +25,7 @@ function greeting(tz: string): string {
   return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 }
 
-function GoalCard({ title, cell, money, caption, testId }: { title: string; cell: GoalCell; money?: boolean; caption: React.ReactNode; testId: string }) {
+function GoalCard({ title, cell, money, caption, captionTitle, testId }: { title: string; cell: GoalCell; money?: boolean; caption: React.ReactNode; captionTitle?: string; testId: string }) {
   const fmt = money ? formatUsdShort : formatInt;
   return (
     <Card radius="card" className="p-4" data-testid={testId}>
@@ -37,7 +37,9 @@ function GoalCard({ title, cell, money, caption, testId }: { title: string; cell
       <div className="mt-3">
         <Progress value={cell.actual} max={cell.target} />
       </div>
-      <div className="mt-2 text-2xs text-cool-gray">{caption}</div>
+      <div className="mt-2 line-clamp-2 text-2xs text-cool-gray" title={captionTitle}>
+        {caption}
+      </div>
     </Card>
   );
 }
@@ -72,7 +74,9 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
     { value: "all", label: "All campaigns" },
     ...options.campaigns.map((c) => ({ value: c.id, label: `${c.name} · ${campaignPeriod({ campaign: c })}` })),
   ];
+  const qlNames = goals.qualifiedLeads.pairs.map((p) => `${p.company ?? "?"} · ${p.person ?? "?"}`).join(", ");
   const draft = goals.calls.isDraft || goals.qualifiedLeads.isDraft || goals.revenue.isDraft || goals.pipeline.isDraft;
+  const tone = (alert: boolean, n: number) => (n === 0 ? "text-cool-gray" : alert ? "text-amber" : "text-forest");
   const pct = (n: number) => (byStatus.total.count ? `${Math.round((n / byStatus.total.count) * 100)}%` : "—");
   const scopeLabel = scope.selection === "all" ? "in scope" : "in this campaign";
   const bar = (param: string, label: string, opts: { value: string; label: string; count: number | null }[], sel: string[], hint?: string) => (
@@ -98,23 +102,17 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
           {draft && <Badge tone="amber">draft targets</Badge>}
           <span className="text-2xs text-cool-gray">not affected by the filter</span>
         </div>
-        <div className="grid grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
           <GoalCard testId="goal-calls" title="Calls this month" cell={goals.calls} caption={goals.calls.overridden ? "Entered by an admin" : "Prospects met for the first time"} />
           <GoalCard
             testId="goal-ql"
             title="Qualified leads this month"
             cell={goals.qualifiedLeads}
-            caption={
-              goals.qualifiedLeads.pairs.length
-                ? goals.qualifiedLeads.pairs
-                    .slice(0, 3)
-                    .map((p) => `${p.company ?? "?"} · ${p.person ?? "?"}`)
-                    .join(", ") + (goals.qualifiedLeads.pairs.length > 3 ? ` +${goals.qualifiedLeads.pairs.length - 3} more` : "")
-                : "Company · Person pairs that reached QL"
-            }
+            caption={qlNames || "Company · Person pairs that reached QL"}
+            captionTitle={qlNames || undefined}
           />
-          <GoalCard testId="goal-revenue" title={`Revenue ${goals.revenue.year}`} cell={goals.revenue} money caption="Year to date, entered by an admin" />
-          <GoalCard testId="goal-pipeline" title="Pipeline" cell={goals.pipeline} money caption="Latest entered value" />
+          <GoalCard testId="goal-revenue" title={`Revenue ${goals.revenue.year}`} cell={goals.revenue} money caption="Year to date vs full-year target" />
+          <GoalCard testId="goal-pipeline" title="Pipeline" cell={goals.pipeline} money caption={goals.pipeline.enteredFor ? `Last entered value (${goals.pipeline.enteredFor})` : "Not entered yet"} />
         </div>
         {goals.unlinkedQl.length > 0 && (
           <div className="mt-3">
@@ -126,8 +124,8 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
       </section>
 
       {/* Campaign selector */}
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-forest px-5 py-3 text-white" aria-label="Campaign">
-        <div className="flex items-center gap-3">
+      <section data-testid="campaign-bar" className="on-dark flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-sidebar px-5 py-3 text-white" aria-label="Campaign">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Eyebrow className="text-white/70">Campaign</Eyebrow>
           <CampaignSelector value={scope.selection} choices={choices} query={query} />
           {selected && <span className="text-meta text-white/75">{campaignPeriod({ campaign: selected })}</span>}
@@ -175,20 +173,21 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
         <h2 id="actions-title" className="mb-2 font-sans text-ui font-semibold text-forest">
           Action required today <span className="ml-1 text-2xs font-normal text-cool-gray">click a number to open the list</span>
         </h2>
-        <div className="grid grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
           {(
             [
-              ["Overdue", queue.overdue, "next action past due", "text-amber"],
-              ["Due today", queue.dueToday, "next action due today", "text-amber"],
-              ["Need follow-up", queue.followUp, "Meeting or QL, 31–90 days", "text-forest"],
+              ["Overdue", queue.overdue, "next action past due", true],
+              ["Due today", queue.dueToday, "next action due today", true],
+              ["Need follow-up", queue.followUp, "Meeting or QL, 31–90 days", false],
             ] as const
-          ).map(([title, cell, caption, tone]) => (
+          ).map(([title, cell, caption, alert]) => (
+            // Amber only when there is something to do (review design 7).
             <Card radius="card" key={title} className="p-4" data-testid={`action-${title}`}>
               <p className="text-meta text-cool-gray">{title}</p>
-              <p className={`mt-2 font-serif text-heading leading-none ${tone}`}>
-                <NumberLink href={accountsHref(cell.accounts.filter)} value={formatInt(cell.accounts.count)} label={`${title} accounts`} />
+              <p className="mt-2 font-serif text-heading leading-none">
+                <NumberLink href={accountsHref(cell.accounts.filter)} value={formatInt(cell.accounts.count)} label={`${title} accounts`} className={tone(alert, cell.accounts.count)} />
                 <span className="mx-1.5 text-cool-gray">·</span>
-                <NumberLink href={prospectsHref(cell.prospects.filter)} value={formatInt(cell.prospects.count)} label={`${title} prospects`} />
+                <NumberLink href={prospectsHref(cell.prospects.filter)} value={formatInt(cell.prospects.count)} label={`${title} prospects`} className={tone(alert, cell.prospects.count)} />
               </p>
               <p className="mt-2 text-2xs text-cool-gray">accounts · prospects · {caption}</p>
             </Card>
@@ -204,7 +203,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
       </section>
 
       {/* b. Follow up now + c. New research */}
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card radius="card" className="p-5" data-testid="follow-up">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-sans text-ui font-semibold text-forest">
@@ -236,12 +235,16 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
               }))}
             />
           </div>
-          <ul className="mt-3 max-h-[420px] divide-y divide-line overflow-y-auto">
+          <ul className="mt-3 divide-y divide-line">
             {followUp.rows.map((r) => (
-              <li key={`${r.kind}:${r.id}`} className="grid grid-cols-[80px_minmax(0,1fr)_auto_120px] items-center gap-3 py-2.5" data-testid="todo-row">
+              <li key={`${r.kind}:${r.id}`} className="grid grid-cols-[72px_minmax(0,1fr)_auto_110px] items-center gap-3 py-2.5" data-testid="todo-row">
                 <span className="text-2xs text-cool-gray">{r.kind === "account" ? "Account" : "Prospect"}</span>
                 <span className="min-w-0">
-                  <Link href={r.kind === "account" ? `/accounts/${r.accountId}` : `/accounts/${r.accountId}?prospect=${r.id}`} className="block truncate font-medium text-forest hover:underline">
+                  <Link
+                    href={r.kind === "account" ? `/accounts/${r.accountId}` : `/accounts/${r.accountId}?prospect=${r.id}`}
+                    className="block truncate font-medium text-forest hover:underline"
+                    title={[r.name, r.kind === "prospect" ? r.detail : null].filter(Boolean).join(" · ")}
+                  >
                     {r.name ?? "(no name)"}
                     {r.kind === "prospect" && r.detail ? <span className="font-normal text-body"> · {r.detail}</span> : null}
                   </Link>
@@ -255,14 +258,12 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
             ))}
             {followUp.rows.length === 0 && <li className="py-6 text-center text-meta text-cool-gray">Nothing to follow up.</li>}
           </ul>
-          {followUp.counts[tq.kind] > followUp.rows.length && (
-            <p className="mt-2 text-2xs text-cool-gray">
-              Showing the first {followUp.rows.length}.{" "}
-              <Link href={accountsHref({ ...scope.account, todo: true })} className="text-leaf hover:underline">
-                Open the account list
-              </Link>
-            </p>
-          )}
+          <p className="mt-3 text-2xs text-cool-gray">
+            {followUp.counts[tq.kind] > followUp.rows.length ? `Showing the first ${followUp.rows.length}. ` : ""}
+            Full lists:{" "}
+            <NumberLink href={accountsHref(followUp.drill.accounts.filter)} value={formatInt(followUp.drill.accounts.count)} className="font-medium text-leaf" label="Follow up now accounts" /> accounts ·{" "}
+            <NumberLink href={prospectsHref(followUp.drill.prospects.filter)} value={formatInt(followUp.drill.prospects.count)} className="font-medium text-leaf" label="Follow up now prospects" /> prospects
+          </p>
         </Card>
 
         <Card radius="card" className="p-5" data-testid="research">
@@ -313,7 +314,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
       </div>
 
       {/* d. Accounts by status + e. Dormant */}
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card radius="card" className="p-5" data-testid="funnel">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-sans text-ui font-semibold text-forest">Accounts by status</h2>
@@ -347,7 +348,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
         </Card>
         <Card radius="card" className="p-5" data-testid="dormant">
           <h2 className="font-sans text-ui font-semibold text-forest">Dormant</h2>
-          <p className="mt-3 font-serif text-[40px] leading-none text-amber">
+          <p className={`mt-3 font-serif text-[40px] leading-none ${tone(true, dormantN.total.count)}`}>
             <NumberLink href={accountsHref(dormantN.total.filter)} value={formatInt(dormantN.total.count)} label="Dormant accounts" />
           </p>
           <p className="mt-3 text-2xs text-cool-gray">Outreach or above, outcome not closed, no touch for 90+ days or no date.</p>

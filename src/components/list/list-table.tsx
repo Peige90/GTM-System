@@ -6,7 +6,7 @@
 // same picker as the filter bar. The column picker changes the layout for this
 // visit only: saving a personal column set is the write milestone (G4).
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { MultiSelect, type PickerOption } from "../filters/multi-select";
 import { withParams } from "../links";
 import { formatDay, formatInt, formatUsd } from "../ui/format";
@@ -26,9 +26,17 @@ type Props = {
   dir: "asc" | "desc";
   query: string;
   headerFilters: Record<string, HeaderFilter>;
+  /** The filter controls; the Columns button joins them at the end of the row. */
+  toolbar: ReactNode;
+  /** Active filter chips, under the toolbar. */
+  chips?: ReactNode;
 };
 
-const NUMERIC = new Set(["prospectCount", "dealCount", "dealValueUsd", "sourceCount", "status", "outcome", "lastTouch", "firstTouch", "nextAction", "nextActionDue", "meetingDate"]);
+/** Shorter header labels where the full name would widen the column (review design 3). */
+const HEADER: Record<string, string> = { prospectCount: "Pros.", dealCount: "Deals", tags: "Tags", sizeBand: "Size", dealValueUsd: "Deal value" };
+const RIGHT = new Set(["prospectCount", "dealCount", "dealValueUsd", "sourceCount"]);
+
+const NUMERIC = new Set<string>(["prospectCount", "dealCount", "dealValueUsd", "sourceCount", "status", "outcome", "lastTouch", "firstTouch", "nextAction", "nextActionDue", "meetingDate"]);
 const DATES = new Set(["firstTouch", "lastTouch", "nextActionDue", "meetingDate"]);
 
 function text(v: unknown): string {
@@ -44,10 +52,10 @@ function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mod
       if (mode === "accounts") {
         return (
           <span className="block min-w-[150px]">
-            <Link href={`/accounts/${row.id}`} className="font-medium text-forest hover:underline">
+            <Link href={`/accounts/${row.id}`} className="font-medium text-forest hover:underline" title={text(v)}>
               {text(v)}
             </Link>
-            {row.website && !shown.includes("website") ? <span className="block text-2xs text-cool-gray">{String(row.website)}</span> : null}
+            {row.website && !shown.includes("website") ? <span className="block max-w-[180px] truncate text-2xs text-cool-gray" title={String(row.website)}>{String(row.website)}</span> : null}
           </span>
         );
       }
@@ -55,10 +63,10 @@ function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mod
     case "fullName":
       return (
         <span className="block min-w-[140px]">
-          <Link href={`/accounts/${String(row.accountId)}?prospect=${row.id}`} className="font-medium text-forest hover:underline">
+          <Link href={`/accounts/${String(row.accountId)}?prospect=${row.id}`} className="font-medium text-forest hover:underline" title={text(v)}>
             {text(v)}
           </Link>
-          {row.title && !shown.includes("title") ? <span className="block text-2xs text-cool-gray">{String(row.title)}</span> : null}
+          {row.title && !shown.includes("title") ? <span className="block max-w-[180px] truncate text-2xs text-cool-gray" title={String(row.title)}>{String(row.title)}</span> : null}
         </span>
       );
     case "status":
@@ -68,11 +76,11 @@ function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mod
     case "tags":
       return <TagList tags={(v as { id: string; name: string }[]) ?? []} />;
     case "sizeBand":
-      return v ? <span>{String(v)}</span> : <span className="text-amber">No data</span>;
+      return v ? <span className="whitespace-nowrap">{String(v)}</span> : <span className="text-cool-gray">No data</span>;
     case "prospectCount":
     case "dealCount":
     case "sourceCount":
-      return <span className={`tabular-nums ${v === 0 ? "text-amber" : ""}`}>{formatInt(v as number)}</span>;
+      return <span className="tabular-nums">{formatInt(v as number)}</span>;
     case "dealValueUsd":
       return <span className="tabular-nums">{formatUsd(v as string | null)}</span>;
     case "nextAction":
@@ -91,14 +99,14 @@ function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mod
     case "linkedinCompany":
     case "website":
     case "directoryProfile":
-      return <span className="block max-w-[150px] truncate" title={text(v)}>{text(v)}</span>;
+      return <span className="block max-w-[140px] truncate" title={text(v)}>{text(v)}</span>;
     default:
       if (DATES.has(id)) return <span className="whitespace-nowrap">{v ? formatDay(String(v)) : <span className="text-cool-gray">No date</span>}</span>;
-      return <span className="block max-w-[150px] truncate" title={text(v)}>{text(v)}</span>;
+      return <span className="block max-w-[140px] truncate" title={text(v)}>{text(v)}</span>;
   }
 }
 
-export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, query, headerFilters }: Props) {
+export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, query, headerFilters, toolbar, chips }: Props) {
   const [visible, setVisible] = useState<string[]>(defaultColumns);
   const [picker, setPicker] = useState(false);
   const byId = new Map(columns.map((c) => [c.id, c]));
@@ -118,8 +126,10 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
     });
 
   return (
-    <div className="relative">
-      <div className="absolute -top-12 right-0">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2" data-testid="list-filters">
+        {toolbar}
+      <div className="relative ml-auto">
         <button
           type="button"
           onClick={() => setPicker((p) => !p)}
@@ -163,6 +173,8 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
           </div>
         )}
       </div>
+      </div>
+      {chips}
       <div className="overflow-x-auto rounded-2xl border border-line bg-white">
         <table className="w-full text-meta" data-testid="list-table">
           <thead className="bg-admin-bg">
@@ -171,17 +183,22 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
                 const f = headerFilters[c.id];
                 const active = sort === c.id;
                 return (
-                  <th key={c.id} scope="col" aria-sort={c.sortable ? ariaSort(active, dir) : undefined} className="whitespace-nowrap px-2 py-2.5 text-left first:pl-4">
-                    <span className="inline-flex items-center gap-1">
+                  <th
+                    key={c.id}
+                    scope="col"
+                    aria-sort={c.sortable ? ariaSort(active, dir) : undefined}
+                    className={`whitespace-nowrap bg-admin-bg px-2 py-2.5 first:sticky first:left-0 first:z-10 first:pl-4 ${RIGHT.has(c.id) ? "text-right" : "text-left"}`}
+                  >
+                    <span className={`inline-flex items-center gap-1 ${RIGHT.has(c.id) ? "flex-row-reverse" : ""}`}>
                       {c.sortable ? (
                         <Link href={sortHref(c.id)} className={`eyebrow inline-flex items-center gap-1 hover:text-forest ${active ? "text-forest" : "text-cool-gray"}`} data-testid={`sort-${c.id}`}>
-                          {c.label}
+                          {HEADER[c.id] ?? c.label}
                           <span aria-hidden className={active ? "text-forest" : "text-cool-gray/50"}>
                             {active ? (dir === "asc" ? "↑" : "↓") : "↕"}
                           </span>
                         </Link>
                       ) : (
-                        <span className="eyebrow text-cool-gray">{c.label}</span>
+                        <span className="eyebrow text-cool-gray">{HEADER[c.id] ?? c.label}</span>
                       )}
                       {f && <MultiSelect variant="icon" label={f.label} param={f.param} options={f.options} selected={f.selected} basePath="/accounts" query={query} />}
                     </span>
@@ -192,9 +209,9 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id} className="border-t border-line align-top hover:bg-paper" data-testid="list-row">
+              <tr key={r.id} className="group border-t border-line align-top" data-testid="list-row">
                 {shown.map((c) => (
-                  <td key={c.id} className="px-2 py-2.5 first:pl-4">
+                  <td key={c.id} className={`bg-white px-2 py-2.5 group-hover:bg-paper first:sticky first:left-0 first:z-10 first:pl-4 first:shadow-[1px_0_0_var(--color-line)] ${RIGHT.has(c.id) ? "text-right" : ""}`}>
                     <Cell id={c.id} row={r} mode={mode} shown={visible} />
                   </td>
                 ))}

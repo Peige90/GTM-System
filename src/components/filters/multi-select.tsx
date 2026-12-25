@@ -32,6 +32,9 @@ export function MultiSelect({ label, param, options, selected, basePath, query, 
   const [needle, setNeedle] = useState("");
   const [pending, start] = useTransition();
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  /** Column-header pickers open in a fixed layer, so the table's scroll box cannot clip them. */
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -41,13 +44,18 @@ export function MultiSelect({ label, param, options, selected, basePath, query, 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
+    const onScroll = (e: Event) => {
+      if (variant === "icon" && !(box.current && e.target instanceof Node && box.current.contains(e.target))) setOpen(false);
+    };
+    window.addEventListener("scroll", onScroll, true);
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open]);
+  }, [open, variant]);
 
   // Ticks show at once and add up while the server re-renders the page.
   const [current, setCurrent] = useOptimistic(selected);
@@ -71,7 +79,12 @@ export function MultiSelect({ label, param, options, selected, basePath, query, 
         aria-expanded={open}
         aria-label={variant === "icon" ? `Filter ${label}` : undefined}
         data-testid={`filter-${param}`}
-        onClick={() => setOpen((o) => !o)}
+        ref={button}
+        onClick={() => {
+          const r = button.current?.getBoundingClientRect();
+          if (r) setAt({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 296)) });
+          setOpen((o) => !o);
+        }}
         className={
           variant === "icon"
             ? `rounded p-0.5 ${current.length ? "text-leaf" : "text-cool-gray"} hover:text-forest`
@@ -89,7 +102,11 @@ export function MultiSelect({ label, param, options, selected, basePath, query, 
         )}
       </button>
       {open && (
-        <div role="group" aria-label={label} className="absolute left-0 z-30 mt-2 w-72 rounded-2xl border border-line bg-white p-2 normal-case tracking-normal shadow-[0_8px_24px_rgba(0,30,43,0.12)]">
+        <div
+          role="group"
+          aria-label={label}
+          style={variant === "icon" && at ? { position: "fixed", top: at.top, left: at.left } : undefined}
+          className="absolute left-0 z-30 mt-2 w-72 rounded-2xl border border-line bg-white p-2 normal-case tracking-normal shadow-[0_8px_24px_rgba(0,30,43,0.12)]">
           {options.length > 7 && (
             <input
               autoFocus
