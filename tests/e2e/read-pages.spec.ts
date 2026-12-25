@@ -300,6 +300,22 @@ test("screenshots at 1280 and 1024 wide", async () => {
       await page.goto(url, { waitUntil: "networkidle" });
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${name} at ${width}`).toBeLessThanOrEqual(0);
+      // Header labels stay on one line and are not cut; a wide table scrolls inside its box with a cue.
+      const headers = await page.locator("thead th").evaluateAll((ths) =>
+        ths.map((th) => ({ text: th.textContent?.trim() ?? "", lines: Math.round(th.getBoundingClientRect().height / parseFloat(getComputedStyle(th).lineHeight || "16")), cut: th.scrollWidth > th.clientWidth + 1 })),
+      );
+      for (const h of headers) {
+        expect(h.cut, `${name} at ${width}: ${h.text}`).toBe(false);
+        expect(h.lines, `${name} at ${width}: ${h.text}`).toBeLessThanOrEqual(2);
+      }
+      for (const box of await page.locator('[data-testid="list-scroll"], [data-testid="campaign-scroll"]').all()) {
+        const wide = await box.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+        await expect(box.locator("xpath=following-sibling::*[@data-testid='scroll-cue']"), `${name} at ${width}`).toHaveCount(wide ? 1 : 0);
+      }
+      if (name === "dashboard") {
+        const label = admin.getByTestId("admin-nav").getByText("Review & data");
+        expect(await label.evaluate((e) => e.scrollWidth <= e.clientWidth), `sidebar label at ${width}`).toBe(true);
+      }
       await shot(page, `${name}-${width}`);
     }
   }

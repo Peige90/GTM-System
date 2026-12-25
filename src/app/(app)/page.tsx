@@ -124,7 +124,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
       </section>
 
       {/* Campaign selector */}
-      <section data-testid="campaign-bar" className="on-dark flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-sidebar px-5 py-3 text-white" aria-label="Campaign">
+      <section data-testid="campaign-bar" className="on-dark flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl bg-sidebar px-5 py-3 text-white" aria-label="Campaign">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Eyebrow className="text-white/70">Campaign</Eyebrow>
           <CampaignSelector value={scope.selection} choices={choices} query={query} />

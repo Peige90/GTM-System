@@ -23,10 +23,16 @@ function Item({ icon, label, badge }: { icon: IconName; label: string; badge?: n
 }
 
 function Inactive({ icon, label, badge }: { icon: IconName; label: string; badge?: number }) {
+  // With a badge there is no room for the "soon" label: it moves to the title and the accessible name.
   return (
-    <span aria-disabled="true" title="Arrives with the write milestone" className="flex cursor-default items-center gap-2 rounded-xl px-3 py-2 text-ui text-white/70">
+    <span
+      aria-disabled="true"
+      aria-label={`${label}${badge ? ` (${badge} pending)` : ""}, soon`}
+      title="Soon: arrives with the write milestone"
+      className="flex cursor-default items-center gap-2 rounded-xl px-3 py-2 text-ui text-white/70"
+    >
       <Item icon={icon} label={label} badge={badge} />
-      <span className="shrink-0 rounded border border-white/30 px-1 text-[10px] leading-4 text-white/80">soon</span>
+      {!badge && <span className="shrink-0 rounded border border-white/30 px-1 text-[10px] leading-4 text-white/80">soon</span>}
     </span>
   );
 }

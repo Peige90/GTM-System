@@ -11,6 +11,7 @@ import { MultiSelect, type PickerOption } from "../filters/multi-select";
 import { withParams } from "../links";
 import { formatDay, formatInt, formatUsd } from "../ui/format";
 import { Icon } from "../ui/icons";
+import { ScrollX } from "../ui/scroll-x";
 import { ariaSort, OutcomeText, StatusChip, TagList } from "../ui/primitives";
 
 export type ListColumn = { id: string; label: string; sortable: boolean };
@@ -175,7 +176,7 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
       </div>
       </div>
       {chips}
-      <div className="overflow-x-auto rounded-2xl border border-line bg-white">
+      <ScrollX className="rounded-2xl border border-line bg-white" testId="list-scroll">
         <table className="w-full text-meta" data-testid="list-table">
           <thead className="bg-admin-bg">
             <tr>
@@ -226,7 +227,7 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollX>
     </div>
   );
 }
