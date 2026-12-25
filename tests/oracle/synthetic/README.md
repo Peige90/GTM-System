@@ -8,6 +8,15 @@ Everything here is generated or hand-written; nothing is copied from the real wo
 - `Mau_research_aliases.csv` — header row only, every column an ALIASES *variant* (not the canonical name), so the AC-3
   test proves `map_headers` maps aliases rather than passing trivially. At U-R1 a Mac-side check reads only the real
   template's header row and prints the count of unmapped headers.
+- `inbox/` — research files for the reader port (M1, P-1), all invented: `research_semicolon_multilang.csv` (`;`,
+  CRLF, odd Vietnamese headers, Thai/Chinese/Vietnamese/Japanese names, legal suffixes, `.co.th`/`.com.au`
+  domains, free-mail emails), `research_bom.csv` (UTF-8 BOM, preamble rows, quoted delimiters and line breaks,
+  fullwidth/Greek text), `contacts_utf16.tsv` (UTF-16-LE with BOM, person list), `accounts_name_location.csv`
+  (account list with "Name" and "Location" columns). `pnpm parity:functions` also writes more edge files (cp1258,
+  latin-1, UTF-16 without BOM, NUL, field limit, a multi-sheet xlsx) to a temp dir.
+- `xlsx/` — hand-made workbooks written by `tests/oracle/make_xlsx_fixtures.py`: `dimension_*.xlsx` (the same table with
+  a correct, too small, oversized or missing `<dimension>` tag, D17) and `cell_types.xlsx` (numbers stored as `250.0`,
+  elapsed-time/time/date cells, sheet titles for the skip rule).
 - `expected-counts.json` — counts of `scripts/lib/synthetic/dataset.ts` for the recorded seed and day (PLAN §1 sizes).
   `tests/unit/synthetic-dataset.test.ts` fails when the generator drifts. A future `migrate-excel` test mode checks a
   migrated synthetic workbook against these counts.

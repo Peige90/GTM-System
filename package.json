@@ -36,7 +36,10 @@
     "setup:decide": "tsx scripts/setup/decide.ts",
     "vercel": "pnpm --silent --dir tools/vercel-cli --ignore-workspace exec vercel --cwd ../..",
     "vercel:install": "pnpm --dir tools/vercel-cli install --frozen-lockfile --ignore-workspace",
-    "synthetic:workbook": "tsx scripts/synthetic-workbook.ts"
+    "synthetic:workbook": "tsx scripts/synthetic-workbook.ts",
+    "parity:functions": "tsx tests/oracle/parity-functions.ts",
+    "parity:workbook-load": "tsx tests/oracle/workbook-load.ts",
+    "parity:mutations": "tsx tests/oracle/mutations.ts"
   },
   "dependencies": {
     "@tanstack/react-table": "9.3.1",
@@ -45,7 +48,6 @@
     "drizzle-orm": "0.45.4",
     "exceljs": "4.4.0",
     "next": "16.5.1",
-    "papaparse": "5.7.2",
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -58,7 +60,6 @@
     "@playwright/test": "1.64.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^20",
-    "@types/papaparse": "5.5.3",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
