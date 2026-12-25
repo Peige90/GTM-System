@@ -22,7 +22,8 @@ describe("exceljs under the unzipper@0.12.5 override", () => {
 });
 
 describe("synthetic 6-sheet workbook (G0b 4b/4c)", () => {
-  it("has the sheets, headers and data rows gtm_merge.py reads, and the recorded digest", async () => {
+  // Builds and re-reads a 5,000-row workbook (~2 s idle): the 5 s default is too tight on a loaded machine.
+  it("has the sheets, headers and data rows gtm_merge.py reads, and the recorded digest", { timeout: 30_000 }, async () => {
     const d = generateDataset({ seed: expected.seed, today: expected.today as `${number}-${number}-${number}` });
     const grids = await readWorkbookGrids(await syntheticWorkbookBuffer(d));
     expect(Object.keys(grids)).toEqual([...WORKBOOK_SHEETS]);
