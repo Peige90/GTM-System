@@ -123,6 +123,30 @@ Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refus
   `runCanary()`), which must pass before the first run on real data.
 - CI runs on every branch push; the `python-oracle` job pins Python 3.9 with `unicodedata` 13.0.0.
 
+## Read pages and queries (M4, M5 read part)
+
+Pages (every one calls a guard; the registry in `src/server/auth/registry.ts` lists them):
+
+| Page | Who | What |
+|---|---|---|
+| `/` | everyone | Dashboard in SPEC §3.2 order. URL: `campaign`, `tags`, `country`, `region`, `industry`, `businessLine`; Follow up now uses `tk`/`ts`/`td`, the campaign table `cdim`/`ccount`/`csort`/`cdir` |
+| `/accounts`, `/accounts?mode=prospects` | everyone | The list. Mode, filters, sort and page are the URL (`src/domain/url.ts`) |
+| `/accounts/[id]` | everyone | Detail: Prospects / Deals / Timeline tabs and a side panel (`?prospect=<id>`) |
+| `/campaigns` | everyone | Campaign results over time; a name opens the dashboard with that campaign |
+| `/goals`, `/admin/users` | admin | Goals table; users, waiting list and audit log |
+
+These pages only read. Editing, tagging, import, review, export, user actions and saving columns come with G4.
+
+Queries (`src/server/queries/`):
+
+- Every query takes a `ReadCtx` from `readCtx(actor)`. Only the guards create an `Actor`, so a page without a guard does not typecheck. `today` is fixed once per request in `APP_TIMEZONE`.
+- `where.ts` (`buildAccountWhere`, `buildProspectWhere`) is the only place that turns a filter into SQL. A dashboard number is `{ count, filter }`; the link opens the list with that filter, so the number equals the list's `total`.
+- `campaign-sql.ts` holds the campaign window and result rules, used for both the table cells and the `campaignResult` filter.
+- `reach.ts` holds "first time a record reached a status". `IMPORT_RAISED_STATUS_COUNTS = false` means a status raised by an import is not a Call, QL or campaign Meeting; change that one constant to count them.
+
+See them locally: `pnpm db:migrate`, `pnpm seed:synthetic`, `pnpm seed-goals --target local`, `pnpm dev`.
+Tests: `tests/integration/queries-*.test.ts` (number = total, rules, speed) and `tests/e2e/` (`pnpm test:e2e` saves screenshots in `test-results/screens/`).
+
 ## Known limitations
 
 - `setup:roles` sends role passwords inside `CREATE/ALTER ROLE` text (no bind parameters exist for these, and Neon

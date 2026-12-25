@@ -37,28 +37,28 @@ function text(v: unknown): string {
   return String(v);
 }
 
-function Cell({ id, row, mode }: { id: string; row: Row; mode: Props["mode"] }) {
+function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mode"]; shown: readonly string[] }) {
   const v = row[id];
   switch (id) {
     case "company":
       if (mode === "accounts") {
         return (
-          <span className="block min-w-[180px]">
+          <span className="block min-w-[150px]">
             <Link href={`/accounts/${row.id}`} className="font-medium text-forest hover:underline">
               {text(v)}
             </Link>
-            {row.website ? <span className="block text-2xs text-cool-gray">{String(row.website)}</span> : null}
+            {row.website && !shown.includes("website") ? <span className="block text-2xs text-cool-gray">{String(row.website)}</span> : null}
           </span>
         );
       }
       return <span>{text(v)}</span>;
     case "fullName":
       return (
-        <span className="block min-w-[160px]">
+        <span className="block min-w-[140px]">
           <Link href={`/accounts/${String(row.accountId)}?prospect=${row.id}`} className="font-medium text-forest hover:underline">
             {text(v)}
           </Link>
-          {row.title ? <span className="block text-2xs text-cool-gray">{String(row.title)}</span> : null}
+          {row.title && !shown.includes("title") ? <span className="block text-2xs text-cool-gray">{String(row.title)}</span> : null}
         </span>
       );
     case "status":
@@ -91,10 +91,10 @@ function Cell({ id, row, mode }: { id: string; row: Row; mode: Props["mode"] }) 
     case "linkedinCompany":
     case "website":
     case "directoryProfile":
-      return <span className="block max-w-[220px] truncate">{text(v)}</span>;
+      return <span className="block max-w-[150px] truncate" title={text(v)}>{text(v)}</span>;
     default:
       if (DATES.has(id)) return <span className="whitespace-nowrap">{v ? formatDay(String(v)) : <span className="text-cool-gray">No date</span>}</span>;
-      return <span className="block max-w-[260px] truncate">{text(v)}</span>;
+      return <span className="block max-w-[150px] truncate" title={text(v)}>{text(v)}</span>;
   }
 }
 
@@ -171,7 +171,7 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
                 const f = headerFilters[c.id];
                 const active = sort === c.id;
                 return (
-                  <th key={c.id} scope="col" aria-sort={c.sortable ? ariaSort(active, dir) : undefined} className="whitespace-nowrap px-3 py-2.5 text-left">
+                  <th key={c.id} scope="col" aria-sort={c.sortable ? ariaSort(active, dir) : undefined} className="whitespace-nowrap px-2 py-2.5 text-left first:pl-4">
                     <span className="inline-flex items-center gap-1">
                       {c.sortable ? (
                         <Link href={sortHref(c.id)} className={`eyebrow inline-flex items-center gap-1 hover:text-forest ${active ? "text-forest" : "text-cool-gray"}`} data-testid={`sort-${c.id}`}>
@@ -194,8 +194,8 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
             {rows.map((r) => (
               <tr key={r.id} className="border-t border-line align-top hover:bg-paper" data-testid="list-row">
                 {shown.map((c) => (
-                  <td key={c.id} className="px-3 py-2.5">
-                    <Cell id={c.id} row={r} mode={mode} />
+                  <td key={c.id} className="px-2 py-2.5 first:pl-4">
+                    <Cell id={c.id} row={r} mode={mode} shown={visible} />
                   </td>
                 ))}
               </tr>

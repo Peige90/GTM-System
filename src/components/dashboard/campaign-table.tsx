@@ -53,7 +53,7 @@ export function CampaignTable({ results, sort, sortHref, highlight, nameHref }: 
           ) : (
             <span className={total ? "" : "font-medium text-forest"}>{r.label}</span>
           )}
-          {r.kind === "campaign" && <span className="ml-2 text-2xs text-cool-gray">{campaignPeriod(r)}</span>}
+          {r.kind === "campaign" && !r.legacy && <span className="ml-2 text-2xs text-cool-gray">{campaignPeriod(r)}</span>}
           {r.legacy && <span className="ml-2 rounded bg-admin-bg px-1.5 text-2xs text-cool-gray">legacy tag · by current status</span>}
           {r.smallSample && !total && <span className="ml-2 text-2xs text-amber">small sample</span>}
         </td>

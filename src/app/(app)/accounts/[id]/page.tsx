@@ -176,7 +176,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-forest">{p.fullName ?? "(no name)"}</span>
                         <span className="flex items-center gap-1 truncate text-2xs text-cool-gray">
-                          {[p.title, p.seniority].filter(Boolean).join(" · ")} <TagList tags={p.tags} />
+                          {[p.title, p.seniority].filter(Boolean).join(" · ")} <TagList tags={p.tags} empty={null} />
                         </span>
                       </span>
                       <StatusChip status={p.status} />

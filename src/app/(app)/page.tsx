@@ -109,7 +109,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
                 ? goals.qualifiedLeads.pairs
                     .slice(0, 3)
                     .map((p) => `${p.company ?? "?"} · ${p.person ?? "?"}`)
-                    .join(", ")
+                    .join(", ") + (goals.qualifiedLeads.pairs.length > 3 ? ` +${goals.qualifiedLeads.pairs.length - 3} more` : "")
                 : "Company · Person pairs that reached QL"
             }
           />
@@ -246,7 +246,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
                     {r.kind === "prospect" && r.detail ? <span className="font-normal text-body"> · {r.detail}</span> : null}
                   </Link>
                   <span className="flex items-center gap-1.5 text-2xs text-cool-gray">
-                    {r.country ?? "No country"} <TagList tags={r.tags} />
+                    {r.country ?? "No country"} <TagList tags={r.tags} empty={null} />
                   </span>
                 </span>
                 <StatusChip status={r.status} />

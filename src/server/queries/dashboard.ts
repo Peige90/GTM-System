@@ -103,9 +103,9 @@ export type ResearchSignals = {
   latest: ResearchItem[];
 };
 
-/** First sentence of a research body as plain text (markdown markers dropped). */
+/** First sentence of the first paragraph of a research body, as plain text (labels and markdown markers dropped). */
 export function excerpt(body: string, max = 160): string {
-  const plain = body
+  const plain = (body.trim().split(/\n\s*\n/)[0] ?? "")
     .replace(/\*\*[^*]{1,60}:\*\*\s*/g, "")
     .replace(/[*_`#>[\]]/g, "")
     .replace(/\s+/g, " ")

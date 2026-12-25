@@ -66,8 +66,8 @@ export function TagChip({ children, href }: { children: ReactNode; href?: string
   );
 }
 
-export function TagList({ tags, max = 1 }: { tags: { id: string; name: string }[]; max?: number }) {
-  if (tags.length === 0) return <span className="text-cool-gray">—</span>;
+export function TagList({ tags, max = 1, empty = "—" }: { tags: { id: string; name: string }[]; max?: number; empty?: string | null }) {
+  if (tags.length === 0) return empty ? <span className="text-cool-gray">{empty}</span> : null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {tags.slice(0, max).map((t) => (
@@ -172,7 +172,7 @@ export function SortHeader({ label, href, active, dir, align = "left" }: { label
   const content = (
     <>
       {label}
-      {href && <span aria-hidden className={active ? "text-forest" : "text-line"}>{arrow}</span>}
+      {href && <span aria-hidden className={active ? "text-forest" : "text-cool-gray/60"}>{arrow}</span>}
     </>
   );
   const cls = `eyebrow inline-flex items-center gap-1 ${align === "right" ? "justify-end" : ""} ${active ? "text-forest" : "text-cool-gray"}`;
