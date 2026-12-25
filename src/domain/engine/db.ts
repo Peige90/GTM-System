@@ -135,6 +135,18 @@ export function addListText(cur: V | undefined, val: string, sep = "; "): string
 /** Splits a stored list text the way migration does (`;`, trimmed, no empties). */
 export const splitList = (t: V | undefined): string[] => s(t).split(";").map((x) => x.trim()).filter((x) => x);
 
+/** Per-run cache of a pure key function (reindex runs after every merge, PY 751/773). */
+function memo<T>(fn: (v: V | undefined) => T): (v: V | undefined) => T {
+  const cache = new Map<string | null, T>();
+  return (v) => {
+    const k = v ?? null;
+    if (cache.has(k)) return cache.get(k)!;
+    const r = fn(v);
+    cache.set(k, r);
+    return r;
+  };
+}
+
 export type DbOptions = {
   /** D5: also keep the full similar_accounts candidate list (oracle). */
   keepCandidates?: boolean;
@@ -160,6 +172,26 @@ export class MergeDb {
   readonly existingPairs: Set<string>;
   /** D16 aliases: `li:<slug>` / `email:<addr>` → prospect. */
   private proAlias = new Map<string, WProspect>();
+  private readonly k = {
+    host: memo(host),
+    root: memo(rootDomain),
+    norm: memo(nameNorm),
+    toks: memo(nameTokens),
+    cc: memo(countryCode),
+    li: memo(liKey),
+    person: memo(personNorm),
+    accKey: new Map<string, string>(),
+  };
+  /** PY account_key (244), cached by the three columns it reads. */
+  private accountKeyOf(f: Fields): string {
+    const id = `${f.Website ?? "\u0001"}\u0000${f.Company ?? "\u0001"}\u0000${f.Country ?? "\u0001"}`;
+    let key = this.k.accKey.get(id);
+    if (key === undefined) {
+      key = accountKey(f);
+      this.k.accKey.set(id, key);
+    }
+    return key;
+  }
 
   idxDom = new Map<string, number>();
   idxName = new Map<string, number[]>();
@@ -268,17 +300,17 @@ export class MergeDb {
   }
 
   indexAcc(a: WAccount): void {
-    const d = host(a.f.Website);
+    const d = this.k.host(a.f.Website);
     if (d && !this.idxDom.has(d)) this.idxDom.set(d, a.id);
-    const r = rootDomain(a.f.Website);
+    const r = this.k.root(a.f.Website);
     if (r) setAdd(this.idxRoot, r, a.id);
-    const nn = nameNorm(a.f.Company);
+    const nn = this.k.norm(a.f.Company);
     if (nn) {
       const list = this.idxName.get(nn) ?? [];
       if (!list.includes(a.id)) list.push(a.id);
       this.idxName.set(nn, list);
     }
-    const toks = nameTokens(a.f.Company);
+    const toks = this.k.toks(a.f.Company);
     if (toks.length) setAdd(this.idxTok, toks[0]!, a.id);
     for (const raw of s(a.f[KEY_ALIAS_COL]).split(";")) {
       const al = raw.trim();
@@ -289,11 +321,11 @@ export class MergeDb {
   }
 
   indexPro(p: WProspect): void {
-    const li = liKey(p.f.LinkedIn);
+    const li = this.k.li(p.f.LinkedIn);
     if (li && !this.idxLi.has(li)) this.idxLi.set(li, p);
     const e = s(p.f.Email).toLowerCase();
     if (e.includes("@") && !this.idxEmail.has(e)) this.idxEmail.set(e, p);
-    const pn = personNorm(p.f["Full name"]);
+    const pn = this.k.person(p.f["Full name"]);
     const k = `${p.acc}\u0000${pn}`;
     if (pn && !this.idxPname.has(k)) this.idxPname.set(k, p);
   }
@@ -351,13 +383,13 @@ export class MergeDb {
     for (const j of ordered) {
       if (j === iid) continue;
       const b = this.acc(j);
-      const bt = nameTokens(b.f.Company);
+      const bt = this.k.toks(b.f.Company);
       const bn = bt.join("");
       if (!bn) continue;
-      const ha = host(a.f.Website);
-      const hb = host(b.f.Website);
-      const rb = rootDomain(b.f.Website);
-      const cb = countryCode(b.f.Country);
+      const ha = this.k.host(a.f.Website);
+      const hb = this.k.host(b.f.Website);
+      const rb = this.k.root(b.f.Website);
+      const cb = this.k.cc(b.f.Country);
       const sameC = !ca || !cb || ca === cb;
       let why = "";
       if (ra && rb && ra === rb && ha !== hb) why = `Cùng domain gốc ${ra} (có thể là công ty con)`;
@@ -766,7 +798,7 @@ export class MergeDb {
       const seen = new Map<string, number>();
       let clash: [number, number] | null = null;
       for (const [iid, a] of this.accounts) {
-        const k = accountKey(a.f);
+        const k = this.accountKeyOf(a.f);
         if (seen.has(k)) {
           clash = [seen.get(k)!, iid];
           break;
@@ -777,7 +809,7 @@ export class MergeDb {
       this.mergeAccounts(clash[0], clash[1], MERGE_AUTO_WHY, "auto_key");
       merged++;
     }
-    for (const a of this.accounts.values()) a.f["Account key"] = accountKey(a.f);
+    for (const a of this.accounts.values()) a.f["Account key"] = this.accountKeyOf(a.f);
     let pmerged = 0;
     for (;;) {
       const seen = new Map<string, WProspect>();
