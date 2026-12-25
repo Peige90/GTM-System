@@ -1,13 +1,23 @@
-// MergeEngine API (PLAN M3a). Signatures are fixed at G0b so services,
-// queries and the B′ wrapper are written against them; the port of PY 472-956
-// lands in G2. Until then every entry point throws NotImplementedError, and only
-// this directory may do so. The engine is pure: it reads a Snapshot and returns a
-// ChangeSet; it never touches the database, files or the network. It takes rows,
-// not files (the MCP tool upsert_accounts_prospects calls ingestRecords directly).
+// MergeEngine API (PLAN M3a): the port of gtm_merge.py (PY) 472-956 on an
+// in-memory Snapshot (db.ts: DB class; ingest.ts: ingest_file; emit.ts:
+// ChangeSet). The engine is pure: it reads a Snapshot and returns a ChangeSet;
+// it never touches the database, files or the network. It takes rows, not files
+// (the MCP tool upsert_accounts_prospects calls ingestRecords directly).
+// Signatures were fixed at G0b; `ingestTables` and `runEngine` are additions:
+// a research file can have several sheets and repeated or numeric-looking
+// headers, which the header-keyed RawRow of `ingestRecords` cannot carry.
 import type { ChangeSet } from "../changeset";
-import { NotImplementedError } from "../errors";
+import { DomainError, NotImplementedError } from "../errors";
+import { accountKey, liKey, prospectKey } from "../keys";
+import { s } from "../normalize";
 import type { Snapshot } from "../snapshot";
 import type { Clock } from "../time";
+import { STATUS_RANK, type Status } from "../vocab";
+import { ACCOUNT_FIELD_OF, MERGE_EDIT_WHY, MERGE_REVIEW_WHY, MergeDb, PROSPECT_FIELD_OF, type WAccount, type WProspect } from "./db";
+import { capturePreFinalize, emitChangeSet } from "./emit";
+import { type EngineTable, type RowOutcome, ingestTables as ingestIntoDb } from "./ingest";
+
+export { pyInboxLabel, type EngineTable } from "./ingest";
 
 /** One input row: header -> cell text, as read by reader.ts (port of read_table_rows, PY 347-373). */
 export type RawRow = Readonly<Record<string, string>>;
@@ -29,28 +39,95 @@ export type EngineContext = {
   mode: "standard" | "app-export";
 };
 
-/** Port of ingest_file (PY 877-954) followed by finalize. */
+export type EngineRun = {
+  changeSet: ChangeSet;
+  /** Working state after finalize (parity harness, tests). */
+  db: MergeDb;
+  rows: RowOutcome[];
+  /** finalize duration in ms (build plan G2: finalize is measured). */
+  finalizeMs: number;
+};
+
+export type EngineInput = {
+  snapshot: Snapshot;
+  sourceLabel: string;
+  tables?: readonly EngineTable[];
+  /** Review "Yes" merges applied before the rows (PY apply_review_answers, 689). */
+  merges?: readonly { entity: "account" | "prospect"; keepId: string; dropId: string; reviewId: string | null }[];
+  /** D5 oracle: keep every similar_accounts candidate list. */
+  keepCandidates?: boolean;
+};
+
+/** Merges, rows, finalize, ChangeSet. */
+export function runEngine(input: EngineInput): EngineRun {
+  const db = new MergeDb(input.snapshot, { keepCandidates: input.keepCandidates });
+  for (const m of input.merges ?? []) applyMerge(db, m.entity, m.keepId, m.dropId, m.reviewId);
+  const rows = input.tables ? ingestIntoDb(db, input.tables, input.sourceLabel) : [];
+  const pre = capturePreFinalize(db);
+  const t0 = performance.now();
+  const [merged, pmerged] = db.finalize();
+  const finalizeMs = performance.now() - t0;
+  return { changeSet: emitChangeSet({ db, rows, merged, pmerged, pre }), db, rows, finalizeMs };
+}
+
+function applyMerge(db: MergeDb, entity: "account" | "prospect", keepId: string, dropId: string, reviewId: string | null): void {
+  if (keepId === dropId) throw new DomainError("VALIDATION", "A record cannot be merged into itself.", { entity });
+  if (entity === "account") {
+    const keep = findAccount(db, keepId);
+    const drop = findAccount(db, dropId);
+    db.mergeAccounts(keep.id, drop.id, MERGE_REVIEW_WHY, "review", reviewId);
+  } else {
+    db.mergeProspects(findProspect(db, keepId), findProspect(db, dropId), MERGE_REVIEW_WHY, "review", reviewId);
+  }
+}
+
+function findAccount(db: MergeDb, ref: string): WAccount {
+  for (const a of db.accounts.values()) if (a.ref === ref) return a;
+  throw new DomainError("NOT_FOUND", "Account not found in the snapshot.", { entity: "account" });
+}
+
+function findProspect(db: MergeDb, ref: string): WProspect {
+  const p = db.prospects.find((x) => x.ref === ref);
+  if (!p) throw new DomainError("NOT_FOUND", "Prospect not found in the snapshot.", { entity: "prospect" });
+  return p;
+}
+
+function requireStandard(ctx: EngineContext): void {
+  // D9 (identity mapping of an app export) belongs to gate G3 (services/ingest); it is not a PY rule.
+  if (ctx.mode !== "standard") throw new NotImplementedError("ingest in app-export mode (D9, gate G3)");
+}
+
+/** Port of ingest_file (PY 877-954) over the tables of one file, followed by finalize. */
+export function ingestTables(tables: readonly EngineTable[], ctx: EngineContext): ChangeSet {
+  requireStandard(ctx);
+  return runEngine({ snapshot: ctx.snapshot, sourceLabel: ctx.sourceLabel, tables }).changeSet;
+}
+
+/**
+ * Port of ingest_file (PY 877-954) followed by finalize, for one table given as
+ * header-keyed rows. Header order is the order of first appearance; a header
+ * maps to the field `mapping[header]` (`ignore` or absent = unmapped).
+ */
 export function ingestRecords(rows: readonly RawRow[], mapping: ColumnMapping, ctx: EngineContext): ChangeSet {
-  void rows;
-  void mapping;
-  void ctx;
-  throw new NotImplementedError("ingestRecords");
+  const headers: string[] = [];
+  for (const r of rows) for (const h of Object.keys(r)) if (!headers.includes(h)) headers.push(h);
+  const m = new Map<number, string>();
+  headers.forEach((h, i) => {
+    const f = mapping[h];
+    if (f && f !== "ignore") m.set(i, f);
+  });
+  const body = rows.map((r) => headers.map((h) => r[h] ?? null));
+  return ingestTables([{ sheet: "", headers, mapping: m, body }], ctx);
 }
 
 /** Port of finalize (PY 776-856) on the snapshot as is (migration fixed point, M2.6e). */
 export function finalize(ctx: EngineContext): ChangeSet {
-  void ctx;
-  throw new NotImplementedError("finalize");
+  return runEngine({ snapshot: ctx.snapshot, sourceLabel: ctx.sourceLabel }).changeSet;
 }
 
 /** Review "Yes" (PY merge_accounts 714 / merge_prospects 753, then finalize). */
 export function mergeRecords(entity: "account" | "prospect", keepId: string, dropId: string, reviewId: string | null, ctx: EngineContext): ChangeSet {
-  void entity;
-  void keepId;
-  void dropId;
-  void reviewId;
-  void ctx;
-  throw new NotImplementedError("mergeRecords");
+  return runEngine({ snapshot: ctx.snapshot, sourceLabel: ctx.sourceLabel, merges: [{ entity, keepId, dropId, reviewId }] }).changeSet;
 }
 
 /** D13 result of step 1 when the edit would collide with another record's key. */
@@ -69,12 +146,46 @@ export function editFields(
   opts: { confirmMergeWith?: string },
   ctx: EngineContext,
 ): ChangeSet | KeyCollision {
-  void entity;
-  void id;
-  void patch;
-  void opts;
-  void ctx;
-  throw new NotImplementedError("editFields");
+  const db = new MergeDb(ctx.snapshot);
+  const colOf = new Map([...(entity === "account" ? ACCOUNT_FIELD_OF : PROSPECT_FIELD_OF)].map(([col, fid]) => [fid, col]));
+  const apply = (rec: WAccount | WProspect) => {
+    for (const [fid, value] of Object.entries(patch)) {
+      const col = colOf.get(fid);
+      if (fid === "next_action_due") rec.app.next_action_due = value;
+      else if (!col || fid === "sources" || fid === "data_flags") throw new DomainError("VALIDATION", "Field cannot be edited.", { field: fid });
+      else if (entity === "account" && fid === "own_status") {
+        if (value === null || !(value in STATUS_RANK)) throw new DomainError("VALIDATION", "Status must be a known status.", { field: fid });
+        (rec as WAccount).own = value as Status;
+        rec.f.Status = value;
+      } else rec.f[col] = value;
+      rec.locked.add(fid);
+    }
+  };
+  const collision = (rec: WAccount | WProspect): WAccount | WProspect | null => {
+    if (entity === "account") {
+      const k = accountKey(rec.f);
+      for (const a of db.accounts.values()) if (a !== rec && accountKey(a.f) === k) return a;
+      return null;
+    }
+    const p = rec as WProspect;
+    const k = prospectKey(p.f, accountKey(db.acc(p.acc).f));
+    return db.prospects.find((x) => x !== p && prospectKey(x.f, accountKey(db.acc(x.acc).f)) === k) ?? null;
+  };
+  const target = entity === "account" ? findAccount(db, id) : findProspect(db, id);
+  apply(target);
+  const other = collision(target);
+  let keptRef = target.ref;
+  if (other) {
+    const label = entity === "account" ? (other.f.Company ?? "") : (other.f["Full name"] ?? "");
+    if (opts.confirmMergeWith !== other.ref) return { kind: "key_collision", withId: other.ref, withLabel: label, dataVersion: ctx.snapshot.dataVersion };
+    if (entity === "account") db.mergeAccounts((other as WAccount).id, (target as WAccount).id, MERGE_EDIT_WHY, "edit_collision");
+    else db.mergeProspects(other as WProspect, target as WProspect, MERGE_EDIT_WHY, "edit_collision");
+    apply(other);
+    keptRef = other.ref;
+  }
+  const pre = capturePreFinalize(db);
+  const [merged, pmerged] = db.finalize();
+  return emitChangeSet({ db, rows: [], merged, pmerged, pre, edited: { ref: keptRef, fields: new Set(Object.keys(patch)) } });
 }
 
 export type InvariantReport = {
@@ -83,8 +194,38 @@ export type InvariantReport = {
   counts: Record<string, number>;
 };
 
-/** Engine invariants used by migrate-excel step (d) and scripts/check-invariants.ts. */
+/**
+ * Engine invariants used by migrate-excel step (d) and scripts/check-invariants.ts.
+ * Fails on duplicate keys, orphan prospects and aliases that collide with
+ * another record's live value; stale stored keys are counted, not failed (M2.6d).
+ */
 export function checkInvariants(snapshot: Snapshot): InvariantReport {
-  void snapshot;
-  throw new NotImplementedError("checkInvariants");
+  const accountIds = new Set(snapshot.accounts.map((a) => a.id));
+  const orphanProspects = snapshot.prospects.filter((p) => !accountIds.has(p.accountId)).length;
+  const counts: Record<string, number> = { accounts: snapshot.accounts.length, prospects: snapshot.prospects.length, orphanProspects };
+  if (orphanProspects) return { ok: false, counts };
+  const db = new MergeDb(snapshot);
+  const dup = (keys: string[]) => keys.length - new Set(keys).size;
+  const accKeys = snapshot.accounts.map((a) => a.key);
+  const proKeys = snapshot.prospects.map((p) => p.key);
+  counts.duplicateAccountKeys = dup(accKeys);
+  counts.duplicateProspectKeys = dup(proKeys);
+  counts.staleAccountKeys = [...db.accounts.values()].filter((a) => accountKey(a.f) !== a.oldKey).length;
+  counts.staleProspectKeys = db.prospects.filter((p) => prospectKey(p.f, db.acc(p.acc).oldKey) !== p.oldKey).length;
+  const ownerOfKey = new Map(snapshot.accounts.map((a) => [a.key, a.id]));
+  counts.aliasOnLiveKey = snapshot.accountAliases.filter((al) => ownerOfKey.has(al.aliasKey) && ownerOfKey.get(al.aliasKey) !== al.accountId).length;
+  const liveLi = new Map<string, string>();
+  const liveEmail = new Map<string, string>();
+  for (const p of db.prospects) {
+    const li = liKey(p.f.LinkedIn);
+    if (li) liveLi.set(li, p.ref);
+    const e = s(p.f.Email).toLowerCase();
+    if (e.includes("@")) liveEmail.set(e, p.ref);
+  }
+  counts.prospectAliasOnLiveValue = snapshot.prospectAliases.filter((al) => {
+    const owner = (al.kind === "li" ? liveLi : liveEmail).get(al.value);
+    return owner !== undefined && owner !== al.prospectId;
+  }).length;
+  const ok = counts.duplicateAccountKeys + counts.duplicateProspectKeys + counts.aliasOnLiveKey + counts.prospectAliasOnLiveValue === 0;
+  return { ok, counts };
 }
