@@ -79,6 +79,9 @@ export async function startTestDatabase(opts: { viaPooler: boolean }): Promise<T
     password: ownerPassword,
     authMethod: "scram-sha-256",
     persistent: false,
+    // Like Neon and the CI image: UTF-8. Without it initdb picks SQL_ASCII and string
+    // functions (btrim, left, ILIKE) work on bytes, not characters.
+    initdbFlags: ["--encoding=UTF8"],
     onLog: () => {},
     onError: (e) => console.error("[embedded-postgres]", e),
   });

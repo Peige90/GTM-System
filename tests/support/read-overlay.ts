@@ -98,10 +98,12 @@ export function applyOverlay(d: SyntheticDataset): { imported: string[]; edges: 
   retagged.push(re.a.id);
 
   // Countries as a hand-kept sheet may hold them.
-  const odd = d.accounts.filter((a) => a.country === "Australia" && taggedBy(running.id).has(a.id) && !used.has(a.id)).slice(0, 4);
+  const odd = d.accounts.filter((a) => a.country === "Australia" && taggedBy(running.id).has(a.id) && !used.has(a.id)).slice(0, 5);
   odd[0]!.country = "  Australia\u00a0";
   odd[1]!.country = LONG_COUNTRY;
   odd[2]!.country = `${LONG_COUNTRY} `;
   odd[3]!.country = "\t";
+  // Ends in "à" (bytes C3 A0): a byte-wise trim of NBSP (C2 A0) would cut it.
+  odd[4]!.country = " Đà\u2003";
   return { imported, edges, retagged };
 }

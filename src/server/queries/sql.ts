@@ -48,12 +48,8 @@ export function containsPattern(q: string): string {
   return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
-/** What JavaScript's trim() removes, so a value read here survives the filter's trim() and URL round trip. */
-const BLANKS = sql.raw(
-  `E'${[9, 10, 11, 12, 13, 32, 0xa0, 0x1680, ...Array.from({ length: 11 }, (_, i) => 0x2000 + i), 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff]
-    .map((c) => `\\u${c.toString(16).padStart(4, "0")}`)
-    .join("")}'`,
-);
+/** What JavaScript's trim() removes, so a value read here survives the filter's trim() and URL round trip. Sent as a bind value (escapes need a UTF-8 server). */
+const BLANK_CHARS = String.fromCodePoint(9, 10, 11, 12, 13, 32, 0xa0, 0x1680, ...Array.from({ length: 11 }, (_, i) => 0x2000 + i), 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff);
 
 /**
  * The filter key of a free-text column (country, region, industry, …): blanks
@@ -62,7 +58,7 @@ const BLANKS = sql.raw(
  * so a number equals its list whatever a cell holds. Empty string when blank.
  */
 export function textKey(column: SQL): SQL {
-  return sql`btrim(left(btrim(coalesce(${column}, ''), ${BLANKS}), 100), ${BLANKS})`;
+  return sql`btrim(left(btrim(coalesce(${column}, ''), ${BLANK_CHARS}::text), 100), ${BLANK_CHARS}::text)`;
 }
 
 /** Empty text: NULL or only blanks. */
