@@ -22,7 +22,7 @@ export function SearchBox({ value, basePath, query, placeholder }: { value: stri
   }, []);
 
   return (
-    <label className="relative block w-64">
+    <label className="relative block w-72">
       <span className="sr-only">Search</span>
       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-cool-gray">
         <Icon name="search" size={16} />

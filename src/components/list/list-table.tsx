@@ -51,7 +51,7 @@ function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mod
           </span>
         );
       }
-      return <span>{text(v)}</span>;
+      return <span className="block min-w-[170px]">{text(v)}</span>;
     case "fullName":
       return (
         <span className="block min-w-[140px]">
