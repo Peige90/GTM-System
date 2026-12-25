@@ -13,6 +13,24 @@ import EmbeddedPostgres from "embedded-postgres";
 import { Pool } from "pg";
 import { runMigrations } from "../../scripts/lib/migrate";
 
+// embedded-postgres registers async-exit-hook at import time, on `beforeExit`,
+// `exit` and signals. The `beforeExit` handler calls process.exit(0), which
+// overwrote the exit code vitest and the e2e runner set: failing integration and
+// e2e runs exited 0, locally and in CI, until 25/12. Its `exit` handler then calls
+// embedded-postgres' shutdown without the callback it needs and throws. Remove
+// both; the test database is stopped by our own teardown (`stop()`), and the
+// SIGINT/SIGTERM cleanup (Ctrl-C) stays in place.
+export function isAsyncExitHookListener(fn: (...args: unknown[]) => unknown): boolean {
+  const src = Function.prototype.toString.call(fn);
+  return src.includes("eventFilters") && src.includes("exit(");
+}
+const emitter = process as unknown as NodeJS.EventEmitter;
+for (const event of ["beforeExit", "exit"]) {
+  for (const l of emitter.listeners(event) as ((...args: unknown[]) => unknown)[]) {
+    if (isAsyncExitHookListener(l)) emitter.removeListener(event, l);
+  }
+}
+
 export type TestDatabase = { ownerUrl: string; appUrl: string; backupUrl: string; stop: () => Promise<void> };
 
 export function freePort(): Promise<number> {
