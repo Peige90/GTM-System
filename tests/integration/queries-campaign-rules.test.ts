@@ -10,7 +10,8 @@ import { addDays, startOfDay } from "@/domain/time";
 import { actors, events, sourceLabels, type TimelineEventInput } from "@/domain/timeline";
 import type { Status } from "@/domain/vocab";
 import * as schema from "@/server/db/schema";
-import { searchAccounts } from "@/server/queries/accounts";
+import { LIST_TEXT_MAX, searchAccounts } from "@/server/queries/accounts";
+import { getAccount, timeline } from "@/server/queries/detail";
 import { campaignResults, listCampaigns, runningCampaigns } from "@/server/queries/campaigns";
 import type { ReadCtx } from "@/server/queries/context";
 import { goalProgress } from "@/server/queries/goals";
@@ -225,6 +226,29 @@ describe("campaign windows (AC-17)", () => {
     await tagAccount(a, t, day(-1));
     const row = await rowOf(t);
     expect(row).toMatchObject({ inCampaign: 1, contacted: 0, meetings: 0, ql: 0, meetingRate: null, qlRate: null, smallSample: true });
+  });
+});
+
+describe("list and timeline inputs (review L1, L6)", () => {
+  it("a page past the end shows the last page; long text is cut for the list, whole in the detail", async () => {
+    const a = await account("Long notes");
+    await client.query("UPDATE gtm.accounts SET notes = $2, why_now_signal = $2 WHERE id = $1", [a, "n".repeat(5000)]);
+    const p = await prospect(a, "Long notes person");
+    await client.query("UPDATE gtm.prospects SET notes = $2 WHERE id = $1", [p, "m".repeat(5000)]);
+    const last = await searchAccounts(ctx, { pageSize: 2 });
+    const pages = Math.ceil(last.total / 2);
+    const past = await searchAccounts(ctx, { pageSize: 2, page: pages + 50 });
+    expect(past.page).toBe(pages);
+    expect(past.rows.length).toBeGreaterThan(0);
+    expect((await searchProspects(ctx, { pageSize: 1, page: 99_999 })).rows).toHaveLength(1);
+    const row = (await searchAccounts(ctx, { q: "Long notes" })).rows[0]!;
+    expect(row.notes!.length).toBeLessThanOrEqual(LIST_TEXT_MAX + 1);
+    expect(row.whyNowSignal!.length).toBeLessThanOrEqual(LIST_TEXT_MAX + 1);
+    expect((await searchProspects(ctx, { q: "Long notes person" })).rows[0]!.notes!.length).toBeLessThanOrEqual(LIST_TEXT_MAX + 1);
+    expect((await getAccount(ctx, a))!.notes).toHaveLength(5000);
+    const t = await timeline(ctx, { accountId: a }, { page: 500 });
+    expect(t.page).toBe(1);
+    expect(t.items.length).toBeGreaterThan(0);
   });
 });
 

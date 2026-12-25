@@ -4,7 +4,7 @@ import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { ProspectFilter, type ProspectFilterInput, type ProspectSort } from "../../domain/filters";
 import { log } from "../log";
-import type { Page, TagRef } from "./accounts";
+import { lastPageAtMost, listText, type Page, type TagRef } from "./accounts";
 import { userRef, type ReadCtx } from "./context";
 import { outcomeOrder, statusRank } from "./sql";
 import { buildProspectWhere } from "./where";
@@ -66,13 +66,18 @@ const SORT: Record<ProspectSort, SQL> = {
   notes: sql`lower(p.notes)`,
 };
 
-export const PROSPECT_SELECT = sql`
+/** Columns of a prospect row; `list` cuts the long free-text ones. */
+export function prospectSelect(list: boolean): SQL {
+  const long = (col: string, alias: string) => (list ? listText(sql.raw(`p.${col}`), alias) : sql.raw(`p.${col} AS "${alias}"`));
+  return sql`
   p.id, p.account_id AS "accountId", p.prospect_key AS "prospectKey", p.full_name AS "fullName", p.title,
   pa.company, p.seniority, p.buying_role AS "buyingRole", p.email, p.phone, p.linkedin,
   pa.country, pa.region, pa.industry, pa.size_band AS "sizeBand", pa.business_line AS "businessLine",
   p.status, p.outcome, p.meeting_date::text AS "meetingDate", p.last_touch::text AS "lastTouch", p.channel,
-  p.owner_pic AS "ownerPic", p.next_action AS "nextAction", p.next_action_due::text AS "nextActionDue",
-  p.notes, p.sources, p.data_flags AS "dataFlags"`;
+  p.owner_pic AS "ownerPic", ${long("next_action", "nextAction")}, p.next_action_due::text AS "nextActionDue",
+  ${long("notes", "notes")}, p.sources, p.data_flags AS "dataFlags"`;
+}
+
 
 export function prospectOrder(sort: ProspectSort, dir: "asc" | "desc"): SQL {
   const d = sql.raw(dir === "asc" ? "ASC" : "DESC");
@@ -100,16 +105,13 @@ export async function countProspects(ctx: ReadCtx, filter: ProspectFilterInput):
 export async function searchProspects(ctx: ReadCtx, filter: ProspectFilterInput): Promise<Page<ProspectRow>> {
   const f = ProspectFilter.parse(filter);
   const where = buildProspectWhere(f, ctx);
-  const [{ rows }, total] = await Promise.all([
-    ctx.db.execute<Omit<ProspectRow, "tags">>(sql`
-      SELECT ${PROSPECT_SELECT} FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id WHERE ${where}
-      ORDER BY ${prospectOrder(f.sort, f.dir)}
-      LIMIT ${f.pageSize} OFFSET ${(f.page - 1) * f.pageSize}`),
-    ctx.db
-      .execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id WHERE ${where}`)
-      .then((r) => r.rows[0]!.n),
-  ]);
+  const total = (await ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id WHERE ${where}`)).rows[0]!.n;
+  const page = lastPageAtMost(f.page, f.pageSize, total);
+  const { rows } = await ctx.db.execute<Omit<ProspectRow, "tags">>(sql`
+    SELECT ${prospectSelect(true)} FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id WHERE ${where}
+    ORDER BY ${prospectOrder(f.sort, f.dir)}
+    LIMIT ${f.pageSize} OFFSET ${(page - 1) * f.pageSize}`);
   const tags = await prospectTagsOf(ctx, rows.map((r) => r.id));
-  log.info("query.list", { user: userRef(ctx), mode: "prospects", rows: rows.length, total, page: f.page });
-  return { rows: rows.map((r) => ({ ...r, tags: tags.get(r.id) ?? [] })), total, page: f.page, pageSize: f.pageSize };
+  log.info("query.list", { user: userRef(ctx), mode: "prospects", rows: rows.length, total, page });
+  return { rows: rows.map((r) => ({ ...r, tags: tags.get(r.id) ?? [] })), total, page, pageSize: f.pageSize };
 }

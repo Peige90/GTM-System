@@ -10,9 +10,9 @@ import { DetailProspectsQuery, type DetailProspectsQuery as DetailProspectsQuery
 import { rollup } from "../../domain/rollup";
 import { EVENT_TYPES, type EventType } from "../../domain/timeline";
 import type { Status } from "../../domain/vocab";
-import { ACCOUNT_SELECT, accountTagsOf, type AccountRow } from "./accounts";
+import { accountSelect, accountTagsOf, type AccountRow } from "./accounts";
 import type { ReadCtx } from "./context";
-import { PROSPECT_SELECT, prospectTagsOf, type ProspectRow } from "./prospects";
+import { prospectSelect, prospectTagsOf, type ProspectRow } from "./prospects";
 import { statusRank } from "./sql";
 
 export const TIMELINE_PAGE_SIZE = 50;
@@ -65,7 +65,7 @@ export type TimelineQueryInput = z.input<typeof TimelineQuery>;
 export async function getAccount(ctx: ReadCtx, id: string): Promise<AccountDetail | null> {
   if (!z.uuid().safeParse(id).success) return null;
   const { rows } = await ctx.db.execute<Omit<AccountRow, "tags"> & { lockedFields: string[] }>(sql`
-    SELECT ${ACCOUNT_SELECT}, a.locked_fields AS "lockedFields" FROM gtm.accounts a WHERE a.id = ${id}`);
+    SELECT ${accountSelect(false)}, a.locked_fields AS "lockedFields" FROM gtm.accounts a WHERE a.id = ${id}`);
   const row = rows[0];
   if (!row) return null;
   const [tags, people] = await Promise.all([
@@ -88,7 +88,7 @@ export async function accountProspects(ctx: ReadCtx, accountId: string, query: P
   const statusCond = q.status.length ? sql`AND p.status IN (${sql.join(q.status.map((s) => sql`${s}`), sql`, `)})` : sql``;
   const [{ rows }, counts] = await Promise.all([
     ctx.db.execute<Omit<ProspectRow, "tags">>(sql`
-      SELECT ${PROSPECT_SELECT} FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id
+      SELECT ${prospectSelect(false)} FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id
       WHERE p.account_id = ${accountId} ${statusCond}
       ORDER BY ${sort} ${d} NULLS LAST, lower(p.full_name) ASC NULLS LAST, p.id`),
     ctx.db.execute<{ status: string; n: number }>(sql`SELECT status, count(*)::int AS n FROM gtm.prospects WHERE account_id = ${accountId} GROUP BY status`),
@@ -119,8 +119,9 @@ export async function timeline(ctx: ReadCtx, scope: { accountId: string; prospec
   if (q.onlyResearch) conds.push(sql`e.type = 'research'`);
   else if (q.types.length) conds.push(sql`e.type IN (${sql.join(q.types.map((t) => sql`${t}`), sql`, `)})`);
   const where = sql.join(conds, sql` AND `);
-  const [{ rows }, total] = await Promise.all([
-    ctx.db.execute<Omit<TimelineItem, "actorName" | "sources"> & { userName: string | null }>(sql`
+  const total = (await ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.timeline_events e WHERE ${where}`)).rows[0]!.n;
+  const page = Math.max(1, Math.min(q.page, Math.ceil(total / TIMELINE_PAGE_SIZE)));
+  const { rows } = await ctx.db.execute<Omit<TimelineItem, "actorName" | "sources"> & { userName: string | null }>(sql`
       SELECT e.id, e.type, e.prospect_id AS "prospectId", p.full_name AS "prospectName", e.payload, e.source_label AS "sourceLabel",
         e.actor, e.created_at AS "createdAt", u.name AS "userName"
       FROM gtm.timeline_events e
@@ -128,9 +129,7 @@ export async function timeline(ctx: ReadCtx, scope: { accountId: string; prospec
       LEFT JOIN gtm.auth_user u ON e.actor LIKE 'user:%' AND u.id::text = substr(e.actor, 6)
       WHERE ${where}
       ORDER BY e.created_at DESC, e.id DESC
-      LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${(q.page - 1) * TIMELINE_PAGE_SIZE}`),
-    ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.timeline_events e WHERE ${where}`).then((r) => r.rows[0]!.n),
-  ]);
+      LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${(page - 1) * TIMELINE_PAGE_SIZE}`);
   const researchIds = rows.filter((r) => r.type === "research").map((r) => r.id);
   const sources = new Map<string, TimelineSource[]>();
   if (researchIds.length) {
@@ -142,7 +141,7 @@ export async function timeline(ctx: ReadCtx, scope: { accountId: string; prospec
   return {
     items: rows.map(({ userName, ...r }) => ({ ...r, actorName: actorName(r.actor, userName), sources: sources.get(r.id) ?? [] })),
     total,
-    page: q.page,
+    page,
     pageSize: TIMELINE_PAGE_SIZE,
   };
 }

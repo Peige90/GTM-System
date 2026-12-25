@@ -55,6 +55,11 @@ export type AccountRow = {
 
 export type Page<T> = { rows: T[]; total: number; page: number; pageSize: number };
 
+/** A page past the end shows the last page (review L1). */
+export function lastPageAtMost(page: number, pageSize: number, total: number): number {
+  return Math.max(1, Math.min(page, Math.ceil(total / pageSize)));
+}
+
 const prospectCount = sql`(SELECT count(*)::int FROM gtm.prospects c WHERE c.account_id = a.id)`;
 const dealCount = sql`(SELECT count(*)::int FROM gtm.deals d WHERE d.account_id = a.id)`;
 const dealValue = sql`(SELECT sum(d.amount_usd) FROM gtm.deals d WHERE d.account_id = a.id)`;
@@ -96,18 +101,31 @@ const SORT: Record<AccountSort, SQL> = {
   sourceCount: sql`cardinality(a.sources)`,
 };
 
-export const ACCOUNT_SELECT = sql`
+/** Long text columns are cut to this many characters (+ "…") in lists; the detail page reads them whole (review L6). */
+export const LIST_TEXT_MAX = 200;
+
+/** A text column for a list row: at most LIST_TEXT_MAX characters, "…" when cut. */
+export function listText(column: SQL, alias: string): SQL {
+  return sql`CASE WHEN length(${column}) > ${LIST_TEXT_MAX} THEN left(${column}, ${LIST_TEXT_MAX}) || '…' ELSE ${column} END AS ${sql.identifier(alias)}`;
+}
+
+/** Columns of an account row; `list` cuts the long free-text ones. */
+export function accountSelect(list: boolean): SQL {
+  const long = (col: string, alias: string) => (list ? listText(sql.raw(`a.${col}`), alias) : sql.raw(`a.${col} AS "${alias}"`));
+  return sql`
   a.id, a.account_key AS "accountKey", a.company, a.website, a.linkedin_company AS "linkedinCompany",
   a.country, a.region, a.city, a.industry, a.segment, a.sub_segment AS "subSegment", a.size_band AS "sizeBand",
   a.employees_raw AS "employeesRaw", a.revenue_raw AS "revenueRaw", a.account_type AS "accountType",
-  a.business_line AS "businessLine", a.prior_smartdev_history AS "priorSmartdevHistory",
+  a.business_line AS "businessLine", ${long("prior_smartdev_history", "priorSmartdevHistory")},
   a.status, a.own_status AS "ownStatus", a.outcome, a.priority_tier AS "priorityTier", a.fit_score AS "fitScore",
   a.owner_pic AS "ownerPic", ${prospectCount} AS "prospectCount", ${dealCount} AS "dealCount",
   ${dealValue}::text AS "dealValueUsd", a.channel_lead_source AS "channelLeadSource",
-  a.first_touch::text AS "firstTouch", a.last_touch::text AS "lastTouch", a.next_action AS "nextAction",
-  a.next_action_due::text AS "nextActionDue", a.why_now_signal AS "whyNowSignal", a.outreach_angle AS "outreachAngle",
-  a.directory_profile AS "directoryProfile", a.notes, a.sources, cardinality(a.sources) AS "sourceCount",
+  a.first_touch::text AS "firstTouch", a.last_touch::text AS "lastTouch", ${long("next_action", "nextAction")},
+  a.next_action_due::text AS "nextActionDue", ${long("why_now_signal", "whyNowSignal")}, ${long("outreach_angle", "outreachAngle")},
+  ${long("directory_profile", "directoryProfile")}, ${long("notes", "notes")}, a.sources, cardinality(a.sources) AS "sourceCount",
   a.data_flags AS "dataFlags"`;
+}
+
 
 /** Order: the sort column (NULLs last either way), then company, then id. */
 export function accountOrder(sort: AccountSort, dir: "asc" | "desc"): SQL {
@@ -135,14 +153,13 @@ export async function countAccounts(ctx: ReadCtx, filter: AccountFilterInput): P
 export async function searchAccounts(ctx: ReadCtx, filter: AccountFilterInput): Promise<Page<AccountRow>> {
   const f = AccountFilter.parse(filter);
   const where = buildAccountWhere(f, ctx);
-  const [{ rows }, total] = await Promise.all([
-    ctx.db.execute<Omit<AccountRow, "tags">>(sql`
-      SELECT ${ACCOUNT_SELECT} FROM gtm.accounts a WHERE ${where}
-      ORDER BY ${accountOrder(f.sort, f.dir)}
-      LIMIT ${f.pageSize} OFFSET ${(f.page - 1) * f.pageSize}`),
-    ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.accounts a WHERE ${where}`).then((r) => r.rows[0]!.n),
-  ]);
+  const total = (await ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.accounts a WHERE ${where}`)).rows[0]!.n;
+  const page = lastPageAtMost(f.page, f.pageSize, total);
+  const { rows } = await ctx.db.execute<Omit<AccountRow, "tags">>(sql`
+    SELECT ${accountSelect(true)} FROM gtm.accounts a WHERE ${where}
+    ORDER BY ${accountOrder(f.sort, f.dir)}
+    LIMIT ${f.pageSize} OFFSET ${(page - 1) * f.pageSize}`);
   const tags = await accountTagsOf(ctx, rows.map((r) => r.id));
-  log.info("query.list", { user: userRef(ctx), mode: "accounts", rows: rows.length, total, page: f.page });
-  return { rows: rows.map((r) => ({ ...r, tags: tags.get(r.id) ?? [] })), total, page: f.page, pageSize: f.pageSize };
+  log.info("query.list", { user: userRef(ctx), mode: "accounts", rows: rows.length, total, page });
+  return { rows: rows.map((r) => ({ ...r, tags: tags.get(r.id) ?? [] })), total, page, pageSize: f.pageSize };
 }
