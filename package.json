@@ -36,7 +36,9 @@
     "setup:decide": "tsx scripts/setup/decide.ts",
     "vercel": "pnpm --silent --dir tools/vercel-cli --ignore-workspace exec vercel --cwd ../..",
     "vercel:install": "pnpm --dir tools/vercel-cli install --frozen-lockfile --ignore-workspace",
-    "synthetic:workbook": "tsx scripts/synthetic-workbook.ts"
+    "synthetic:workbook": "tsx scripts/synthetic-workbook.ts",
+    "parity:functions": "tsx tests/oracle/parity-functions.ts",
+    "parity:workbook-load": "tsx tests/oracle/workbook-load.ts"
   },
   "dependencies": {
     "@tanstack/react-table": "9.3.1",

@@ -103,12 +103,17 @@ jobs:
         env:
           GTM_LOCAL_DATABASE_URL: ${{ env.TEST_PG_OWNER_URL }}
 
-  # Python oracle runtime (PLAN §3.1 tests/oracle): gtm_merge.py runs on Python
-  # 3.9, whose unicodedata is Unicode 13.0.0 (NFKD and \w behaviour). The oracle
-  # itself arrives in G1; this job pins the runtime now.
+  # Python oracle (PLAN §3.1 tests/oracle, M1 P-1): gtm_merge.py runs on Python
+  # 3.9, whose unicodedata is Unicode 13.0.0 (NFKD and \w behaviour). The
+  # vendored copy must match the SHA-256 pinned in PLAN §1; parity:functions
+  # compares every ported function with it on synthetic cases, and
+  # parity:workbook-load loads the synthetic workbook with PY DB.__init__.
   python-oracle:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      GTM_ORACLE_PYTHON: python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -117,6 +122,21 @@ jobs:
       - name: Python 3.9 with Unicode 13.0.0
         run: |
           python -c "import sys, unicodedata; assert sys.version_info[:2] == (3, 9), sys.version; assert unicodedata.unidata_version == '13.0.0', unicodedata.unidata_version; print(sys.version, unicodedata.unidata_version)"
+      - name: Vendored gtm_merge.py matches the PLAN §1 pin
+        working-directory: tests/oracle/vendor
+        run: sha256sum -c SHA256SUMS
+      - name: Oracle requirements (pinned, hashed)
+        run: python -m pip install --require-hashes -r tests/oracle/requirements.txt
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: P-1 function parity (TS port vs PY oracle)
+        run: pnpm parity:functions
+      - name: Synthetic workbook loads under PY DB.__init__
+        run: pnpm parity:workbook-load
 
   # Playwright against `next build && next start` (PLAN §7 E2E), app connected as
   # gtm_app to a throwaway Postgres 17 service. Synthetic data only.
