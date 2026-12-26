@@ -17,7 +17,8 @@ afterAll(async () => {
 describe("grants (M0.8)", () => {
   it("app_meta has one row marked test", async () => {
     const { rows } = await h.appPool.query("SELECT id, data_version, environment FROM gtm.app_meta");
-    expect(rows).toEqual([{ id: 1, data_version: "0", environment: "test" }]);
+    // data_version starts at 0 and only grows; other files' business writes raise it (any file order).
+    expect(rows).toEqual([{ id: 1, data_version: expect.stringMatching(/^\d+$/), environment: "test" }]);
   });
 
   it("gtm_app can read and write rows", async () => {

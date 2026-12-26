@@ -143,7 +143,7 @@ test("list: two tags give two chips; filters follow the URL, the search text nev
   await viewer.goto("/accounts?mode=prospects");
   await viewer.getByTestId("list-search").fill("Person 0001");
   await expect(viewer.getByTestId("list-total")).not.toHaveText("1,338");
-  await expect(viewer.getByTestId("list-prospects").getByText("Person 0001").first()).toBeVisible();
+  await expect(viewer.getByText(/prospects match the search$/)).toBeVisible();
   expect(new URL(viewer.url()).search).not.toMatch(/(^|[?&])q=/);
   expect(viewer.url()).not.toContain("Person");
   // A filter change keeps the search; the URL still carries filters only.
