@@ -204,7 +204,17 @@ describe("merge_accounts (PY 714) and merge_prospects (PY 753) through mergeReco
     const u = cs.accounts.update.find((x) => x.id === a.id)!;
     expect(u.set).toMatchObject({ city: "Hue", first_touch: "2026-01-01", own_last_touch: "2026-05-01", owner_pic: "Lan; Minh", own_status: "Meeting", sources: ["S1", "S2"] });
     expect(cs.prospects.update).toContainEqual(expect.objectContaining({ id: pb.id, accountRef: a.id }));
-    expect(cs.aliases.account).toEqual([]);
+    // PY 743: account_key(B) at merge time ≠ key(A), so it becomes an alias — listed explicitly (applyChangeSet derives none).
+    expect(cs.aliases.account).toEqual([{ aliasKey: "alphatwo|?", accountRef: a.id, reason: "merge" }]);
+  });
+  it("an import that gives an existing account the website of another auto-merges them and adds no alias (PY 743-745)", () => {
+    const corp = acc({ company: "Acme Corp", website: "acme.com", country: "Vietnam" }, { key: "acme.com" });
+    const acme = acc({ company: "Acme", website: null, country: "Vietnam" }, { key: "acme|vn" });
+    const r = run(snap({ accounts: [corp, acme] }), [{ Company: "Acme", Country: "Vietnam", Website: "https://shop.acme.com" }]);
+    expect(r.changeSet.rowRefs).toEqual([{ row: 0, accountRef: corp.id, prospectRef: null }]);
+    expect(r.changeSet.merges).toEqual([{ entity: "account", keep: corp.id, drop: acme.id, reason: "auto_key", reviewId: null }]);
+    expect(r.db.accounts.values().next().value!.f["Key phụ (đã gộp)"]).toBeNull();
+    expect(r.changeSet.aliases.account).toEqual([]);
   });
   it("prospect merge (review) moves LinkedIn/email of B as aliases (D16 derived by applyChangeSet) and merges title history", () => {
     const a = acc({ company: "Acme", website: "acme.com" });

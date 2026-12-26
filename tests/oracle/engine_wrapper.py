@@ -509,7 +509,7 @@ def run_changeset(inp):
                                               'fields': fields, 'lockedFields': []})
             ev.append({'type': 'created', 'accountRef': acc_ref, 'prospectRef': prf(x), 'payload': {'entity': 'prospect', 'status': status}})
 
-    # merges of existing records, merged events, aliases PY adds that applyChangeSet does not derive
+    # merges of existing records, merged events, every new alias PY adds (743-745)
     derived = {}
     init_alias = {}
     for al in snap['accountAliases']:
@@ -521,7 +521,8 @@ def run_changeset(inp):
             keep_ref = aref(m['keep'])
             drop_ref = refs[m['drop']]
             cs['merges'].append({'entity': 'account', 'keep': keep_ref, 'drop': drop_ref, 'reason': reason_of(m['why']), 'reviewId': None})
-            derived[keep_ref] = derived.get(keep_ref, set()) | {m['dropOldKey']} | init_alias.get(drop_ref, set()) | derived.get(drop_ref, set())
+            # applyChangeSet only re-points B's existing alias rows; every new alias is listed (changeset.ts header)
+            derived[keep_ref] = derived.get(keep_ref, set()) | init_alias.get(drop_ref, set()) | derived.get(drop_ref, set())
             ev.append({'type': 'merged', 'accountRef': aref(fa(m['keep'])), 'prospectRef': None,
                        'payload': {'entity': 'account', 'droppedId': drop_ref, 'droppedKey': m['dropOldKey'] or m['dropKeyAtMerge'],
                                    'droppedLabel': m['dropLabel'][:1000], 'reason': reason_of(m['why']), 'reviewId': None}})

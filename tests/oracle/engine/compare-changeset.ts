@@ -6,13 +6,14 @@
 //      the same (field, incoming, source) — B′ rebuilds History from the
 //      Snapshot without the old value (snapshot.conflicts has no `current`), so
 //      PY's own text dedup cannot see those;
-//   D5/D8 review pairs the state comparison of the same run explained.
+//   D5/D8 review pairs the state comparison of the same run explained;
+//   D16 prospect aliases (PY has none) of prospects that kept a merge.
 import type { ChangeSet } from "../../../src/domain/changeset";
 import type { MergeDb } from "../../../src/domain/engine/db";
 import { pairKey } from "../../../src/domain/engine/db";
 import type { Mismatch } from "./compare-state";
 
-type Ev = ChangeSet["events"][number] & { accountRef: string; prospectRef: string | null; payload: Record<string, unknown> };
+type Ev = ChangeSet["events"][number];
 
 const sortKeys = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])])) : v;
@@ -40,9 +41,9 @@ function multisetDiff<T>(a: T[], b: T[], key: (x: T) => string): { onlyA: T[]; o
   return { onlyA, onlyB };
 }
 
-export function compareChangeSets(ts: ChangeSet, py: ChangeSet, db: MergeDb, reviewDeviationKeys: Set<string>): { mismatches: Mismatch[]; deviations: { D1: number; D5D8: number } } {
+export function compareChangeSets(ts: ChangeSet, py: ChangeSet, db: MergeDb, reviewDeviationKeys: Set<string>): { mismatches: Mismatch[]; deviations: { D1: number; D5D8: number; D16: number } } {
   const mm: Mismatch[] = [];
-  const dev = { D1: 0, D5D8: 0 };
+  const dev = { D1: 0, D5D8: 0, D16: 0 };
   const add = (cls: string, a: unknown, b: unknown) => mm.push({ cls, ordinal: null, isNew: false, py: canon(a), ts: canon(b) });
   const section = <T>(name: string, a: T[], b: T[], key: (x: T) => string) => {
     const { onlyA, onlyB } = multisetDiff(a, b, key);
@@ -55,7 +56,13 @@ export function compareChangeSets(ts: ChangeSet, py: ChangeSet, db: MergeDb, rev
   section("prospect_update", py.prospects.update, ts.prospects.update, canon);
   if (canon(py.merges) !== canon(ts.merges)) add("changeset.merges", py.merges, ts.merges);
   section("alias_account", py.aliases.account, ts.aliases.account, canon);
-  section("alias_prospect", py.aliases.prospect, ts.aliases.prospect, canon);
+  // D16: PY has no prospect aliases; every TS one must come from a prospect merge of this run.
+  const mergedPro = new Set(db.merges.filter((m) => m.entity === "prospect").map((m) => m.keep.ref));
+  for (const al of py.aliases.prospect) add("changeset.alias_prospect_missing_in_ts", al, "");
+  for (const al of ts.aliases.prospect) {
+    if (mergedPro.has(al.prospectRef) || db.prospects.some((p) => p.ref === al.prospectRef && db.merges.some((m) => m.entity === "prospect" && m.keep === p))) dev.D16++;
+    else add("changeset.alias_prospect_extra_in_ts", "", al);
+  }
   section("tags", [...py.tags.ensure, ...py.tags.add.map(canon), ...py.tags.remove.map(canon)], [...ts.tags.ensure, ...ts.tags.add.map(canon), ...ts.tags.remove.map(canon)], String);
   if (canon(py.rowRefs) !== canon(ts.rowRefs)) add("changeset.row_refs", py.rowRefs.length, ts.rowRefs.length);
   if (canon(py.skippedRows) !== canon(ts.skippedRows)) add("changeset.skipped_rows", py.skippedRows.length, ts.skippedRows.length);
@@ -72,7 +79,7 @@ export function compareChangeSets(ts: ChangeSet, py: ChangeSet, db: MergeDb, rev
   const conflictsOf = new Map<string, { field: string; incoming: string; source: string }[]>();
   for (const a of db.accounts.values()) conflictsOf.set(`${a.ref}|`, a.conflicts);
   for (const p of db.prospects) conflictsOf.set(`${db.acc(p.acc).ref}|${p.ref}`, p.conflicts);
-  const evs = (cs: ChangeSet) => cs.events as unknown as Ev[];
+  const evs = (cs: ChangeSet): Ev[] => cs.events;
   const { onlyA, onlyB } = multisetDiff(evs(py), evs(ts), canon);
   for (const e of onlyA) {
     const p = e.payload as { field?: string; incoming?: string; source?: string };

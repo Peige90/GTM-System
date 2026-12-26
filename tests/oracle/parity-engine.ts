@@ -168,7 +168,7 @@ async function main(): Promise<number> {
 
     const fieldMap = { account: [...ACCOUNT_FIELD_OF], prospect: [...PROSPECT_FIELD_OF] };
     const all: { run: string; m: Mismatch }[] = [];
-    const devTotal = { D1: 0, D5: 0, D8: 0, D12: 0, D1_changeset: 0, D5D8_changeset: 0 };
+    const devTotal = { D1: 0, D5: 0, D8: 0, D12: 0, D1_changeset: 0, D5D8_changeset: 0, D16_changeset: 0 };
     const compared = { runs: 0, accounts: 0, prospects: 0, reviews: 0, rows: 0, candidateCalls: 0, merges: 0 };
     let finalizeMs = 0;
     const csFiles: string[] = [];
@@ -227,6 +227,7 @@ async function main(): Promise<number> {
       for (const m of cc.mismatches) all.push({ run: run.name, m });
       devTotal.D1_changeset += cc.deviations.D1;
       devTotal.D5D8_changeset += cc.deviations.D5D8;
+      devTotal.D16_changeset += cc.deviations.D16;
       // D12: the app maps Last touch; the run differs from the PY-mapped one only in Notes and Last touch
       if (appTables && tables && appTables.some((t, k) => [...t.mapping.values()].length !== [...tables![k]!.mapping.values()].length)) {
         const app = runEngine({ snapshot: built.snapshot, sourceLabel, tables: appTables, merges: built.merges });

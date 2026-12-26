@@ -2,26 +2,22 @@
 // started from and the working state after finalize (PLAN M3a). Records created
 // and then merged away in the same run never appear (their rows, prospects and
 // conflicts point at the record kept). What applyChangeSet derives from
-// `merges[]` (src/domain/changeset.ts header) is not repeated here; an alias PY
-// adds that the derivation would not produce (the key a dropped record had at
-// merge time when it differs from its stored key, or the key of a new record
-// merged away) is emitted in `aliases`.
+// `merges[]` (src/domain/changeset.ts header) is not repeated here. Every new
+// alias is emitted in `aliases` (PY's account_key(B) at merge time and B's Key
+// phụ unless equal to key(A), PY 743-745; B's differing LinkedIn/email, D16);
+// applyChangeSet only re-points the alias rows B already had.
 // Events: `created` per new record; per changed field of an existing record one
 // `status_changed` / `outcome_changed` / `field_changed` (initial → final); one
 // `field_conflict` per D1 conflict; one `merged` per merge of an existing record.
 // A field_changed `reason` is `import` when the value had changed before
 // finalize, else `merge` when the record kept a merge, else `derived`.
-import { CHANGESET_VERSION, type ChangeSet } from "../changeset";
+import { CHANGESET_VERSION, type ChangeSet, changeSetEvents as E } from "../changeset";
 import { pySlice } from "../normalize";
-import type { EventPayload, EventType } from "../timeline";
-import { OUTCOMES, type Status } from "../vocab";
+import { OUTCOMES, type Outcome, type Status } from "../vocab";
 import { ACCOUNT_FIELD_OF, KEY_ALIAS_COL, type MergeDb, PROSPECT_FIELD_OF, type V, type WAccount, type WProspect, splitList } from "./db";
 import type { RowOutcome } from "./ingest";
 
 type Value = string | null | string[];
-type Ref = { accountRef: string; prospectRef: string | null };
-type EngineEvent = Ref &
-  { [T in EventType]: { type: T; payload: EventPayload<T> } }[EventType];
 type Values = Record<string, Value>;
 
 const norm = (v: V | undefined): string | null => (v == null || v === "" ? null : v);
@@ -130,24 +126,23 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
       mergedProspects: pmerged,
     },
   };
-  // ChangeSet["events"] is typed only by `type` (the discriminated union is built with a cast in
-  // changeset.ts); events are typed here per payload and checked by ChangeSet.parse in tests.
-  const ev = { push: (e: EngineEvent) => cs.events.push(e as unknown as ChangeSet["events"][number]) };
+  const ev = cs.events;
 
-  const changeEvents = (entity: "account" | "prospect", accountRef: string, prospectRef: string | null, ref: string, before: Values, after: Values) => {
+  const changeEvents = (accountRef: string, prospectRef: string | null, ref: string, before: Values, after: Values) => {
+    const refs = { accountRef, prospectRef };
     const set: Values = {};
     for (const fid of Object.keys(after)) {
       if (same(before[fid], after[fid])) continue;
       set[fid] = after[fid]!;
       const isEdit = edited?.ref === ref && edited.fields.has(fid);
       const locked = isEdit;
-      if (fid === "own_status" || (entity === "prospect" && fid === "status")) {
-        ev.push({ type: "status_changed", accountRef, prospectRef, payload: { entity, from: (before[fid] as Status | null) ?? null, to: after[fid] as Status, locked } });
+      if (fid === "own_status" || (prospectRef !== null && fid === "status")) {
+        ev.push(E.statusChanged(refs, { from: (before[fid] as Status | null) ?? null, to: after[fid] as Status, locked }));
       } else if (fid === "outcome" && isOutcome(before[fid]) && isOutcome(after[fid])) {
-        ev.push({ type: "outcome_changed", accountRef, prospectRef, payload: { entity, from: (before[fid] as never) ?? null, to: (after[fid] as never) ?? null, locked } });
+        ev.push(E.outcomeChanged(refs, { from: (before[fid] as Outcome | null) ?? null, to: (after[fid] as Outcome | null) ?? null, locked }));
       } else {
         const reason = isEdit ? "edit" : !same(before[fid], pre.get(ref)?.[fid]) ? "import" : keptMerge.has(ref) ? "merge" : "derived";
-        ev.push({ type: "field_changed", accountRef, prospectRef, payload: { entity, field: fid, from: before[fid] ?? null, to: after[fid] ?? null, locked, reason } });
+        ev.push(E.fieldChanged(refs, { field: fid, from: before[fid] ?? null, to: after[fid] ?? null, locked, reason }));
       }
     }
     return set;
@@ -160,7 +155,7 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
       const fields: Values = {};
       for (const [k, v] of Object.entries(vals)) if (v !== null && !(Array.isArray(v) && v.length === 0)) fields[k] = v;
       cs.accounts.create.push({ ref: a.ref, key: a.f["Account key"]!, seq: a.seq, fields, lockedFields: [...a.locked].sort() });
-      ev.push({ type: "created", accountRef: a.ref, prospectRef: null, payload: { entity: "account", status: a.own } });
+      ev.push(E.created({ accountRef: a.ref, prospectRef: null }, { status: a.own }));
       continue;
     }
     const s0 = snapAcc.get(a.ref)!;
@@ -168,7 +163,7 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
     before.own_status = s0.ownStatus;
     before.sources = [...s0.sources];
     before.data_flags = [...s0.dataFlags];
-    const set = changeEvents("account", a.ref, null, a.ref, before, vals);
+    const set = changeEvents(a.ref, null, a.ref, before, vals);
     const locked = [...a.locked].sort();
     const lockChanged = !same(locked, [...s0.lockedFields].sort());
     const keyChanged = a.f["Account key"] !== s0.key;
@@ -185,7 +180,7 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
       const fields: Values = {};
       for (const [k, v] of Object.entries(vals)) if (v !== null && !(Array.isArray(v) && v.length === 0)) fields[k] = v;
       cs.prospects.create.push({ ref: p.ref, accountRef: acc.ref, key: p.f["Prospect key"]!, seq: p.seq, fields, lockedFields: [...p.locked].sort() });
-      ev.push({ type: "created", accountRef: acc.ref, prospectRef: p.ref, payload: { entity: "prospect", status: asStatusOrTarget(p.f.Status) } });
+      ev.push(E.created({ accountRef: acc.ref, prospectRef: p.ref }, { status: asStatusOrTarget(p.f.Status) }));
       continue;
     }
     const s0 = snapPro.get(p.ref)!;
@@ -194,7 +189,7 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
     before.sources = [...s0.sources];
     before.data_flags = [...s0.dataFlags];
     vals.status = asStatusOrTarget(p.f.Status);
-    const set = changeEvents("prospect", acc.ref, p.ref, p.ref, before, vals);
+    const set = changeEvents(acc.ref, p.ref, p.ref, before, vals);
     const locked = [...p.locked].sort();
     const lockChanged = !same(locked, [...s0.lockedFields].sort());
     const keyChanged = p.f["Prospect key"] !== s0.key;
@@ -211,53 +206,41 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
   }
 
   // Merges of existing records (a new record merged away simply is not created).
-  const derivedAliases = new Map<string, Set<string>>();
-  const initialAliases = new Map<string, Set<string>>();
-  for (const al of snap.accountAliases) initialAliases.set(al.accountId, new Set([...(initialAliases.get(al.accountId) ?? []), al.aliasKey]));
   for (const m of db.merges) {
     if (m.dropIsNew) continue;
     const keepRef = m.entity === "account" ? (db.accounts.get(m.keep)?.ref ?? refOfAcc.get(m.keep)!) : m.keep.ref;
     cs.merges.push({ entity: m.entity, keep: keepRef, drop: m.dropRef, reason: m.reason, reviewId: m.reviewId });
-    if (m.entity === "account") {
-      const d = new Set([...(derivedAliases.get(keepRef) ?? []), m.dropOldKey, ...(initialAliases.get(m.dropRef) ?? []), ...(derivedAliases.get(m.dropRef) ?? [])]);
-      derivedAliases.set(keepRef, d);
-      ev.push({
-        type: "merged",
-        accountRef: finalAcc(m.keep).ref,
-        prospectRef: null,
-        payload: { entity: "account", droppedId: m.dropRef, droppedKey: m.dropOldKey || m.dropKeyAtMerge, droppedLabel: pySlice(m.dropLabel, 0, 1000), reason: m.reason, reviewId: m.reviewId },
-      });
-    } else {
+    const payload = { droppedId: m.dropRef, droppedKey: m.dropOldKey || m.dropKeyAtMerge, droppedLabel: pySlice(m.dropLabel, 0, 1000), reason: m.reason, reviewId: m.reviewId };
+    if (m.entity === "account") ev.push(E.merged({ accountRef: finalAcc(m.keep).ref, prospectRef: null }, payload));
+    else {
       const kept = finalPro(m.keep);
-      ev.push({
-        type: "merged",
-        accountRef: finalAcc(kept.acc).ref,
-        prospectRef: kept.ref,
-        payload: { entity: "prospect", droppedId: m.dropRef, droppedKey: m.dropOldKey || m.dropKeyAtMerge, droppedLabel: pySlice(m.dropLabel, 0, 1000), reason: m.reason, reviewId: m.reviewId },
-      });
+      ev.push(E.merged({ accountRef: finalAcc(kept.acc).ref, prospectRef: kept.ref }, payload));
     }
   }
+  // Every NEW alias is explicit: applyChangeSet only re-points the alias rows B already had (changeset.ts header).
+  const existingAccountAliases = new Map<string, Set<string>>();
+  for (const al of snap.accountAliases) {
+    const owner = resolveAccRef(al.accountId);
+    existingAccountAliases.set(owner, new Set([...(existingAccountAliases.get(owner) ?? []), al.aliasKey]));
+  }
   for (const a of db.accounts.values()) {
-    const skip = new Set([...(initialAliases.get(a.ref) ?? []), ...(derivedAliases.get(a.ref) ?? [])]);
+    const skip = existingAccountAliases.get(a.ref) ?? new Set<string>();
     for (const al of splitList(a.f[KEY_ALIAS_COL])) if (!skip.has(al)) cs.aliases.account.push({ aliasKey: al, accountRef: a.ref, reason: "merge" });
   }
-  const initialProAliases = new Set(snap.prospectAliases.map((x) => `${x.prospectId}|${x.kind}:${x.value}`));
+  const existingProspectAliases = new Set(snap.prospectAliases.map((x) => `${x.kind}:${x.value}`));
   for (const p of db.prospects) {
-    const fromNewDrop = db.merges.some((m) => m.entity === "prospect" && m.dropIsNew && finalPro(m.keep) === p);
-    if (!fromNewDrop) continue;
     for (const al of db.prospectAliasesOf(p)) {
-      if (initialProAliases.has(`${p.ref}|${al.kind}:${al.value}`)) continue;
-      cs.aliases.prospect.push({ kind: al.kind, value: al.value, prospectRef: p.ref });
+      if (!existingProspectAliases.has(`${al.kind}:${al.value}`)) cs.aliases.prospect.push({ kind: al.kind, value: al.value, prospectRef: p.ref });
     }
   }
 
   // Conflicts (D1), retargeted to the records kept.
   for (const c of db.conflictEvents) {
     if (c.entity === "account") {
-      ev.push({ type: "field_conflict", accountRef: finalAcc(c.acc).ref, prospectRef: null, payload: { entity: "account", ...c.c } });
+      ev.push(E.fieldConflict({ accountRef: finalAcc(c.acc).ref, prospectRef: null }, c.c));
     } else {
       const p = finalPro(c.pro);
-      ev.push({ type: "field_conflict", accountRef: finalAcc(p.acc).ref, prospectRef: p.ref, payload: { entity: "prospect", ...c.c } });
+      ev.push(E.fieldConflict({ accountRef: finalAcc(p.acc).ref, prospectRef: p.ref }, c.c));
     }
   }
 

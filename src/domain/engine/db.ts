@@ -770,11 +770,12 @@ export class MergeDb {
     for (const fid of pb.locked) pa.locked.add(fid);
     this.addNote(t, "Gộp", `${why}: đã gộp bản ghi "${pyStrV(pb.f["Full name"])}" (${truthy(pb.f.LinkedIn) ? pb.f.LinkedIn : truthy(pb.f.Email) ? pb.f.Email : "-"}).`);
     // D16: B's LinkedIn / email that differ from A become aliases of A.
-    const bli = liKey(pb.f.LinkedIn);
-    if (bli && bli !== liKey(pa.f.LinkedIn)) this.proAlias.set(`li:${bli}`, pa);
-    const be = s(pb.f.Email).toLowerCase();
-    if (be.includes("@") && be !== s(pa.f.Email).toLowerCase()) this.proAlias.set(`email:${be}`, pa);
+    // An alias another record already owns stays with it (PLAN §3.3).
     for (const [k, x] of this.proAlias) if (x === pb) this.proAlias.set(k, pa);
+    const bli = liKey(pb.f.LinkedIn);
+    if (bli && bli !== liKey(pa.f.LinkedIn) && !this.proAlias.has(`li:${bli}`)) this.proAlias.set(`li:${bli}`, pa);
+    const be = s(pb.f.Email).toLowerCase();
+    if (be.includes("@") && be !== s(pa.f.Email).toLowerCase() && !this.proAlias.has(`email:${be}`)) this.proAlias.set(`email:${be}`, pa);
     this.prospects = this.prospects.filter((p) => p !== pb);
     this.reindex();
   }
