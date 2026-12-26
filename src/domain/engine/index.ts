@@ -57,12 +57,15 @@ export type EngineInput = {
   merges?: readonly { entity: "account" | "prospect"; keepId: string; dropId: string; reviewId: string | null }[];
   /** D5 oracle: keep every similar_accounts candidate list. */
   keepCandidates?: boolean;
+  /** Oracle only: similar_accounts over every account, by id, before the rows (PY scan_existing, 858, without its cap). */
+  similarAll?: boolean;
 };
 
 /** Merges, rows, finalize, ChangeSet. */
 export function runEngine(input: EngineInput): EngineRun {
   const db = new MergeDb(input.snapshot, { keepCandidates: input.keepCandidates });
   for (const m of input.merges ?? []) applyMerge(db, m.entity, m.keepId, m.dropId, m.reviewId);
+  if (input.similarAll) for (const id of [...db.accounts.keys()].sort((x, y) => x - y)) db.similarAccountsAll(id);
   const rows = input.tables ? ingestIntoDb(db, input.tables, input.sourceLabel) : [];
   const pre = capturePreFinalize(db);
   const t0 = performance.now();

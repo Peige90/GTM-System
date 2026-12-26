@@ -33,7 +33,7 @@ import { TEXT_MAX } from "../../src/domain/timeline";
 import { compareChangeSets } from "./engine/compare-changeset";
 import { type Mismatch, compareState } from "./engine/compare-state";
 import { type FinalRun, type InitialDump, snapshotFromDump } from "./engine/dump";
-import { type InboxFile, derivedRows, emailOnlyFile, mainFile, twoSheetFile } from "./engine/inbox";
+import { type InboxFile, derivedRows, emailOnlyFile, mainFile, reimportFile, twoSheetFile } from "./engine/inbox";
 import { type OracleMeta, assertOracleVersion, runOracle as runOracleRaw } from "./python";
 
 const PINNED_WORKBOOK_SHA = "5c05d226a100875ab27b10a5d508c919384ab2c134cf7884949b8aaa9651e598";
@@ -154,7 +154,8 @@ async function main(): Promise<number> {
       real.forEach((f, i) => files.push({ name: `real_inbox_${i + 1}${path.extname(f).toLowerCase()}`, bytes: readFileSync(path.join(realRoot, "Inbox", f)) }));
       d.line("real_inbox", { files: count(real.length) });
     }
-    const runs: { name: string; file?: string; fileName?: string }[] = [{ name: "review_answers_finalize" }];
+    files.push(reimportFile("reimport_all.tsv", initial));
+    const runs: { name: string; file?: string; fileName?: string; similarAll?: boolean }[] = [{ name: "review_answers_finalize" }, { name: "similar_all", similarAll: true }];
     for (const f of files) {
       const p = path.join(inboxDir, f.name);
       writeFileSync(p, f.bytes, { mode: 0o600 });
@@ -185,7 +186,7 @@ async function main(): Promise<number> {
         appTables = read.map((t) => ({ sheet: t.sheet, headers: t.headers, mapping: t.mapping, body: t.body }));
         sourceLabel = pyInboxLabel(run.fileName!, tables, MDATE);
       }
-      const ts = runEngine({ snapshot: built.snapshot, sourceLabel, tables, merges: built.merges, keepCandidates: true });
+      const ts = runEngine({ snapshot: built.snapshot, sourceLabel, tables, merges: built.merges, keepCandidates: true, similarAll: run.similarAll });
       finalizeMs = Math.max(finalizeMs, ts.finalizeMs);
       // Canary only: force value mismatches so the printer's paths run over marker data (B-4).
       if (process.env.GTM_PARITY_CANARY_PERTURB === "1") {
@@ -240,13 +241,24 @@ async function main(): Promise<number> {
       }
       for (const a of ts.db.accounts.values()) for (const v of Object.values(a.f)) if (typeof v === "string" && v.length > TEXT_MAX) overText++;
       for (const p of ts.db.prospects) for (const v of Object.values(p.f)) if (typeof v === "string" && v.length > TEXT_MAX) overText++;
+      const csTs = ts.changeSet;
       d.line("run", {
         run: label(`r${i}`),
+        name: label(/^[a-z][a-z0-9_.:-]{0,63}$/.test(run.name) ? run.name : `run${i}`),
         rows: count(py.report.rows ?? 0),
         accountsNew: count(py.report.acc_new ?? 0),
+        accountsMatched: count(py.report.acc_match ?? 0),
         prospectsNew: count(py.report.pro_new ?? 0),
+        prospectsMatched: count(py.report.pro_match ?? 0),
+        skipped: count(py.report.skipped ?? 0),
         reviews: count(py.reviews.length),
         merges: count(py.merges.length),
+        similarCalls: count(py.candidates.length),
+        similarPairs: count(py.candidates.reduce((s, c) => s + c.list.length, 0)),
+        accountUpdates: count(csTs.accounts.update.filter((u) => Object.keys(u.set).length).length),
+        prospectUpdates: count(csTs.prospects.update.filter((u) => Object.keys(u.set).length).length),
+        keyUpdates: count(csTs.accounts.update.filter((u) => u.key).length + csTs.prospects.update.filter((u) => u.key).length),
+        conflicts: count(csTs.events.filter((e) => e.type === "field_conflict").length),
         mismatches: count(st.mismatches.length + cc.mismatches.length),
       });
     }

@@ -271,6 +271,10 @@ def run_state(workbook, runs, today, load_only=False):
         db = copy.deepcopy(db0)
         cap = Capture(db, len(db.prospects))
         ans = db.apply_review_answers()
+        if run.get('similarAll'):
+            # like --scan-existing (858) but every account and no cap: the full candidate lists are kept (D5)
+            for iid in sorted(db.accounts):
+                db.similar_accounts(iid)
         if run.get('tables') is not None:
             rep = run_rows(db, cap, run['fileName'], run['mdate'], tables_from_json(run['tables']))
         elif run.get('file'):

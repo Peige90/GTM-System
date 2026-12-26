@@ -129,3 +129,20 @@ export async function twoSheetFile(name: string, rows: Row[]): Promise<InboxFile
   }
   return { name, bytes: new Uint8Array(await wb.xlsx.writeBuffer()) };
 }
+
+/** AC-2 shape: the whole loaded state as one research file (one row per prospect, else one per account). */
+export function reimportFile(name: string, d: InitialDump): InboxFile {
+  const headers = ["Company", "Website", "Country", "Industry", "Full name", "Title", "Email", "LinkedIn", "Phone", "Status", "Owner"] as const;
+  const byAcc = new Map<number, InitialDump["prospects"]>();
+  for (const p of d.prospects) byAcc.set(p.acc, [...(byAcc.get(p.acc) ?? []), p]);
+  const rows: Record<string, string>[] = [];
+  for (const a of d.accounts) {
+    const base = { Company: pyText(a.cols.Company) ?? "", Website: pyText(a.cols.Website) ?? "", Country: pyText(a.cols.Country) ?? "", Industry: pyText(a.cols.Industry) ?? "", Status: pyText(a.cols.Status) ?? "" };
+    const ps = byAcc.get(a.id) ?? [];
+    if (!ps.length) rows.push(base);
+    for (const p of ps) {
+      rows.push({ ...base, "Full name": pyText(p.cols["Full name"]) ?? "", Title: pyText(p.cols.Title) ?? "", Email: pyText(p.cols.Email) ?? "", LinkedIn: pyText(p.cols.LinkedIn) ?? "", Phone: pyText(p.cols.Phone) ?? "", Status: pyText(p.cols.Status) ?? "", Owner: pyText(p.cols["Owner / PIC"]) ?? "" });
+    }
+  }
+  return { name, bytes: tsv(headers, rows) };
+}
