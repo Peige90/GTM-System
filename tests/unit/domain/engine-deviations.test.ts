@@ -213,6 +213,19 @@ describe("D16 prospect aliases", () => {
   });
 });
 
+describe("D16 alias owned by another record", () => {
+  it("a merge does not take an alias another prospect already owns (PLAN §3.3)", () => {
+    const a = acc({ company: "Acme", website: "acme.com" }, { key: "acme.com" });
+    const p = pro(a, { full_name: "Lan", email: "lan@acme.com" }, { key: "lan@acme.com" });
+    const q = pro(a, { full_name: "Lan", email: "lan.old@acme.com" }, { key: "lan.old@acme.com" });
+    const c = pro(a, { full_name: "Minh", email: "minh@acme.com" }, { key: "minh@acme.com" });
+    const s0 = snap({ accounts: [a], prospects: [p, q, c], prospectAliases: [{ kind: "email", value: "lan.old@acme.com", prospectId: c.id }] });
+    const r = runEngine({ snapshot: s0, sourceLabel: "S", merges: [{ entity: "prospect", keepId: p.id, dropId: q.id, reviewId: null }] });
+    expect(r.db.prospectAliasesOf(r.db.prospects[0]!)).toEqual([]);
+    expect(r.changeSet.aliases.prospect).toEqual([]);
+  });
+});
+
 describe("locked_fields (PLAN §3.4)", () => {
   it("import keeps a locked field, even empty, and records a conflict", () => {
     const a = acc({ company: "Acme", website: "acme.com", city: null, industry: "Software" }, { key: "acme.com", lockedFields: ["city", "industry"] });

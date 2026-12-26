@@ -92,7 +92,7 @@ def dec(e):
 
 
 CONSTANTS = ('STATUS_RANK', 'FREE_MAIL', 'COUNTRY_MAP', 'TLD', 'AU_CITIES', 'REGION', 'IND_RULES', 'SEG_IND', 'CC2',
-             'MULTI_SLD', 'LEGAL', 'ALIASES', 'ALIAS_IDX', 'LLM_HINTS')
+             'MULTI_SLD', 'LEGAL', 'ALIASES', 'ALIAS_IDX', 'LLM_HINTS', 'ACC_COLS', 'PRO_COLS', 'HIST_FIELDS_A', 'GENERIC')
 
 FUNCTIONS = {
     's': gm.s, 'todate': gm.todate, 'num': gm.num, 'strip_accents': gm.strip_accents,
@@ -104,7 +104,7 @@ FUNCTIONS = {
     'segment': gm.segment, 'norm_header': gm.norm_header, 'map_headers': gm.map_headers, 'guess_llm': gm.guess_llm,
     'map_status': gm.map_status, 'read_table_rows': gm.read_table_rows,
     'sequence_ratio': lambda a, b: difflib.SequenceMatcher(None, a, b).ratio(),
-    'const': lambda name: getattr(gm, name) if name in CONSTANTS else None,
+    'const': lambda name: (gm.DB.GENERIC if name == 'GENERIC' else getattr(gm, name)) if name in CONSTANTS else None,
     # Probes of the Python builtins the port re-implements (str.title, str.lower, \W, \d + int, splitlines).
     'py_title': lambda t: t.title(),
     'py_lower': lambda t: t.lower(),

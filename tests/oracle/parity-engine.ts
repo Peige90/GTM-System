@@ -25,8 +25,9 @@ import { generateDataset } from "../../scripts/lib/synthetic/dataset";
 import { syntheticWorkbookBuffer } from "../../scripts/lib/synthetic/workbook";
 import { PY_ALIASES, aliasIndex, mapHeaders } from "../../src/domain/aliases";
 import { ChangeSet } from "../../src/domain/changeset";
-import { ACCOUNT_FIELD_OF, PROSPECT_FIELD_OF } from "../../src/domain/engine/db";
+import { ACCOUNT_FIELD_OF, type MergeDb, PROSPECT_FIELD_OF } from "../../src/domain/engine/db";
 import { type EngineTable, pyInboxLabel, runEngine } from "../../src/domain/engine/index";
+import { todate } from "../../src/domain/normalize";
 import { type ReaderCell, readTableRows } from "../../src/domain/reader";
 import { TEXT_MAX } from "../../src/domain/timeline";
 import { compareChangeSets } from "./engine/compare-changeset";
@@ -231,7 +232,9 @@ async function main(): Promise<number> {
       // D12: the app maps Last touch; the run differs from the PY-mapped one only in Notes and Last touch
       if (appTables && tables && appTables.some((t, k) => [...t.mapping.values()].length !== [...tables![k]!.mapping.values()].length)) {
         const app = runEngine({ snapshot: built.snapshot, sourceLabel, tables: appTables, merges: built.merges });
-        const r = checkD12(ts.db, app.db);
+        const fileDates = new Set<string>();
+        for (const tb of appTables) for (const [ci, f] of tb.mapping) if (f === "last_touch") for (const r of tb.body) { const d = todate(r[ci] ?? null); if (d) fileDates.add(d); }
+        const r = checkD12(ts.db, app.db, fileDates);
         devTotal.D12 += r.records;
         for (const m of r.mismatches) all.push({ run: run.name, m });
       }
@@ -319,8 +322,8 @@ function runOracleAllowFail(args: string[]): { file: string; errors: string[] }[
   }
 }
 
-/** D12 proof: the app-mapped run equals the PY-mapped run except Notes (no "Last touch: …" text) and Last touch (max rule). */
-function checkD12(pyMapped: import("../../src/domain/engine/db").MergeDb, appMapped: import("../../src/domain/engine/db").MergeDb): { records: number; mismatches: Mismatch[] } {
+/** D12 proof: the app-mapped run equals the PY-mapped run except Notes (no "Last touch: …" text) and Last touch, which only moves up to a date of the file (max rule, never an overwrite). */
+function checkD12(pyMapped: MergeDb, appMapped: MergeDb, fileDates: ReadonlySet<string>): { records: number; mismatches: Mismatch[] } {
   const mm: Mismatch[] = [];
   let records = 0;
   const strip = (t: string | null) =>
@@ -335,7 +338,12 @@ function checkD12(pyMapped: import("../../src/domain/engine/db").MergeDb, appMap
       const x = a.f[col] ?? "";
       const y = b.f[col] ?? "";
       if (x === y) continue;
-      if (col === "Last touch") touched = true;
+      if (col === "Last touch") {
+        const before = todate(x || null);
+        const after = todate(y || null);
+        if (after && fileDates.has(after) && (!before || after > before)) touched = true;
+        else mm.push({ cls: `d12.${kind}_last_touch_not_max`, ordinal: null, isNew: false, py: x, ts: y });
+      }
       else if (col === "Notes" && strip(x) === strip(y)) touched = true;
       else mm.push({ cls: `d12.${kind}_other_field`, ordinal: null, isNew: false, py: x, ts: y });
     }

@@ -2,7 +2,7 @@
 // ChangeSet contract. Deviations D1-D8, D11, D12, D16 are in engine-deviations.test.ts.
 import { describe, expect, it } from "vitest";
 import { ChangeSet } from "@/domain/changeset";
-import { GENERIC, MergeDb } from "@/domain/engine/db";
+import { GENERIC, MergeDb, addListText } from "@/domain/engine/db";
 import { checkInvariants, editFields, finalize, ingestRecords, ingestTables, mergeRecords, pyInboxLabel, runEngine } from "@/domain/engine/index";
 import { fixedClock } from "@/domain/time";
 import { MAP, acc, pro, snap, table } from "../../support/engine-fixtures";
@@ -488,5 +488,41 @@ describe("Snapshot D5 order (write_workbook 1017-1019)", () => {
     const p2 = pro(b, { full_name: "Minh" }, { status: "Target" });
     const p3 = pro(b, { full_name: "an" }, { status: "Meeting" });
     expect([p1, p2, p3].sort(compareProspectsD5(order)).map((x) => x.fields.full_name)).toEqual(["an", "Minh", "Lan"]);
+  });
+});
+
+describe("review gaps (G2 Critic mutations)", () => {
+  it("GENERIC: a one-token generic prefix ('Global') is not suggested against 'Global Payments'", () => {
+    const g = acc({ company: "Global Payments", country: "Vietnam" }, { key: "globalpayments|vn" });
+    const r = run(snap({ accounts: [g] }), [{ Company: "Global", Country: "Vietnam" }]);
+    expect(r.changeSet.accounts.create).toHaveLength(1);
+    expect(r.changeSet.reviews.create).toEqual([]);
+  });
+  it("add_list is case-sensitive: 'Owner A' and 'owner a' are both kept", () => {
+    expect(addListText("Owner A", "owner a")).toBe("Owner A; owner a");
+    expect(addListText("Owner A; owner a", "Owner A")).toBeNull();
+  });
+  it("finalize keeps a country country_norm maps to '' ('TBD', PY 808 `or a['Country']`) and a locked raw country", () => {
+    const tbd = acc({ company: "T", website: "t.com", country: "TBD" }, { key: "t.com" });
+    const raw = acc({ company: "R", website: "r.com", country: "viet nam" }, { key: "r.com", lockedFields: ["country"] });
+    const r = runEngine({ snapshot: snap({ accounts: [tbd, raw] }), sourceLabel: "S" });
+    const [x, y] = [...r.db.accounts.values()];
+    expect(x!.f.Country).toBe("TBD");
+    expect(y!.f.Country).toBe("viet nam");
+  });
+  it("a touched account gets its Region recomputed from Country (Vietnam + ANZ → SEA)", () => {
+    const a = acc({ company: "Acme", website: "acme.com", country: "Vietnam", region: "ANZ" }, { key: "acme.com" });
+    const r = run(snap({ accounts: [a] }), [{ Company: "Acme", Website: "acme.com" }]);
+    expect(r.changeSet.accounts.update[0]!.set.region).toBe("SEA");
+    const untouched = runEngine({ snapshot: snap({ accounts: [a] }), sourceLabel: "S" });
+    expect(untouched.changeSet.accounts.update[0]?.set.region).toBeUndefined();
+  });
+  it("Notes dedup is a substring test: '[S] Met at expo 2026' swallows '[S] Met at expo' (add_note 592, merge 724)", () => {
+    const a = acc({ company: "Acme", website: "acme.com", notes: "[S] Met at expo 2026" }, { key: "acme.com" });
+    const r = runEngine({ snapshot: snap({ accounts: [a] }), sourceLabel: "S", tables: [table(MAP, ["Company", "Website", "Notes"], [["Acme", "acme.com", "Met at expo"]])] });
+    expect(r.db.accounts.values().next().value!.f.Notes).toBe("[S] Met at expo 2026");
+    const b = acc({ company: "Acme Two", website: null, notes: "[S] Met at expo" }, { key: "acmetwo|?" });
+    const m = runEngine({ snapshot: snap({ accounts: [a, b] }), sourceLabel: "S", merges: [{ entity: "account", keepId: a.id, dropId: b.id, reviewId: null }] });
+    expect(m.db.accounts.values().next().value!.f.Notes).toBe('[S] Met at expo 2026\n[Gộp] Bạn chọn gộp ở sheet Cần kiểm tra: đã gộp "Acme Two" (key cũ acmetwo|?) vào account này.');
   });
 });
