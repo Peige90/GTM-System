@@ -33,6 +33,8 @@ export const ERROR_CODES = {
   LAST_ADMIN: "LAST_ADMIN",
   /** Source workbook / PY file SHA-256 differs from the pinned value (PLAN §1). */
   SOURCE_MISMATCH: "SOURCE_MISMATCH",
+  /** Production import before migrate-excel (with its G-PII check) has run there (build plan §3.4, G3). */
+  PII_GATE: "PII_GATE",
   /** A destructive script refused to run on this environment label (M2.1). */
   ENVIRONMENT_REFUSED: "ENVIRONMENT_REFUSED",
 } as const;

@@ -9,8 +9,14 @@ import path from "node:path";
 export const INTEGRATION_SCOPES = ["production-only", "all-envs-accepted"] as const;
 export type IntegrationScope = (typeof INTEGRATION_SCOPES)[number];
 
+/** G-PII (build plan §3.4): what the user typed before customer data goes to production. */
+export const G_PII_CHOICES = ["RESET-DONE", "SCOPED", "ACCEPT-RISK"] as const;
+export type GPiiChoice = (typeof G_PII_CHOICES)[number];
+
 export type Decisions = {
   integrationScope?: { value: IntegrationScope; decidedAt: string };
+  /** Key `g-pii` in the file. */
+  gPii?: { value: GPiiChoice; decidedAt: string };
 };
 
 function defaultDir(): string {
@@ -44,7 +50,11 @@ export function readDecisions(file: string = decisionsPath()): Decisions {
     if (scope !== undefined && (!INTEGRATION_SCOPES.includes(scope.value) || typeof scope.decidedAt !== "string")) {
       throw new Error(`${file}: integrationScope is invalid. Record it again with pnpm setup:decide.`);
     }
-    return scope ? { integrationScope: scope } : {};
+    const gPii = (data as Record<string, Decisions["gPii"]> | null)?.["g-pii"];
+    if (gPii !== undefined && (!G_PII_CHOICES.includes(gPii.value) || typeof gPii.decidedAt !== "string")) {
+      throw new Error(`${file}: g-pii is invalid. Record it again with pnpm setup:decide g-pii.`);
+    }
+    return { ...(scope ? { integrationScope: scope } : {}), ...(gPii ? { gPii } : {}) };
   } finally {
     closeSync(fd);
   }
@@ -54,15 +64,25 @@ export function recordIntegrationScope(value: string, file: string = decisionsPa
   if (!(INTEGRATION_SCOPES as readonly string[]).includes(value)) {
     throw new Error(`integration-scope must be one of: ${INTEGRATION_SCOPES.join(", ")}.`);
   }
-  const next: Decisions = { ...readDecisions(file), integrationScope: { value: value as IntegrationScope, decidedAt: now.toISOString() } };
+  return writeDecisions({ ...readDecisions(file), integrationScope: { value: value as IntegrationScope, decidedAt: now.toISOString() } }, file);
+}
+
+/** G-PII (build plan §3.4): records the user's choice under the key `g-pii`. */
+export function recordGPii(value: string, file: string = decisionsPath(), now = new Date()): Decisions {
+  if (!(G_PII_CHOICES as readonly string[]).includes(value)) throw new Error(`g-pii must be one of: ${G_PII_CHOICES.join(", ")}.`);
+  return writeDecisions({ ...readDecisions(file), gPii: { value: value as GPiiChoice, decidedAt: now.toISOString() } }, file);
+}
+
+function writeDecisions(next: Decisions, file: string): Decisions {
   const dir = path.dirname(file);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // ~/.config/gtm also holds prod.env: keep it private. (An overridden path's directory is left alone.)
   if (path.resolve(dir) === path.resolve(defaultDir())) chmodSync(dir, 0o700);
   // Random name + exclusive create: never follows or reuses a file someone planted at the temp path.
   const tmp = path.join(dir, `.decisions-${randomBytes(8).toString("hex")}.tmp`);
+  const out = { ...(next.integrationScope ? { integrationScope: next.integrationScope } : {}), ...(next.gPii ? { "g-pii": next.gPii } : {}) };
   try {
-    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    writeFileSync(tmp, JSON.stringify(out, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     chmodSync(tmp, 0o600);
     renameSync(tmp, file);
   } catch (err) {

@@ -10,6 +10,7 @@ import ExcelJS from "exceljs";
 import { type AliasField, mapHeaders, normHeader } from "./aliases";
 import { DomainError } from "./errors";
 import { pyRegex, pySplitlines, s } from "./normalize";
+import { loadXlsx } from "./xlsx";
 
 /** A cell as PY's reader yields it: CSV gives text; openpyxl gives str/int/float/bool/datetime/None. */
 export type ReaderCell = string | number | boolean | Date | null;
@@ -242,9 +243,9 @@ function sheetGrid(ws: ExcelJS.Worksheet): ReaderCell[][] {
 }
 
 async function xlsxGrids(raw: Uint8Array): Promise<[string, ReaderCell[][]][]> {
-  const wb = new ExcelJS.Workbook();
+  let wb: ExcelJS.Workbook;
   try {
-    await wb.xlsx.load(raw as unknown as ArrayBuffer);
+    wb = await loadXlsx(raw);
   } catch {
     throw new DomainError("IMPORT_UNREADABLE", "The workbook could not be read.", { reason: "xlsx" });
   }

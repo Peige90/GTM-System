@@ -48,12 +48,28 @@ export type TableMapping = [number, string][];
 const encode = (c: ReaderCell): StoredCell => (c instanceof Date ? { d: c.toISOString() } : c);
 const decode = (c: StoredCell): Cell => (c !== null && typeof c === "object" ? new Date(c.d) : c);
 
+/** llm_source of the batch row migrate-excel writes (scripts/lib/migrate-excel-core.ts MIGRATE_MARKER). */
+const MIGRATE_MARKER = "migrate-excel";
+
+/**
+ * G-PII in the app (build plan §3.4 "đường import ghi vào production", G3 reading):
+ * the app cannot read the Mac's decisions, so a production database accepts an
+ * import only after migrate-excel — which enforces the G-PII decision and the
+ * check:db --pre-pii PASS — has loaded it. Local and test databases are not gated.
+ */
+async function assertImportAllowed(db: ServiceCtx["db"] | Tx): Promise<void> {
+  const { rows } = await db.execute<{ env: string | null; migrated: boolean }>(sql`
+    SELECT environment AS env, EXISTS (SELECT 1 FROM gtm.import_batches WHERE status = 'committed' AND llm_source = ${MIGRATE_MARKER}) AS migrated FROM gtm.app_meta WHERE id = 1`);
+  if (rows[0]?.env === "production" && !rows[0].migrated) throw new DomainError("PII_GATE", "Imports open after the data migration has run on production.");
+}
+
 export type StageResult = { batchId: string; mode: ImportMode; rows: number; tables: { sheet: string; headers: string[]; mapping: TableMapping }[] };
 
 export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: Uint8Array }): Promise<StageResult> {
   assertAdmin(ctx);
   const name = z.string().trim().min(1).max(255).parse(file.name.split(/[\\/]/).at(-1));
   if (file.bytes.byteLength > MAX_UPLOAD_BYTES) throw new DomainError("IMPORT_TOO_LARGE", "The file is larger than 4 MB.");
+  await assertImportAllowed(ctx.db);
   const now = nowOf(ctx);
   await expireStaleImportBatches(ctx.db, now);
   let tables;
@@ -220,6 +236,7 @@ export async function commit(ctx: ServiceCtx, batchId: string): Promise<CommitRe
   const id = z.uuid().parse(batchId);
   try {
     return await withWriteLock<CommitResult>(ctx, async (tx, current) => {
+      await assertImportAllowed(tx);
       const b = await loadBatch(tx, id, true);
       if (b.preview_data_version === null) throw new DomainError("BATCH_STATE", "Preview the import before committing it.");
       const snapshot = await loadSnapshot(tx);
@@ -251,7 +268,7 @@ export async function commit(ctx: ServiceCtx, batchId: string): Promise<CommitRe
     });
   } catch (e) {
     const code = isDomainError(e) ? e.code : "COMMIT_FAILED";
-    if (!(isDomainError(e) && (e.code === "BATCH_STATE" || e.code === "NOT_FOUND" || e.code === "FORBIDDEN"))) {
+    if (!(isDomainError(e) && (e.code === "BATCH_STATE" || e.code === "NOT_FOUND" || e.code === "FORBIDDEN" || e.code === "PII_GATE"))) {
       await ctx.db.execute(sql`UPDATE gtm.import_batches SET status = 'failed', error_code = ${code} WHERE id = ${id} AND status IN ('staged', 'failed')`);
     }
     log.error("import_commit_failed", e, { code });

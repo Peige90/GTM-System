@@ -159,6 +159,21 @@ describe("D9 app export (AC-12)", () => {
   });
 });
 
+describe("G-PII in the app", () => {
+  it("a production database refuses imports until migrate-excel has loaded it (PII_GATE); then they open", async () => {
+    try {
+      await owner.query("UPDATE gtm.app_meta SET environment = 'production'");
+      expect(isDomainError(await stageUpload(admin, { name: "p.csv", bytes: csv("Company\nA\n") }).catch((e: unknown) => e), "PII_GATE")).toBe(true);
+      await owner.query("INSERT INTO gtm.import_batches (status, llm_source, source_label) VALUES ('committed', 'migrate-excel', 'Migration')");
+      const s = await stageUpload(admin, { name: "p.csv", bytes: csv("Company\nA\n") });
+      await preview(admin, s.batchId);
+      expect((await commit(admin, s.batchId)).kind).toBe("committed");
+    } finally {
+      await owner.query("UPDATE gtm.app_meta SET environment = 'test'");
+    }
+  });
+});
+
 describe("limits and failures", () => {
   it("too large, too many rows, no header, unknown mapping field; a commit that fails marks the batch failed with a code", async () => {
     const big = new Uint8Array(MAX_UPLOAD_BYTES + 1);
