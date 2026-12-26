@@ -19,6 +19,9 @@ export const TEXT_MAX = 100_000;
 export const FieldValue = z.union([z.string().max(TEXT_MAX), z.array(z.string().max(2_000)).max(500), z.null()]);
 export type FieldValue = z.infer<typeof FieldValue>;
 const fieldId = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/);
+/** Links of notes and research: http(s) only (no javascript:, data:, file: …; G3 security review). */
+export const HttpUrl = z.url({ protocol: /^https?$/ }).max(2_000);
+const contentHash = z.string().regex(/^[0-9a-f]{64}$/);
 const shortText = z.string().min(1).max(500);
 
 /** Payload schema of every event type. Payloads never carry actor, source or time: those are columns. */
@@ -75,7 +78,7 @@ export const TIMELINE_PAYLOADS = {
     reviewId: z.uuid().nullable(),
   }),
   /** Manual note (markdown). Editable and soft-deletable by admins (PLAN M3b notes). */
-  note: z.strictObject({ title: z.string().max(300).nullable(), body: z.string().min(1).max(TEXT_MAX), link: z.url().max(2_000).nullable() }),
+  note: z.strictObject({ title: z.string().max(300).nullable(), body: z.string().min(1).max(TEXT_MAX), link: HttpUrl.nullable() }),
   /**
    * Research entry (D15). From import: one per row with research content,
    * `origin = import`, `parts` holds the mapped Why now / Signal, Outreach angle
@@ -86,7 +89,7 @@ export const TIMELINE_PAYLOADS = {
     origin: z.enum(["import", "manual", "ai"]),
     title: z.string().max(300).nullable(),
     body: z.string().min(1).max(TEXT_MAX),
-    link: z.url().max(2_000).nullable(),
+    link: HttpUrl.nullable(),
     parts: z
       .strictObject({
         why_now_signal: z.string().max(TEXT_MAX).nullable(),
@@ -104,6 +107,13 @@ export const TIMELINE_PAYLOADS = {
   }),
   /** unlockField (PLAN M3b). Locking is recorded on the change event (`locked: true`). */
   field_unlocked: z.strictObject({ entity, field: fieldId }),
+  /**
+   * A person's note / research entry was edited or soft-deleted (services/notes,
+   * G3 security review): which entry, and the content hash it had before — the
+   * entry itself keeps the text, the event carries none.
+   */
+  note_edited: z.strictObject({ kind: z.enum(["note", "research"]), entryId: z.uuid(), previousContentHash: contentHash }),
+  note_deleted: z.strictObject({ kind: z.enum(["note", "research"]), entryId: z.uuid(), previousContentHash: contentHash }),
 } as const;
 
 export type EventType = keyof typeof TIMELINE_PAYLOADS;
@@ -240,6 +250,8 @@ export const events = {
     makeEvent("next_action_set", ctx, t, { entity: entityOfTarget(t), ...p }),
   fieldUnlocked: (ctx: EventContext, t: EventTarget, p: { field: string }) =>
     makeEvent("field_unlocked", ctx, t, { entity: entityOfTarget(t), ...p }),
+  noteEdited: (ctx: EventContext, t: EventTarget, p: EventPayload<"note_edited">) => makeEvent("note_edited", ctx, t, p),
+  noteDeleted: (ctx: EventContext, t: EventTarget, p: EventPayload<"note_deleted">) => makeEvent("note_deleted", ctx, t, p),
 };
 
 // ---- History lines (D1, migration) ----

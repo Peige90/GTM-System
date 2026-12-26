@@ -71,6 +71,8 @@ const EVENT_SCHEMAS = [
   eventOf("research"),
   eventOf("next_action_set"),
   eventOf("field_unlocked"),
+  eventOf("note_edited"),
+  eventOf("note_deleted"),
 ] as const;
 if (EVENT_SCHEMAS.map((s) => s.shape.type.value).join() !== EVENT_TYPES.join()) throw new Error("ChangeSetEvent must list every timeline event type, in EVENT_TYPES order");
 export const ChangeSetEvent = z.discriminatedUnion("type", EVENT_SCHEMAS);

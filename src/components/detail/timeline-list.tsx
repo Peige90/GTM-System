@@ -26,6 +26,8 @@ export const EVENT_LABEL: Record<string, string> = {
   research: "Research",
   next_action_set: "Next action",
   field_unlocked: "Field unlocked",
+  note_edited: "Note edited",
+  note_deleted: "Note deleted",
 };
 
 const FIELD_LABEL = new Map<string, string>([...PROSPECT_FIELDS, ...ACCOUNT_FIELDS].map((f) => [f.id, f.excel]));
@@ -70,6 +72,10 @@ function Body({ e }: { e: TimelineItem }) {
     }
     case "field_unlocked":
       return <p>{fieldName(p.field)} can be filled by imports again.</p>;
+    case "note_edited":
+      return <p>{p.kind === "research" ? "A research entry" : "A note"} was edited.</p>;
+    case "note_deleted":
+      return <p>{p.kind === "research" ? "A research entry" : "A note"} was deleted.</p>;
     case "note":
     case "research":
       return (

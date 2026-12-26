@@ -50,6 +50,13 @@
       "when": 1797773147767,
       "tag": "0006_timeline_prospect_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798291919881,
+      "tag": "0007_note_trail_events",
+      "breakpoints": true
     }
   ]
 }

@@ -208,6 +208,18 @@ describe("notes", () => {
     expect(await one(owner, "SELECT payload->>'body' AS body, content_hash IS NOT NULL AS h FROM gtm.timeline_events WHERE id = $1", [id])).toEqual({ body: "Raised a bigger round", h: true });
     await notes.deleteEntry(admin, id);
     expect((await one(owner, "SELECT deleted_at IS NOT NULL AS d FROM gtm.timeline_events WHERE id = $1", [id]))!.d).toBe(true);
+    // The trail: one note_edited and one note_deleted, with the entry id and the previous content hash only.
+    const trail = await all<{ type: string; payload: Record<string, unknown>; account_id: string }>(owner, "SELECT type, payload, account_id FROM gtm.timeline_events WHERE type IN ('note_edited', 'note_deleted') ORDER BY type DESC");
+    expect(trail.map((x) => x.type)).toEqual(["note_edited", "note_deleted"]);
+    expect(Object.keys(trail[0]!.payload).sort()).toEqual(["entryId", "kind", "previousContentHash"]);
+    expect(trail[0]!.payload).toMatchObject({ kind: "research", entryId: id });
+    expect(trail[1]!.payload.previousContentHash).not.toBe(trail[0]!.payload.previousContentHash);
+    // Links are http(s) only.
+    for (const link of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd"]) {
+      await expect(notes.createEntry(admin, { kind: "note", accountId: a, body: "x", link })).rejects.toThrow();
+    }
+    const ok = await notes.createEntry(admin, { kind: "note", accountId: a, body: "x", link: "https://example.test/a" });
+    await expect(notes.updateEntry(admin, ok.id, { link: "javascript:alert(1)" })).rejects.toThrow();
     await owner.query("INSERT INTO gtm.timeline_events (account_id, type, payload, source_label, actor) VALUES ($1, 'note', '{\"title\":null,\"body\":\"m\",\"link\":null}', 'Migration', 'migration')", [a]);
     const mig = (await one<{ id: string }>(owner, "SELECT id FROM gtm.timeline_events WHERE actor = 'migration'"))!.id;
     expect(await forbidden(notes.updateEntry(admin, mig, { body: "x" }))).toBe(true);

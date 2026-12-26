@@ -33,6 +33,8 @@ describe("timeline registry", () => {
         "research",
         "next_action_set",
         "field_unlocked",
+        "note_edited",
+        "note_deleted",
       ].sort(),
     );
   });
