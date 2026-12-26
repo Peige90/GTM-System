@@ -22,12 +22,16 @@ export const PAGES = {
 /** Server Actions, by `<module>#<export>` under src/server/actions. Sign-in, sign-up and sign-out post to /api/auth/* from the browser so the IP rate limit applies. */
 export const ACTIONS = {
   "account#changePasswordAction": "user:password-change",
+  // G3: import actions with their service (the page is G4).
+  "import#previewAction": "admin",
+  "import#commitAction": "admin",
 } as const satisfies Record<string, Access>;
 
 /** Route handlers under src/app/api. */
 export const ROUTES = {
   "/api/auth/[...all]": "public",
   "/api/cron/daily": "cron",
+  "/api/import/upload": "admin",
 } as const satisfies Record<string, Access>;
 
 /**
@@ -46,7 +50,6 @@ export const PLANNED = {
     "/export": "admin",
   },
   routes: {
-    "/api/import/upload": "admin",
     "/api/export": "admin",
   },
   actions: {
@@ -68,8 +71,6 @@ export const PLANNED = {
     "notes#updateEntryAction": "admin",
     "notes#deleteEntryAction": "admin",
     "review#decideAction": "admin",
-    "import#previewAction": "admin",
-    "import#commitAction": "admin",
     "campaigns#createCampaignAction": "admin",
     "campaigns#setDatesAction": "admin",
     "goals#setTargetAction": "admin",

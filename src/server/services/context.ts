@@ -75,20 +75,29 @@ export async function readDataVersion(db: DbOrTx): Promise<number> {
   return Number(rows[0]!.v);
 }
 
+/** Returned by a write-lock body that turned out to write nothing: the transaction commits without raising data_version. */
+export class NoWrite<T> {
+  constructor(readonly value: T) {}
+}
+
 /**
- * One business write: a READ COMMITTED transaction holding the write lock, with
- * data_version + 1. `fn` receives the transaction and the new data_version. A
+ * One business write: a READ COMMITTED transaction holding the write lock. The
+ * body gets the transaction and the current data_version (read under the lock);
+ * when it returns, data_version is raised by one in the same transaction, unless
+ * it returned `NoWrite` (nothing written: step 1 of D13, an unchanged value). A
  * deferred key collision at COMMIT (23505 on account_key / prospect_key) becomes
  * DUPLICATE_KEY; every other error propagates unchanged (and rolls back).
  */
-export async function withWriteLock<T>(ctx: ServiceCtx, fn: (tx: Tx, dataVersion: number) => Promise<T>): Promise<T> {
+export async function withWriteLock<T>(ctx: ServiceCtx, fn: (tx: Tx, dataVersion: number) => Promise<T | NoWrite<T>>): Promise<T> {
   assertAdmin(ctx);
   try {
     return await ctx.db.transaction(
       async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${GTM_WRITE_LOCK})`);
-        const { rows } = await tx.execute<{ v: string }>(sql`UPDATE gtm.app_meta SET data_version = data_version + 1 WHERE id = 1 RETURNING data_version::text AS v`);
-        return fn(tx, Number(rows[0]!.v));
+        const out = await fn(tx, await readDataVersion(tx));
+        if (out instanceof NoWrite) return out.value;
+        await tx.execute(sql`UPDATE gtm.app_meta SET data_version = data_version + 1 WHERE id = 1`);
+        return out;
       },
       { isolationLevel: "read committed" },
     );

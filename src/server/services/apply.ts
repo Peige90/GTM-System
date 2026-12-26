@@ -284,32 +284,30 @@ export async function applyChangeSet(tx: Tx, input: ChangeSet, ctx: ApplyContext
     if (cs.tags.ensure.length) await tx.execute(sql`INSERT INTO gtm.campaign_tags (name) SELECT unnest(${textArray(cs.tags.ensure)}) ON CONFLICT (name) DO NOTHING`);
     const tags = await tx.execute<{ id: string; name: string }>(sql`SELECT id, name FROM gtm.campaign_tags WHERE name = ANY(${textArray(names)})`);
     const tagId = new Map(tags.rows.map((t) => [t.name, t.id]));
+    const tagName = new Map(tags.rows.map((t) => [t.id, t.name]));
+    for (const t of cs.tags.add) if (!tagId.has(t.tagName)) throw new Error("tag to add does not exist");
     const prospectAccount = await accountsOfProspects(tx, cs.tags.add.concat(cs.tags.remove).filter((t) => t.entity === "prospect").map((t) => prospectId(t.ref)));
-    for (const t of cs.tags.add) {
-      const id = tagId.get(t.tagName);
-      if (!id) throw new Error("tag to add does not exist");
-      const recId = t.entity === "account" ? accountId(t.ref) : prospectId(t.ref);
-      const res =
-        t.entity === "account"
-          ? await tx.execute(sql`INSERT INTO gtm.account_tags (account_id, tag_id) VALUES (${recId}, ${id}) ON CONFLICT DO NOTHING`)
-          : await tx.execute(sql`INSERT INTO gtm.prospect_tags (prospect_id, tag_id) VALUES (${recId}, ${id}) ON CONFLICT DO NOTHING`);
-      if (!res.rowCount) continue;
-      counts.tagsAdded++;
-      const target = t.entity === "account" ? { accountId: recId } : { accountId: prospectAccount.get(recId)!, prospectId: recId };
-      eventRows.push(E.tagAdded(evCtx, target, { tagId: id, tagName: t.tagName }));
-    }
-    for (const t of cs.tags.remove) {
-      const id = tagId.get(t.tagName);
-      if (!id) continue;
-      const recId = t.entity === "account" ? accountId(t.ref) : prospectId(t.ref);
-      const res =
-        t.entity === "account"
-          ? await tx.execute(sql`DELETE FROM gtm.account_tags WHERE account_id = ${recId} AND tag_id = ${id}`)
-          : await tx.execute(sql`DELETE FROM gtm.prospect_tags WHERE prospect_id = ${recId} AND tag_id = ${id}`);
-      if (!res.rowCount) continue;
-      counts.tagsRemoved++;
-      const target = t.entity === "account" ? { accountId: recId } : { accountId: prospectAccount.get(recId)!, prospectId: recId };
-      eventRows.push(E.tagRemoved(evCtx, target, { tagId: id, tagName: t.tagName }));
+    for (const entity of ["account", "prospect"] as const) {
+      const table = sql.raw(entity === "account" ? "gtm.account_tags" : "gtm.prospect_tags");
+      const col = sql.raw(entity === "account" ? "account_id" : "prospect_id");
+      const ref = (r: string) => (entity === "account" ? accountId(r) : prospectId(r));
+      const target = (rec: string) => (entity === "account" ? { accountId: rec } : { accountId: prospectAccount.get(rec)!, prospectId: rec });
+      const add = cs.tags.add.filter((t) => t.entity === entity).map((t) => ({ r: ref(t.ref), t: tagId.get(t.tagName)! }));
+      for (const part of chunked(add)) {
+        const res = await tx.execute<{ r: string; t: string }>(sql`
+          INSERT INTO ${table} (${col}, tag_id) SELECT DISTINCT u.r, u.t FROM jsonb_to_recordset(${jsonParam(part)}) AS u(r uuid, t uuid)
+          ON CONFLICT DO NOTHING RETURNING ${col} AS r, tag_id AS t`);
+        counts.tagsAdded += res.rows.length;
+        for (const x of res.rows) eventRows.push(E.tagAdded(evCtx, target(x.r), { tagId: x.t, tagName: tagName.get(x.t)! }));
+      }
+      const rm = cs.tags.remove.filter((t) => t.entity === entity && tagId.has(t.tagName)).map((t) => ({ r: ref(t.ref), t: tagId.get(t.tagName)! }));
+      for (const part of chunked(rm)) {
+        const res = await tx.execute<{ r: string; t: string }>(sql`
+          DELETE FROM ${table} l USING jsonb_to_recordset(${jsonParam(part)}) AS u(r uuid, t uuid)
+          WHERE l.${col} = u.r AND l.tag_id = u.t RETURNING l.${col} AS r, l.tag_id AS t`);
+        counts.tagsRemoved += res.rows.length;
+        for (const x of res.rows) eventRows.push(E.tagRemoved(evCtx, target(x.r), { tagId: x.t, tagName: tagName.get(x.t)! }));
+      }
     }
   }
 
@@ -328,9 +326,11 @@ function eventRow(e: ChangeSetEvent, ctx: EventContext, accountId: (r: string) =
   return makeEvent(e.type, ctx, target, e.payload as never);
 }
 
-export async function insertEvents(tx: Tx, rows: readonly TimelineEventInput[]): Promise<void> {
+/** Inserts timeline rows in order; returns their ids in the same order. */
+export async function insertEvents(tx: Tx, rows: readonly TimelineEventInput[]): Promise<string[]> {
+  const ids: string[] = [];
   for (const part of chunked(rows, 500)) {
-    await tx.insert(schema.timelineEvents).values(
+    const out = await tx.insert(schema.timelineEvents).values(
       part.map((e) => ({
         accountId: e.accountId,
         prospectId: e.prospectId,
@@ -342,8 +342,10 @@ export async function insertEvents(tx: Tx, rows: readonly TimelineEventInput[]):
         contentHash: e.contentHash ?? null,
         ...(e.createdAt ? { createdAt: e.createdAt } : {}),
       })),
-    );
+    ).returning({ id: schema.timelineEvents.id });
+    ids.push(...out.map((r) => r.id));
   }
+  return ids;
 }
 
 async function accountsOfProspects(tx: Tx, ids: readonly string[]): Promise<Map<string, string>> {

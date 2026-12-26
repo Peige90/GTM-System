@@ -1,0 +1,8 @@
+// Function duration of the import path (G3, build plan §4 perf). Vercel Hobby
+// with Fluid compute: default and maximum 300 s per function (docs
+// vercel.com/docs/functions/configuring-functions/duration, updated 2026-12-16).
+// Next.js needs a literal `export const maxDuration` in the route / page file;
+// tests/unit/import-limits.test.ts checks that every import entry point exports
+// this value. The engine must stay under half of it (perf test).
+export const IMPORT_MAX_DURATION_S = 300;
+export const IMPORT_ENGINE_BUDGET_MS = (IMPORT_MAX_DURATION_S * 1000) / 2;
