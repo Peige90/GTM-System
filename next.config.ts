@@ -15,6 +15,9 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // exceljs (import upload) is required from node_modules at run time, not bundled: its
+  // unzipper dependency has an optional `require('@aws-sdk/client-s3')` the bundler cannot resolve.
+  serverExternalPackages: ["exceljs"],
   cacheComponents: true,
   partialPrefetching: true,
   async headers() {
