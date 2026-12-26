@@ -10,21 +10,31 @@
 import { TEXT_MAX } from "./timeline";
 import { z } from "zod";
 import { ACCOUNT_FIELD_IDS, PROSPECT_FIELD_IDS } from "./fields";
-import { TIMELINE_PAYLOADS, EVENT_TYPES, type EventType } from "./timeline";
+import { TIMELINE_PAYLOADS, EVENT_TYPES, type EventPayload, type EventType } from "./timeline";
 import { ENTITY_KINDS } from "./vocab";
 
 /*
  * What applyChangeSet (M3b, gate G3) DERIVES from `merges[]` — there are no
- * separate review/alias/move operations in a ChangeSet, so G3 must not invent them.
+ * separate review/move operations in a ChangeSet, so G3 must not invent them.
  * For each merge "drop B into keep A", in one transaction, before B is deleted:
  *  - pending merge_reviews that point at B become `superseded`;
  *  - "No" decisions of B move to A; self-pairs (A, A) and pairs A already has are dropped (ON CONFLICT DO NOTHING);
- *  - key(B) and every alias of B become aliases of A (prospects: B's LinkedIn/email when they differ, D16);
- *    an alias already owned by another record C stays with C and yields a review A–C (PLAN §3.3);
+ *  - B's EXISTING alias rows (account_aliases; prospect_aliases) are re-pointed to A — nothing else.
+ *    applyChangeSet never derives an alias itself, in particular never key(B): every NEW alias is listed
+ *    in `aliases` by the engine — PY adds account_key(B) recomputed at merge time and B's Key phụ, skipping
+ *    anything equal to key(A) (PY 743-745; with an auto-merge on key collision that is nothing), and
+ *    B's LinkedIn/email when they differ from A's (D16). An alias already owned by another record C stays
+ *    with C and yields a review A–C (PLAN §3.3);
  *  - prospects, deals, tags and timeline events of B move to A; a research entry duplicated on A
  *    (same account, prospect, content hash) gets `superseded_by` the older one and its research_sources move (D15);
  *  - locked_fields(A) := locked_fields(A) ∪ locked_fields(B) (PLAN §3.4).
  * RESTRICT foreign keys make a forgotten move fail loudly at B's delete.
+ *
+ * Rows: `rowRefs[].row` and `skippedRows[].row` count the body rows of every table
+ * given to the engine, 0-based, in input order (table by table; header rows not
+ * counted). `ingestTables(tables, ctx)` in src/domain/engine is the seam services
+ * call (one file = its tables in reader order); `ingestRecords` is the one-table
+ * form for header-keyed rows (MCP).
  */
 export const CHANGESET_VERSION = 1;
 
@@ -45,17 +55,26 @@ const lockedFields = z.array(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)).max(100
 
 const key = z.string().min(1).max(1_000);
 
-export const ChangeSetEvent = z.discriminatedUnion(
-  "type",
-  EVENT_TYPES.map((t) =>
-    z.strictObject({
-      type: z.literal(t),
-      accountRef: AccountRef,
-      prospectRef: ProspectRef.nullable(),
-      payload: TIMELINE_PAYLOADS[t],
-    }),
-  ) as unknown as [z.ZodObject<{ type: z.ZodLiteral<EventType> }>, ...z.ZodObject<{ type: z.ZodLiteral<EventType> }>[]],
-);
+const eventOf = <T extends EventType>(type: T) =>
+  z.strictObject({ type: z.literal(type), accountRef: AccountRef, prospectRef: ProspectRef.nullable(), payload: TIMELINE_PAYLOADS[type] });
+/** Listed one by one (not mapped over EVENT_TYPES) so z.infer keeps each payload type; the order is EVENT_TYPES'. */
+const EVENT_SCHEMAS = [
+  eventOf("created"),
+  eventOf("status_changed"),
+  eventOf("outcome_changed"),
+  eventOf("field_changed"),
+  eventOf("field_conflict"),
+  eventOf("tag_added"),
+  eventOf("tag_removed"),
+  eventOf("merged"),
+  eventOf("note"),
+  eventOf("research"),
+  eventOf("next_action_set"),
+  eventOf("field_unlocked"),
+] as const;
+if (EVENT_SCHEMAS.map((s) => s.shape.type.value).join() !== EVENT_TYPES.join()) throw new Error("ChangeSetEvent must list every timeline event type, in EVENT_TYPES order");
+export const ChangeSetEvent = z.discriminatedUnion("type", EVENT_SCHEMAS);
+export type ChangeSetEvent = z.infer<typeof ChangeSetEvent>;
 
 export const ChangeSet = z.strictObject({
   version: z.literal(CHANGESET_VERSION),
@@ -131,7 +150,7 @@ export const ChangeSet = z.strictObject({
   /**
    * One entry per input row that was ingested: the account (and prospect)
    * it matched or created, resolved after finalize (a merged record points at
-   * the record kept). `row` is the index in the rows given to ingestRecords.
+   * the record kept). `row`: 0-based count of body rows across all tables, in input order.
    */
   rowRefs: z.array(z.strictObject({ row: z.int().nonnegative(), accountRef: AccountRef, prospectRef: ProspectRef.nullable() })),
   /** Rows not ingested, with a reason code and no data value (D14). */
@@ -150,6 +169,23 @@ export const ChangeSet = z.strictObject({
 });
 
 export type ChangeSet = z.infer<typeof ChangeSet>;
+
+type EventRefs = { accountRef: string; prospectRef: string | null };
+const entityOfRefs = (r: EventRefs) => (r.prospectRef ? "prospect" : "account") as "account" | "prospect";
+
+/**
+ * ChangeSet event builders, shaped like timeline.ts `events` (entity derived from the
+ * target). Those build database rows (uuid targets, actor, source) and cannot take the
+ * temp refs of a ChangeSet; payloads are checked by ChangeSet.parse.
+ */
+export const changeSetEvents = {
+  created: (r: EventRefs, p: Omit<EventPayload<"created">, "entity">): ChangeSetEvent => ({ type: "created", ...r, payload: { entity: entityOfRefs(r), ...p } }),
+  statusChanged: (r: EventRefs, p: Omit<EventPayload<"status_changed">, "entity">): ChangeSetEvent => ({ type: "status_changed", ...r, payload: { entity: entityOfRefs(r), ...p } }),
+  outcomeChanged: (r: EventRefs, p: Omit<EventPayload<"outcome_changed">, "entity">): ChangeSetEvent => ({ type: "outcome_changed", ...r, payload: { entity: entityOfRefs(r), ...p } }),
+  fieldChanged: (r: EventRefs, p: Omit<EventPayload<"field_changed">, "entity">): ChangeSetEvent => ({ type: "field_changed", ...r, payload: { entity: entityOfRefs(r), ...p } }),
+  fieldConflict: (r: EventRefs, p: { field: string; current: string; incoming: string; source: string }): ChangeSetEvent => ({ type: "field_conflict", ...r, payload: { entity: entityOfRefs(r), ...p } }),
+  merged: (r: EventRefs, p: Omit<EventPayload<"merged">, "entity">): ChangeSetEvent => ({ type: "merged", ...r, payload: { entity: entityOfRefs(r), ...p } }),
+};
 
 /** An empty ChangeSet (AC-12 expects re-importing an unchanged export to produce one). */
 export function emptyChangeSet(engine: ChangeSet["engine"] = "ts"): ChangeSet {

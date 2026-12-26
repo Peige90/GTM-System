@@ -181,7 +181,7 @@ const S = T.str;
 /** Hand-picked cases: PY edge behaviour that the fuzz may not reach. */
 function handCases(): Case[] {
   const out: Case[] = [];
-  for (const name of ["STATUS_RANK", "FREE_MAIL", "COUNTRY_MAP", "TLD", "AU_CITIES", "REGION", "IND_RULES", "SEG_IND", "CC2", "MULTI_SLD", "LEGAL", "ALIASES", "ALIAS_IDX", "LLM_HINTS"]) out.push(c("const", S(name)));
+  for (const name of ["STATUS_RANK", "FREE_MAIL", "COUNTRY_MAP", "TLD", "AU_CITIES", "REGION", "IND_RULES", "SEG_IND", "CC2", "MULTI_SLD", "LEGAL", "ALIASES", "ALIAS_IDX", "LLM_HINTS", "ACC_COLS", "PRO_COLS", "HIST_FIELDS_A", "GENERIC"]) out.push(c("const", S(name)));
   // s: empty-ish tokens, Python whitespace, numbers (D6 for integral floats), dates, bools.
   for (const v of ["", " ", "nan", "NaN", "NaT", "-", "—", "None", "n/a", "N/A", "na", "\u00a0", " x ", "\u3000x\u2003", "\ufeffx\ufeff", "\u200bx", "\u0085x\u001f", "\u180ex"]) out.push(c("s", S(v)));
   for (const v of [T.none, T.float(NaN), T.float(Infinity), T.float(-Infinity), T.int(5), T.int(-12), T.int(0), T.float(5.5), T.float(0.1), T.float(1e16), T.float(1.5e-7), T.float(123456789.125), T.float(1e-4), T.float(-0.0001), T.bool(true), T.bool(false), T.date("2024-02-29"), T.datetime("2024-03-01T23:59:59"), T.date("0999-01-01")]) out.push(c("s", v));

@@ -6,6 +6,8 @@ import { PY_ALIASES, LLM_HINTS, aliasIndex, guessLlm, mapHeaders, normHeader } f
 import { sequenceRatio } from "@/domain/fuzzy";
 import { LEGAL, MULTI_SLD, accountKey, dom, host, liKey, nameNorm, nameTokens, personNorm, prospectKey, rootDomain } from "@/domain/keys";
 import { type Cell, num, pyIntDigits, pyRegex, pySplitlines, pyTitle, s, stripAccents, todate } from "@/domain/normalize";
+import { GENERIC, HIST_FIELDS_A } from "@/domain/engine/db";
+import { ACC_COLS, PRO_COLS } from "@/domain/fields";
 import { readTableRows } from "@/domain/reader";
 import {
   AU_CITIES,
@@ -52,6 +54,10 @@ const CONSTANTS: Record<string, () => Typed> = {
   ALIASES: () => ({ t: "dict", v: PY_ALIASES.map(([k, al]) => [T.str(k), encode([...al])]) }),
   ALIAS_IDX: () => dict(aliasIndex(PY_ALIASES)),
   LLM_HINTS: () => tuples(LLM_HINTS),
+  ACC_COLS: () => encode([...ACC_COLS]),
+  PRO_COLS: () => encode([...PRO_COLS]),
+  HIST_FIELDS_A: () => ({ t: "tuple", v: HIST_FIELDS_A.map((x) => T.str(x)) }),
+  GENERIC: () => encode(GENERIC),
 };
 
 /** read_table_rows: [(sheet, headers, mapping, body)] with openpyxl-like cell types. */

@@ -14,10 +14,12 @@ export function oraclePython(): string {
   return existsSync(venv) ? venv : "python3";
 }
 
-export function runOracle(args: string[]): string {
+/** `showStderr`: synthetic inputs only (parity:synthetic), to see a Python traceback; never with real data. */
+export function runOracle(args: string[], opts: { showStderr?: boolean } = {}): string {
   const r = spawnSync(oraclePython(), [RUN_ENGINE, ...args], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   if (r.error) throw new Error(`oracle python could not start (${r.error.name})`);
   if (r.status !== 0) {
+    if (opts.showStderr) process.stderr.write(r.stderr ?? "");
     const last = (r.stderr ?? "").trim().split("\n").at(-1) ?? "";
     // Exception class only: the oracle runs on synthetic inputs, but keep stderr short.
     throw new Error(`oracle exited with ${r.status}: ${last.split(":")[0]}`);
