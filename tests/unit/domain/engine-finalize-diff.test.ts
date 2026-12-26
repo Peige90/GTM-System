@@ -134,5 +134,7 @@ describe("finalize: one pass = PY's rescan (differential, seeded)", () => {
     }
     // The generator does produce clashes (accounts and prospects), so the comparison is not vacuous.
     expect(merges).toBeGreaterThan(1_000);
-  });
+    // ≈1.2 s alone on the dev Mac; generous headroom for CPU-loaded parallel runs. Deterministic:
+    // fixed seeds 1..600, fixed ids, no clock or randomness outside the seeded generator.
+  }, 20_000);
 });
