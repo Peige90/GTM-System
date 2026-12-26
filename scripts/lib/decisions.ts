@@ -15,8 +15,8 @@ export type GPiiChoice = (typeof G_PII_CHOICES)[number];
 
 export type Decisions = {
   integrationScope?: { value: IntegrationScope; decidedAt: string };
-  /** Key `g-pii` in the file. */
-  gPii?: { value: GPiiChoice; decidedAt: string };
+  /** Key `g-pii` in the file; tied to the production database it was made for. */
+  gPii?: { value: GPiiChoice; decidedAt: string; host: string; database: string };
 };
 
 function defaultDir(): string {
@@ -24,7 +24,12 @@ function defaultDir(): string {
 }
 
 export function decisionsPath(): string {
-  return process.env.GTM_DECISIONS_FILE || path.join(defaultDir(), "decisions.json");
+  return process.env.GTM_DECISIONS_FILE || defaultDecisionsPath();
+}
+
+/** ~/.config/gtm/decisions.json, never overridden: what the production gate reads (scripts/lib/pii-gate.ts). */
+export function defaultDecisionsPath(): string {
+  return path.join(defaultDir(), "decisions.json");
 }
 
 /** `{}` when the file does not exist yet. Refuses a file not owned by this user, not mode 600, or malformed. */
@@ -51,7 +56,7 @@ export function readDecisions(file: string = decisionsPath()): Decisions {
       throw new Error(`${file}: integrationScope is invalid. Record it again with pnpm setup:decide.`);
     }
     const gPii = (data as Record<string, Decisions["gPii"]> | null)?.["g-pii"];
-    if (gPii !== undefined && (!G_PII_CHOICES.includes(gPii.value) || typeof gPii.decidedAt !== "string")) {
+    if (gPii !== undefined && (!G_PII_CHOICES.includes(gPii.value) || typeof gPii.decidedAt !== "string" || typeof gPii.host !== "string" || typeof gPii.database !== "string")) {
       throw new Error(`${file}: g-pii is invalid. Record it again with pnpm setup:decide g-pii.`);
     }
     return { ...(scope ? { integrationScope: scope } : {}), ...(gPii ? { gPii } : {}) };
@@ -67,10 +72,10 @@ export function recordIntegrationScope(value: string, file: string = decisionsPa
   return writeDecisions({ ...readDecisions(file), integrationScope: { value: value as IntegrationScope, decidedAt: now.toISOString() } }, file);
 }
 
-/** G-PII (build plan §3.4): records the user's choice under the key `g-pii`. */
-export function recordGPii(value: string, file: string = decisionsPath(), now = new Date()): Decisions {
+/** G-PII (build plan §3.4): records the user's choice under the key `g-pii`, for one production database. */
+export function recordGPii(value: string, target: { host: string; database: string }, file: string = decisionsPath(), now = new Date()): Decisions {
   if (!(G_PII_CHOICES as readonly string[]).includes(value)) throw new Error(`g-pii must be one of: ${G_PII_CHOICES.join(", ")}.`);
-  return writeDecisions({ ...readDecisions(file), gPii: { value: value as GPiiChoice, decidedAt: now.toISOString() } }, file);
+  return writeDecisions({ ...readDecisions(file), gPii: { value: value as GPiiChoice, decidedAt: now.toISOString(), host: target.host, database: target.database } }, file);
 }
 
 function writeDecisions(next: Decisions, file: string): Decisions {

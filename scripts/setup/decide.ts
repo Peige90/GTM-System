@@ -5,14 +5,18 @@
 //   all-envs-accepted   you keep the integration in every environment and accept that
 //                       (doctor WARNs, citing this decision)
 // pnpm setup:decide g-pii <RESET-DONE|SCOPED|ACCEPT-RISK>   (G-PII, build plan §3.4; before M7.4)
-import { G_PII_CHOICES, INTEGRATION_SCOPES, decisionsPath, recordGPii, recordIntegrationScope } from "../lib/decisions";
+//                     recorded for the production database of ~/.config/gtm/prod.env (direct host + name)
+import { G_PII_CHOICES, INTEGRATION_SCOPES, decisionsPath, defaultDecisionsPath, recordGPii, recordIntegrationScope } from "../lib/decisions";
+import { loadProdEnv } from "../lib/prod-env";
 
 function main() {
   const [topic, value] = process.argv.slice(2);
   if (topic === "g-pii" && value) {
-    const file = decisionsPath();
-    const d = recordGPii(value, file);
-    console.log(`Recorded g-pii = ${d.gPii!.value} at ${d.gPii!.decidedAt} in ${file}`);
+    // The production gate reads only the default file, so the decision goes there.
+    const file = defaultDecisionsPath();
+    const env = loadProdEnv();
+    const d = recordGPii(value, { host: env.directHost, database: env.database }, file);
+    console.log(`Recorded g-pii = ${d.gPii!.value} at ${d.gPii!.decidedAt} for database ${d.gPii!.database} in ${file}`);
     return;
   }
   if (topic !== "integration-scope" || !value) {
