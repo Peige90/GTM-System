@@ -7,9 +7,11 @@ import { acc, pro, snap } from "../../support/engine-fixtures";
 import { exportTables } from "../../support/app-export";
 
 const a1 = acc({ company: "Acme", website: "acme.com", country: "Vietnam", segment: "Direct client", region: "SEA", outcome: "Open", employees_raw: "250", own_last_touch: "2027-01-10", first_touch: "2026-05-01" }, { key: "acme.com", ownStatus: "Target", status: "Meeting", tags: ["T1"], sources: ["S1"], dataFlags: ["Dữ liệu khác nhau giữa nguồn"], lastTouch: "2027-02-01" });
-const a2 = acc({ company: "Beta", country: "Singapore", segment: "Direct client", region: "SEA", outcome: "Open" }, { key: "beta|sg", ownStatus: "Outreach", status: "Outreach", lockedFields: ["own_status"] });
+// a2: own status locked LOWER than its rollup (a prospect at Meeting) — the AC-12 case of PLAN §7.
+const a2 = acc({ company: "Beta", country: "Singapore", segment: "Direct client", region: "SEA", outcome: "Open" }, { key: "beta|sg", ownStatus: "Outreach", status: "Meeting", lockedFields: ["own_status"] });
 const p1 = pro(a1, { full_name: "Lan", email: "lan@acme.com", outcome: "Open", last_touch: "2027-02-01", seniority: "Individual contributor" }, { key: "lan@acme.com", status: "Meeting", tags: ["P1"] });
-const s0 = () => snap({ accounts: [a1, a2], prospects: [p1], accountAliases: [{ aliasKey: "acme|vn", accountId: a1.id }] });
+const p2 = pro(a2, { full_name: "Minh", email: "minh@beta.sg", outcome: "Open", seniority: "Individual contributor" }, { key: "minh@beta.sg", status: "Meeting" });
+const s0 = () => snap({ accounts: [a1, a2], prospects: [p1, p2], accountAliases: [{ aliasKey: "acme|vn", accountId: a1.id }] });
 const run = (tables = exportTables(s0())) => ingestAppExport(tables, { snapshot: s0(), sourceLabel: "Import: export.xlsx" });
 
 describe("D9 app export import", () => {
@@ -21,7 +23,7 @@ describe("D9 app export import", () => {
   it("an unedited export gives an empty ChangeSet (AC-12): rolled-up status above own, own locked, Deals ignored, D6 numbers", () => {
     const cs = run(exportTables(s0(), { numbersAsNumbers: true }));
     expect(isEmptyChangeSet(cs)).toBe(true);
-    expect(cs.summary).toMatchObject({ rows: 3, accountsMatched: 2, prospectsMatched: 1, accountsNew: 0, prospectsNew: 0 });
+    expect(cs.summary).toMatchObject({ rows: 4, accountsMatched: 2, prospectsMatched: 2, accountsNew: 0, prospectsNew: 0, skipped: 0 });
   });
 
   it("ingest_file on the same file would treat Deals as account rows (why D9 exists)", () => {
@@ -35,7 +37,10 @@ describe("D9 app export import", () => {
     (t[0]!.body as Cell[][])[1]![acH.indexOf("City")] = "Singapore City";
     const prH = t[1]!.headers;
     (t[1]!.body as Cell[][])[0]![prH.indexOf("Status")] = "Qualified Lead";
-    (t[1]!.body as Cell[][])[0]![prH.indexOf("Some unmapped")] = "x";
+    // An extra, unmapped column: PY ingest_file would append it to Notes; D9 ignores it.
+    (t[1]!.headers as string[]).push("Some unmapped");
+    (t[1]!.body as Cell[][])[0]!.push("x");
+    expect(t[1]!.headers.indexOf("Some unmapped")).toBeGreaterThan(0);
     const cs = run(t);
     expect(cs.accounts.update).toEqual([{ id: a2.id, set: { city: "Singapore City" } }]);
     expect(cs.prospects.update).toEqual([expect.objectContaining({ id: p1.id, set: { status: "Qualified Lead" } })]);
@@ -46,12 +51,12 @@ describe("D9 app export import", () => {
     const t = exportTables(s0());
     const h = t[0]!.headers;
     (t[0]!.body as Cell[][])[0]![h.indexOf("Status")] = "Outreach"; // ≠ rollup Meeting → raises own Target → Outreach
-    (t[0]!.body as Cell[][])[1]![h.indexOf("Status")] = "Meeting"; // own locked
+    (t[0]!.body as Cell[][])[1]![h.indexOf("Status")] = "Qualified Lead"; // ≠ rollup Meeting, own locked
     const cs = run(t);
     expect(cs.accounts.update.find((u) => u.id === a1.id)?.set.own_status).toBe("Outreach");
     // The locked own status is kept; the conflict raises the D1 data flag only.
     expect(cs.accounts.update.find((u) => u.id === a2.id)?.set).toEqual({ data_flags: ["Dữ liệu khác nhau giữa nguồn"] });
-    expect(cs.events).toContainEqual(expect.objectContaining({ type: "field_conflict", accountRef: a2.id, payload: expect.objectContaining({ field: "Status", incoming: "Meeting" }) }));
+    expect(cs.events).toContainEqual(expect.objectContaining({ type: "field_conflict", accountRef: a2.id, payload: expect.objectContaining({ field: "Status", incoming: "Qualified Lead" }) }));
   });
 
   it("Key phụ only adds aliases; Campaign / List only adds tags; Last touch follows the max rule; an empty cell never clears", () => {
@@ -68,14 +73,56 @@ describe("D9 app export import", () => {
     expect(cs.accounts.update).toEqual([{ id: a2.id, set: { own_last_touch: "2027-03-01" } }]);
   });
 
-  it("a prospect row whose account key is unknown is skipped with a reason; an unknown account key creates the account", () => {
+  it("a prospect row whose account matches nothing is skipped (unknown_account); one placed under another account is reported (account_mismatch)", () => {
     const t = exportTables(s0());
     const ph = t[1]!.headers;
     const extra = [...t[1]!.body[0]!] as Cell[];
     extra[ph.indexOf("Prospect key")] = "minh@nowhere.io";
     extra[ph.indexOf("Account key")] = "nowhere.io";
+    extra[ph.indexOf("Company")] = "Nowhere Ltd";
+    extra[ph.indexOf("Email")] = "minh@nowhere.io";
+    extra[ph.indexOf("Full name")] = "Minh N";
     (t[1]!.body as Cell[][]).push(extra);
+    (t[1]!.body as Cell[][])[0]![ph.indexOf("Account key")] = "beta|sg";
     const cs = run(t);
-    expect(cs.skippedRows).toEqual([{ row: 3, reason: "unknown_account" }]);
+    expect(cs.skippedRows).toEqual([
+      { row: 2, reason: "account_mismatch" },
+      { row: 4, reason: "unknown_account" },
+    ]);
+    expect(cs.prospects.create).toEqual([]);
+    expect(cs.prospects.update).toEqual([]);
+  });
+
+  it("an edited key falls back to PY matching: an older export row (key acme.com) finds the account whose website is now acme.io — no duplicate (Critic G3)", () => {
+    const old = exportTables(s0());
+    const moved = acc({ ...a1.fields, website: "acme.io" }, { ...a1, key: "acme.io", lockedFields: ["website"] });
+    const now = snap({ accounts: [moved, a2], prospects: [{ ...p1, accountId: moved.id }, p2] });
+    const cs = ingestAppExport(old, { snapshot: now, sourceLabel: "Import: old-export.xlsx" });
+    expect(cs.accounts.create).toEqual([]);
+    expect(cs.rowRefs.find((r) => r.row === 0)!.accountRef).toBe(moved.id);
+    expect(cs.events).toContainEqual(expect.objectContaining({ type: "field_conflict", accountRef: moved.id, payload: expect.objectContaining({ field: "Website", incoming: "acme.com" }) }));
+  });
+
+  it("an unknown key with no Company is skipped (D14); an unmatched company is created with PY's similar-account review; an unknown prospect key matches by email", () => {
+    const t = exportTables(s0());
+    const ah = t[0]!.headers;
+    const blank = [...t[0]!.body[0]!] as Cell[];
+    blank[ah.indexOf("Account key")] = "ghost|vn";
+    blank[ah.indexOf("Company")] = null;
+    blank[ah.indexOf("Website")] = null;
+    const fresh = [...t[0]!.body[0]!] as Cell[];
+    fresh[ah.indexOf("Account key")] = "beta|vn";
+    fresh[ah.indexOf("Company")] = "Beta";
+    fresh[ah.indexOf("Website")] = null;
+    (t[0]!.body as Cell[][]).push(blank, fresh);
+    const ph = t[1]!.headers;
+    (t[1]!.body as Cell[][])[0]![ph.indexOf("Prospect key")] = "lan-old-key";
+    const cs = run(t);
+    expect(cs.skippedRows).toEqual([{ row: 2, reason: "missing_company" }]);
+    // Same name as Beta (Singapore) but in Vietnam: a new account, and PY's "same name, other country" review.
+    expect(cs.accounts.create.map((a) => [a.fields.company, a.fields.country])).toEqual([["Beta", "Vietnam"]]);
+    expect(cs.reviews.create).toContainEqual(expect.objectContaining({ entity: "account", a: a2.id, b: "tmp:acc:1" }));
+    expect(cs.rowRefs.find((r) => r.row === 4)!.prospectRef).toBe(p1.id);
+    expect(cs.prospects.create).toEqual([]);
   });
 });

@@ -13,20 +13,22 @@
 //   - Key phụ adds account aliases (never removes); Campaign / List adds tags;
 //   - cells are read with s() (D6: an integral number has no ".0").
 // Re-importing an unedited export yields an empty ChangeSet (AC-12).
+// A key that matches nothing (edited since the export) falls back to PY's own
+// matching (find_or_create / upsert_prospect lookup), never a silent duplicate.
 // Decisions where PLAN is silent (G3, marked in the gate report): an empty cell
-// never clears a stored value; a row with an unknown key creates a record (an
-// account) or is skipped as `unknown_account` (a prospect whose account is
-// unknown); a prospect never moves account; the rows do not mark accounts as
+// never clears a stored value; a prospect never moves account (a row placing it
+// elsewhere is reported as `account_mismatch`); the rows do not mark accounts as
 // touched (Segment/Region are only re-derived when finalize always does).
 // Pure: no I/O, no clock.
 import type { ChangeSet } from "../changeset";
 import { ACC_COLS, ACCOUNT_FIELDS, PRO_COLS, PROSPECT_FIELDS, PROSPECT_TAGS_COL } from "../fields";
+import { liKey } from "../keys";
 import { type Cell, s, todate } from "../normalize";
 import type { Snapshot } from "../snapshot";
 import { STATUS_RANK } from "../vocab";
-import { ACCOUNT_FIELD_OF, HISTORY_COL, KEY_ALIAS_COL, MergeDb, PROSPECT_FIELD_OF, TAGS_COL, type WAccount, type WProspect, addListText, rank, splitList } from "./db";
+import { ACCOUNT_FIELD_OF, HISTORY_COL, KEY_ALIAS_COL, MergeDb, PROSPECT_FIELD_OF, SAME_NAME_WHY, TAGS_COL, type WAccount, type WProspect, addListText, rank, splitList } from "./db";
 import { capturePreFinalize, emitChangeSet } from "./emit";
-import type { EngineTable, RowOutcome } from "./ingest";
+import type { EngineTable, RowOutcome, SkipReason } from "./ingest";
 
 export const APP_EXPORT_SHEETS = { accounts: "Accounts", prospects: "Prospects", deals: "Deals" } as const;
 
@@ -90,12 +92,14 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
       const n = rowNo++;
       if (t === accountsTable) {
         db.report.rows++;
-        rows.push({ row: n, ...accountRow(reader(body)), skipped: false });
+        const out = accountRow(reader(body));
+        if ("skip" in out) db.report.skipped++;
+        rows.push("skip" in out ? { row: n, acc: null, pro: null, skipped: true, reason: out.skip } : { row: n, acc: out.acc, pro: null, skipped: false });
       } else if (t === prospectsTable) {
         db.report.rows++;
         const out = prospectRow(reader(body), t.headers.includes(PROSPECT_TAGS_COL));
-        rows.push(out ? { row: n, acc: out.acc, pro: out.pro, skipped: false } : { row: n, acc: null, pro: null, skipped: true, reason: "unknown_account" });
-        if (!out) db.report.skipped++;
+        if ("skip" in out) db.report.skipped++;
+        rows.push("skip" in out ? { row: n, acc: null, pro: null, skipped: true, reason: out.skip } : { row: n, acc: out.acc, pro: out.pro, skipped: false });
       }
       // Deals and any other sheet: skipped (D9), not counted as rows.
     }
@@ -129,13 +133,33 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
     }
   }
 
-  function accountRow(get: Row): { acc: number; pro: null } {
+  /**
+   * Accounts sheet row: the stored key or an alias of it; otherwise PY's own
+   * matching (match_account: domain, Key phụ, name + country; then name + country
+   * without the row's website) so an edited key
+   * (e.g. a new website, which leaves no alias, §3.3) never yields a duplicate,
+   * and a new account gets PY's similar-account reviews. No company → D14 skip.
+   */
+  function accountRow(get: Row): { acc: number } | { skip: SkipReason } {
     const key = s(get("Account key"));
     let a = key ? accountByKey.get(key) : undefined;
+    let created = false;
     if (a) db.report.accMatch++;
     else {
-      a = db.createAccount(s(get("Company")));
-      db.report.accNew++;
+      const company = s(get("Company"));
+      if (!company) return { skip: "missing_company" };
+      // The row's Website may be the very value edited since the export (a new website changes the key
+      // and leaves no alias, §3.3): match by domain first, then by name + country alone.
+      const rec = { Company: company, Website: s(get("Website")), Country: s(get("Country")), _email: "" };
+      let [iid] = db.matchAccount(rec);
+      if (iid === null) [iid] = db.matchAccount({ ...rec, Website: "" });
+      if (iid !== null) db.report.accMatch++;
+      else {
+        iid = db.createAccount(company).id;
+        db.report.accNew++;
+        created = true;
+      }
+      a = db.acc(iid);
       if (key) accountByKey.set(key, a);
     }
     for (const col of ACC_COLS) if (!ACCOUNT_IGNORED.has(col)) setField(a, "account", col, ACCOUNT_FIELD_OF.get(col), get(col));
@@ -150,24 +174,50 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
       if (next !== null) a.f[KEY_ALIAS_COL] = next;
     }
     tags(a, "account", a.isNew ? undefined : accountTags.get(a.ref), get(TAGS_COL));
-    return { acc: a.id, pro: null };
+    db.indexAcc(a);
+    if (created) for (const [j, why] of db.similarAccountsAll(a.id).slice(0, 3)) db.addReview("Account", j, a.id, why);
+    return { acc: a.id };
   }
 
-  function prospectRow(get: Row, withTags: boolean): { acc: number; pro: WProspect } | null {
+  /**
+   * Prospects sheet row: the stored key or an alias of it; otherwise PY's
+   * upsert_prospect lookup (LinkedIn, email, same name on the account) inside the
+   * account the row names (its key, an alias, or PY's account match). A prospect
+   * found under another account than the row's is reported (`account_mismatch`)
+   * and left alone; a row with no account, or no name / LinkedIn / email for a new
+   * prospect, is skipped with its reason.
+   */
+  function prospectRow(get: Row, withTags: boolean): { acc: number; pro: WProspect } | { skip: SkipReason } {
     const key = s(get("Prospect key"));
+    const accKey = s(get("Account key"));
+    let rowAcc = accKey ? accountByKey.get(accKey) : undefined;
+    if (!rowAcc && s(get("Company"))) {
+      const [found] = db.matchAccount({ Company: s(get("Company")), Country: s(get("Country")), Website: "", _email: "" });
+      if (found !== null) rowAcc = db.acc(found);
+    }
     let p = key ? prospectByKey.get(key) : undefined;
-    if (p) db.report.proMatch++;
-    else {
-      const a = accountByKey.get(s(get("Account key")));
-      if (!a) return null;
-      p = db.createProspect(a.id);
+    if (!p) {
+      if (!rowAcc) return { skip: "unknown_account" };
+      const name = s(get("Full name"));
+      const li = liKey(get("LinkedIn"));
+      const email = s(get("Email")).toLowerCase();
+      const found = name || li || email.includes("@") ? db.findProspect(rowAcc.id, name, li, email) : null;
+      if (!found) return { skip: "missing_person" };
+      if (found.p) p = found.p;
+      else {
+        p = db.createProspect(rowAcc.id);
+        if (found.sameName) db.addReview("Prospect", found.sameName, p, SAME_NAME_WHY);
+      }
       if (key) prospectByKey.set(key, p);
     }
+    if (rowAcc && rowAcc.id !== p.acc) return { skip: "account_mismatch" };
+    if (!p.newThisRun) db.report.proMatch++;
     for (const col of PRO_COLS) if (!PROSPECT_IGNORED.has(col)) setField(p, "prospect", col, PROSPECT_FIELD_OF.get(col), get(col));
     const st = s(get("Status"));
     if (Object.prototype.hasOwnProperty.call(STATUS_RANK, st) && rank(st) > rank(p.f.Status)) db.raiseStatus({ entity: "prospect", p }, st, src);
     lastTouch(p, "prospect", "last_touch", get("Last touch"));
     if (withTags) tags(p, "prospect", p.isNew ? undefined : prospectTags.get(p.ref), get(PROSPECT_TAGS_COL));
+    db.indexPro(p);
     return { acc: p.acc, pro: p };
   }
 

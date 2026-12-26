@@ -105,6 +105,8 @@ export const TAGS_COL = "Campaign / List";
 export const HISTORY_COL = "History (dữ liệu khác nhau)";
 export const MERGE_AUTO_WHY = "Tự gộp vì trùng key";
 export const MERGE_REVIEW_WHY = "Bạn chọn gộp ở sheet Cần kiểm tra";
+/** PY 638. */
+export const SAME_NAME_WHY = "Cùng tên, cùng công ty nhưng LinkedIn/email khác";
 /** D13 step 2 (app only; PY has no edit path). */
 export const MERGE_EDIT_WHY = "Gộp khi sửa trùng key";
 /** D16 (app only): a merged prospect's LinkedIn / email is another prospect's live value or alias, so it is not an alias of the kept one. */
@@ -562,20 +564,12 @@ export class MergeDb {
     const li = liKey(rec.LinkedIn);
     const email = s(rec.Email).toLowerCase();
     if (!(name || li || email.includes("@"))) return null;
-    let p: WProspect | null = null;
-    if (li) p = this.idxLi.get(li) ?? this.proAlias.get(`li:${li}`) ?? null;
-    if (p === null && email.includes("@")) p = this.idxEmail.get(email) ?? this.proAlias.get(`email:${email}`) ?? null;
-    if (p === null && name) {
-      const q = this.idxPname.get(`${iid}\u0000${personNorm(name)}`);
-      if (q !== undefined) {
-        const qli = liKey(q.f.LinkedIn);
-        const qe = s(q.f.Email).toLowerCase();
-        if ((li && qli && li !== qli) || (email.includes("@") && qe.includes("@") && email !== qe)) {
-          const newp = this.createProspect(iid);
-          this.addReview("Prospect", q, newp, "Cùng tên, cùng công ty nhưng LinkedIn/email khác");
-          p = newp;
-        } else p = q;
-      }
+    const found = this.findProspect(iid, name, li, email);
+    let p = found.p;
+    if (found.sameName) {
+      const newp = this.createProspect(iid);
+      this.addReview("Prospect", found.sameName, newp, SAME_NAME_WHY);
+      p = newp;
     }
     if (p === null) p = this.createProspect(iid);
     else if (!p.newThisRun) this.report.proMatch++;
@@ -603,6 +597,28 @@ export class MergeDb {
     this.addNote(t, src, rec._pnotes);
     this.indexPro(p);
     return p;
+  }
+
+  /**
+   * The lookup of PY upsert_prospect (626-640): LinkedIn slug, then email (both
+   * also through D16 aliases), then the same name on the account. `sameName`: a
+   * same-named prospect of the account whose LinkedIn / email differ — PY then
+   * creates a new prospect and a review (the caller does).
+   */
+  findProspect(iid: number, name: string, li: string, email: string): { p: WProspect | null; sameName: WProspect | null } {
+    let p: WProspect | null = null;
+    if (li) p = this.idxLi.get(li) ?? this.proAlias.get(`li:${li}`) ?? null;
+    if (p === null && email.includes("@")) p = this.idxEmail.get(email) ?? this.proAlias.get(`email:${email}`) ?? null;
+    if (p === null && name) {
+      const q = this.idxPname.get(`${iid}\u0000${personNorm(name)}`);
+      if (q !== undefined) {
+        const qli = liKey(q.f.LinkedIn);
+        const qe = s(q.f.Email).toLowerCase();
+        if ((li && qli && li !== qli) || (email.includes("@") && qe.includes("@") && email !== qe)) return { p: null, sameName: q };
+        p = q;
+      }
+    }
+    return { p, sameName: null };
   }
 
   /** PY _create_prospect (667). */

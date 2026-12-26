@@ -26,8 +26,12 @@ export type EngineTable = {
 };
 
 export type RowOutcome = { row: number; acc: number | null; pro: WProspect | null; skipped: boolean; reason?: SkipReason };
-/** Why a row was not ingested (ChangeSet `skippedRows[].reason`): no company (D14), or an app-export prospect whose account is unknown (D9). */
-export type SkipReason = "missing_company" | "unknown_account";
+/**
+ * Why a row was not ingested (ChangeSet `skippedRows[].reason`): no company (D14);
+ * D9 app export: a prospect whose account is unknown, one placed under another
+ * account than its own, or a new prospect with no name / LinkedIn / email.
+ */
+export type SkipReason = "missing_company" | "unknown_account" | "account_mismatch" | "missing_person";
 
 const UNMAPPED_SKIP = /^(#|no\.?|stt|unnamed.*|column\d*)$/;
 const ESG_RE = pyRegex(String.raw`\besg\b`);

@@ -2154,7 +2154,9 @@
             "type": "string",
             "enum": [
               "missing_company",
-              "unknown_account"
+              "unknown_account",
+              "account_mismatch",
+              "missing_person"
             ]
           }
         },
