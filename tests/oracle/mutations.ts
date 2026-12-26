@@ -47,8 +47,8 @@ function makeCopy(dir: string): void {
   // Engine mutants: the engine unit tests run in the copy too.
   mkdirSync(path.join(dir, "tests/unit/domain"), { recursive: true });
   mkdirSync(path.join(dir, "tests/support"), { recursive: true });
-  for (const f of ["engine.test.ts", "engine-deviations.test.ts"]) cpSync(path.join(ROOT, "tests/unit/domain", f), path.join(dir, "tests/unit/domain", f));
-  cpSync(path.join(ROOT, "tests/support/engine-fixtures.ts"), path.join(dir, "tests/support/engine-fixtures.ts"));
+  for (const f of ["engine.test.ts", "engine-deviations.test.ts", "engine-finalize-diff.test.ts", "engine-app-export.test.ts"]) cpSync(path.join(ROOT, "tests/unit/domain", f), path.join(dir, "tests/unit/domain", f));
+  for (const f of ["engine-fixtures.ts", "app-export.ts"]) cpSync(path.join(ROOT, "tests/support", f), path.join(dir, "tests/support", f));
   cpSync(path.join(ROOT, "scripts/lib/synthetic"), path.join(dir, "scripts/lib/synthetic"), { recursive: true });
   writeFileSync(
     path.join(dir, "vitest.mutant.mts"),
