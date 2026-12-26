@@ -100,6 +100,23 @@ describe("records (accounts / prospects)", () => {
     expect(await dataVersion(owner)).toBe(v0 + 1);
   });
 
+  it("D3: a status change applies the Outcome defaults at once, so the next finalize derives nothing; a locked Outcome stays", async () => {
+    const a = await account(owner, { company: "Acme", website: "acme.com", account_key: "acme.com", country: "Vietnam", outcome: "Not started" });
+    const p = await prospect(owner, a, { full_name: "Lan", email: "lan@acme.com", prospect_key: "lan@acme.com", outcome: null });
+    const locked = await account(owner, { company: "Beta", website: "beta.io", account_key: "beta.io", country: "Vietnam", outcome: "Not started", locked_fields: ["outcome"] });
+    await records.setStatus(admin, "prospect", p, "Outreach");
+    await records.setStatus(admin, "account", locked, "Meeting");
+    expect(await one(owner, "SELECT outcome FROM gtm.prospects WHERE id = $1", [p])).toEqual({ outcome: "Open" });
+    expect(await one(owner, "SELECT outcome FROM gtm.accounts WHERE id = $1", [a])).toEqual({ outcome: "Open" });
+    expect(await one(owner, "SELECT outcome FROM gtm.accounts WHERE id = $1", [locked])).toEqual({ outcome: "Not started" });
+    const ev = await all(owner, "SELECT payload FROM gtm.timeline_events WHERE type = 'outcome_changed' ORDER BY created_at");
+    expect(ev.map((e) => (e.payload as { to: string; locked: boolean }).locked)).toEqual([false, false]);
+    const { finalize } = await import("@/domain/engine/index");
+    const { loadSnapshot } = await import("@/server/services/snapshot");
+    const cs = finalize({ snapshot: await loadSnapshot(admin.db), sourceLabel: "x", clock: { now: () => new Date() }, timeZone: "UTC", mode: "standard" });
+    expect(cs.events.filter((e) => e.type === "outcome_changed")).toEqual([]);
+  });
+
   it("setOutcome / setNextAction lock their fields; unlockField removes the lock with an event", async () => {
     const a = await account(owner, { company: "Acme" });
     await records.setOutcome(admin, "account", a, "Won");

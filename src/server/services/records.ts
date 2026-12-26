@@ -9,7 +9,8 @@
 //                 when it moved) and writes the patch, the merges and the re-applied
 //                 patch on the record kept, in one transaction.
 //   setStatus     own_status (account) / status (prospect), locked; Last touch =
-//                 today (SPEC §4.1: a status set from the UI or MCP touches).
+//                 today (SPEC §4.1: a status set from the UI or MCP touches);
+//                 the D3 Outcome defaults follow at once (not left to finalize).
 //   setOutcome, setNextAction (text + due, both locked), unlockField.
 // Every write holds the business write lock and raises data_version.
 import { sql } from "drizzle-orm";
@@ -107,8 +108,39 @@ export async function setStatus(ctx: ServiceCtx, entity: Entity, id: string, sta
     await tx.execute(sql`UPDATE ${table} SET ${sql.raw(col)} = ${status}, ${sql.raw(touchCol)} = ${today}::date, locked_fields = ${textArray(withLock(r.locked_fields, col))}, updated_at = now() WHERE id = ${r.id}`);
     await insertEvents(tx, rows);
     await recomputeRollup(tx, [r.account_id]);
+    await outcomeDefaults(tx, ev, r.account_id, entity === "prospect" ? r.id : null);
     return { changed: true };
   });
+}
+
+/**
+ * D3 (PLAN §3.4, PY 816-817 / 831) right after a status change, so the next
+ * finalize finds nothing to derive: an unlocked empty Outcome becomes Open (status
+ * above Target) or Not started; an unlocked account Outcome "Not started" becomes
+ * Open once the account's rolled-up status is above Target. One outcome_changed
+ * (not locked) per change.
+ */
+async function outcomeDefaults(tx: Tx, ev: { actor: TimelineEventInput["actor"]; sourceLabel: string; at: Date }, accountId: string, prospectId: string | null): Promise<void> {
+  const out: TimelineEventInput[] = [];
+  if (prospectId) {
+    const { rows } = await tx.execute<{ status: string; outcome: string | null; locked_fields: string[] }>(sql`SELECT status, outcome, locked_fields FROM gtm.prospects WHERE id = ${prospectId}`);
+    const p = rows[0]!;
+    if (!p.outcome && !p.locked_fields.includes("outcome")) {
+      const to = p.status !== "Target" ? "Open" : "Not started";
+      await tx.execute(sql`UPDATE gtm.prospects SET outcome = ${to} WHERE id = ${prospectId}`);
+      out.push(E.outcomeChanged(ev, { accountId, prospectId }, { from: null, to, locked: false }));
+    }
+  }
+  const { rows } = await tx.execute<{ status: string; outcome: string | null; locked_fields: string[] }>(sql`SELECT status, outcome, locked_fields FROM gtm.accounts WHERE id = ${accountId}`);
+  const a = rows[0]!;
+  if (!a.locked_fields.includes("outcome")) {
+    const to = !a.outcome ? (a.status !== "Target" ? "Open" : "Not started") : a.outcome === "Not started" && a.status !== "Target" ? "Open" : null;
+    if (to) {
+      await tx.execute(sql`UPDATE gtm.accounts SET outcome = ${to} WHERE id = ${accountId}`);
+      out.push(E.outcomeChanged(ev, { accountId }, { from: (a.outcome as Outcome | null) ?? null, to, locked: false }));
+    }
+  }
+  await insertEvents(tx, out);
 }
 
 /** setOutcome: locks the outcome (D3: finalize never overwrites it again). */
