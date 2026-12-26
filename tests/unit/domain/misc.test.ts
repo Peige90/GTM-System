@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyChangeSet } from "@/domain/changeset";
 import * as engine from "@/domain/engine";
-import { DomainError, ERROR_CODES, NotImplementedError, isDomainError } from "@/domain/errors";
+import { DomainError, ERROR_CODES, isDomainError } from "@/domain/errors";
 import { ACCOUNT_FIELDS, ACC_COLS, DEAL_COLS, DEAL_FIELDS, PRO_COLS, PROSPECT_FIELDS } from "@/domain/fields";
 import { composeResearchBody, normalizeResearchContent, researchContentHash } from "@/domain/research";
 import { fixedClock } from "@/domain/time";
@@ -34,7 +34,7 @@ describe("engine signatures (port landed in G2)", () => {
     timeZone: "Asia/Ho_Chi_Minh",
     mode: "standard" as const,
   };
-  it("entry points run on an empty snapshot; only the app-export mode (D9, gate G3) is not implemented", () => {
+  it("entry points run on an empty snapshot; an app export goes through ingestAppExport, not ingest_file (D9)", () => {
     expect(engine.ingestRecords([], {}, ctx)).toEqual(emptyChangeSet());
     expect(engine.finalize(ctx)).toEqual(emptyChangeSet());
     expect(engine.checkInvariants(ctx.snapshot).ok).toBe(true);
@@ -46,7 +46,8 @@ describe("engine signatures (port landed in G2)", () => {
         expect(isDomainError(e, "NOT_FOUND")).toBe(true);
       }
     }
-    expect(() => engine.ingestRecords([], {}, { ...ctx, mode: "app-export" })).toThrow(NotImplementedError);
+    expect(() => engine.ingestRecords([], {}, { ...ctx, mode: "app-export" })).toThrow(DomainError);
+    expect(engine.ingestAppExport([], ctx)).toEqual(emptyChangeSet());
   });
 });
 

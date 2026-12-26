@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ChangeSet } from "@/domain/changeset";
-import { MergeDb } from "@/domain/engine/db";
+import { D16_ALIAS_TAKEN_WHY, MergeDb } from "@/domain/engine/db";
 import { capturePreFinalize, emitChangeSet } from "@/domain/engine/emit";
 import { runEngine } from "@/domain/engine/index";
 import { formatHistoryLine } from "@/domain/timeline";
@@ -223,6 +223,67 @@ describe("D16 alias owned by another record", () => {
     const r = runEngine({ snapshot: s0, sourceLabel: "S", merges: [{ entity: "prospect", keepId: p.id, dropId: q.id, reviewId: null }] });
     expect(r.db.prospectAliasesOf(r.db.prospects[0]!)).toEqual([]);
     expect(r.changeSet.aliases.prospect).toEqual([]);
+    // C keeps it and the pair A–C goes to review (PLAN §3.3), not counted as a PY review.
+    expect(r.changeSet.reviews.create).toEqual([expect.objectContaining({ entity: "prospect", a: p.id, b: c.id, reason: D16_ALIAS_TAKEN_WHY })]);
+    expect(r.changeSet.summary.reviews).toBe(0);
+  });
+  it("a merged prospect's email that is another prospect's live email is a review, not an alias (G3, PLAN §3.3)", () => {
+    const a = acc({ company: "Acme", website: "acme.com" }, { key: "acme.com" });
+    const p = pro(a, { full_name: "Lan", linkedin: "https://linkedin.com/in/lan-a", email: "lan@acme.com" }, { key: "li:lan-a" });
+    const q = pro(a, { full_name: "Lan", linkedin: "https://linkedin.com/in/lan-b", email: "shared@acme.com" }, { key: "li:lan-b" });
+    const c = pro(a, { full_name: "Minh", linkedin: "https://linkedin.com/in/minh", email: "shared@acme.com" }, { key: "li:minh" });
+    const r = runEngine({ snapshot: snap({ accounts: [a], prospects: [p, q, c] }), sourceLabel: "S", merges: [{ entity: "prospect", keepId: p.id, dropId: q.id, reviewId: null }] });
+    expect(r.changeSet.aliases.prospect).toEqual([{ kind: "li", value: "lan-b", prospectRef: p.id }]);
+    expect(r.changeSet.reviews.create).toEqual([expect.objectContaining({ entity: "prospect", a: p.id, b: c.id, reason: D16_ALIAS_TAKEN_WHY })]);
+    // The pair is not proposed again once it is pending (D8 dedup by id).
+    const again = runEngine({
+      snapshot: snap({ accounts: [a], prospects: [p, q, c], reviews: [{ id: "00000009-0000-4000-8000-000000000001", entity: "prospect", aId: p.id, bId: c.id, aKey: "li:lan-a", bKey: "li:minh", decision: "pending" }] }),
+      sourceLabel: "S",
+      merges: [{ entity: "prospect", keepId: p.id, dropId: q.id, reviewId: null }],
+    });
+    expect(again.changeSet.reviews.create).toEqual([]);
+  });
+  it("a merged prospect's LinkedIn that is another prospect's live LinkedIn is a review, not an alias", () => {
+    const a = acc({ company: "Acme", website: "acme.com" }, { key: "acme.com" });
+    const b = acc({ company: "Beta", website: "beta.com" }, { key: "beta.com" });
+    const p = pro(a, { full_name: "Lan", email: "lan@acme.com", linkedin: "https://linkedin.com/in/lan-p" }, { key: "li:lan-p" });
+    const q = pro(a, { full_name: "Lan", email: "lan2@acme.com", linkedin: "https://linkedin.com/in/x-y" }, { key: "li:x-y" });
+    const c = pro(b, { full_name: "Other", linkedin: "https://www.linkedin.com/in/X-Y/" }, { key: "li:x-y-c" });
+    const r = runEngine({ snapshot: snap({ accounts: [a, b], prospects: [p, q, c] }), sourceLabel: "S", merges: [{ entity: "prospect", keepId: p.id, dropId: q.id, reviewId: null }] });
+    expect(r.changeSet.aliases.prospect).toEqual([{ kind: "email", value: "lan2@acme.com", prospectRef: p.id }]);
+    expect(r.changeSet.reviews.create.map((x) => [x.a, x.b, x.reason])).toEqual([[p.id, c.id, D16_ALIAS_TAKEN_WHY]]);
+  });
+});
+
+describe("finalize merge order (PY 780-800, one pass in G3)", () => {
+  it("every later record of a key merges into the first one, in record order across keys", () => {
+    const a = acc({ company: "A1", website: "one.com" }, { key: "one.com", seq: 1 });
+    const c = acc({ company: "C1", website: "two.com" }, { key: "two.com", seq: 2 });
+    const b = acc({ company: "B1", website: "x.one.com" }, { key: "x.one.com", seq: 3 });
+    const d = acc({ company: "D1", website: "two.com" }, { key: "two-old", seq: 4 });
+    const e = acc({ company: "E1", website: "one.com" }, { key: "one-old", seq: 5 });
+    // Websites are stored as root domains, so b's key is its host x.one.com: only d and e clash.
+    const r = runEngine({ snapshot: snap({ accounts: [a, c, b, d, e] }), sourceLabel: "S" });
+    expect(r.changeSet.merges.map((m) => [m.keep, m.drop])).toEqual([
+      [c.id, d.id],
+      [a.id, e.id],
+    ]);
+    const three = runEngine({ snapshot: snap({ accounts: [a, acc({ company: "A2", website: "one.com" }, { key: "k2", seq: 6, id: "00000001-0000-4000-8000-0000000000f1" }), e] }), sourceLabel: "S" });
+    expect(three.changeSet.merges.map((m) => [m.keep, m.drop])).toEqual([
+      [a.id, "00000001-0000-4000-8000-0000000000f1"],
+      [a.id, e.id],
+    ]);
+  });
+  it("prospect clashes merge into the first holder too, after the account loop", () => {
+    const a = acc({ company: "Acme", website: "acme.com" }, { key: "acme.com" });
+    const p = pro(a, { full_name: "Lan", email: "lan@acme.com" }, { key: "lan@acme.com" });
+    const q = pro(a, { full_name: "Lan T", email: "LAN@acme.com" }, { key: "q-old" });
+    const x = pro(a, { full_name: "L", email: "lan@acme.com" }, { key: "x-old" });
+    const r = runEngine({ snapshot: snap({ accounts: [a], prospects: [p, q, x] }), sourceLabel: "S" });
+    expect(r.changeSet.merges.map((m) => [m.entity, m.keep, m.drop])).toEqual([
+      ["prospect", p.id, q.id],
+      ["prospect", p.id, x.id],
+    ]);
   });
 });
 

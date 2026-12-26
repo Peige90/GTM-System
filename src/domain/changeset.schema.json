@@ -2153,7 +2153,8 @@
           "reason": {
             "type": "string",
             "enum": [
-              "missing_company"
+              "missing_company",
+              "unknown_account"
             ]
           }
         },

@@ -64,9 +64,11 @@ export type EmitInput = {
   pre: PreFinalize;
   /** Fields set by an intentional edit (D13 editFields): reason `edit`, locked. */
   edited?: { ref: string; fields: ReadonlySet<string> };
+  /** `account_aliases.reason` of the new aliases: `merge` (PY 743-745) or `import` (D9 Key phụ). */
+  aliasReason?: string;
 };
 
-export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitInput): ChangeSet {
+export function emitChangeSet({ db, rows, merged, pmerged, pre, edited, aliasReason = "merge" }: EmitInput): ChangeSet {
   const snap = db.snapshot;
   const snapAcc = new Map(snap.accounts.map((a) => [a.id, a]));
   const snapPro = new Map(snap.prospects.map((p) => [p.id, p]));
@@ -225,7 +227,7 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
   }
   for (const a of db.accounts.values()) {
     const skip = existingAccountAliases.get(a.ref) ?? new Set<string>();
-    for (const al of splitList(a.f[KEY_ALIAS_COL])) if (!skip.has(al)) cs.aliases.account.push({ aliasKey: al, accountRef: a.ref, reason: "merge" });
+    for (const al of splitList(a.f[KEY_ALIAS_COL])) if (!skip.has(al)) cs.aliases.account.push({ aliasKey: al, accountRef: a.ref, reason: aliasReason });
   }
   const existingProspectAliases = new Set(snap.prospectAliases.map((x) => `${x.kind}:${x.value}`));
   for (const p of db.prospects) {
@@ -256,7 +258,7 @@ export function emitChangeSet({ db, rows, merged, pmerged, pre, edited }: EmitIn
   }
 
   for (const r of rows) {
-    if (r.skipped) cs.skippedRows.push({ row: r.row, reason: "missing_company" });
+    if (r.skipped) cs.skippedRows.push({ row: r.row, reason: r.reason ?? "missing_company" });
     else cs.rowRefs.push({ row: r.row, accountRef: finalAcc(r.acc!).ref, prospectRef: r.pro ? finalPro(r.pro).ref : null });
   }
   return cs;

@@ -107,6 +107,8 @@ export const MERGE_AUTO_WHY = "Tự gộp vì trùng key";
 export const MERGE_REVIEW_WHY = "Bạn chọn gộp ở sheet Cần kiểm tra";
 /** D13 step 2 (app only; PY has no edit path). */
 export const MERGE_EDIT_WHY = "Gộp khi sửa trùng key";
+/** D16 (app only): a merged prospect's LinkedIn / email is another prospect's live value or alias, so it is not an alias of the kept one. */
+export const D16_ALIAS_TAKEN_WHY = "LinkedIn/email của bản ghi đã gộp đang thuộc prospect khác";
 
 /** Workbook column → app field id, for the columns the app stores. */
 export const ACCOUNT_FIELD_OF: ReadonlyMap<string, string> = new Map(ACCOUNT_FIELDS.filter((x) => x.id !== "account_key").map((x) => [x.excel, x.id]));
@@ -172,6 +174,13 @@ export class MergeDb {
   readonly existingPairs: Set<string>;
   /** D16 aliases: `li:<slug>` / `email:<addr>` → prospect. */
   private proAlias = new Map<string, WProspect>();
+  /**
+   * finalize merges without rebuilding the indexes after each merge (PY 751/773
+   * reindex every time; nothing in finalize reads them, so they are rebuilt once
+   * when finalize ends). Outside finalize every merge reindexes, as PY does.
+   */
+  private deferReindex = false;
+  private indexStale = false;
   private readonly k = {
     host: memo(host),
     root: memo(rootDomain),
@@ -418,10 +427,17 @@ export class MergeDb {
       if (countReport) this.report.accMatch++;
       return [found, false];
     }
+    const a = this.createAccount(s(rec.Company));
+    if (countReport) this.report.accNew++;
+    return [a.id, true];
+  }
+
+  /** PY find_or_create's new record (572-579): empty columns, Status Target, indexed. */
+  createAccount(company: string): WAccount {
     const id = this.newId();
     const f: Fields = {};
     for (const col of ACCOUNT_COLS) f[col] = "";
-    f.Company = s(rec.Company);
+    f.Company = company;
     f.Status = "Target";
     const a: WAccount = {
       id,
@@ -437,8 +453,7 @@ export class MergeDb {
     };
     this.accounts.set(id, a);
     this.indexAcc(a);
-    if (countReport) this.report.accNew++;
-    return [id, true];
+    return a;
   }
 
   // ---------------------------------------------------------------- writes (PY 583-598)
@@ -511,7 +526,7 @@ export class MergeDb {
   }
 
   /** PY 616-617 / 660-661: raise Status. Accounts raise their own status (D4); a locked status records a conflict. */
-  private raiseStatus(t: { entity: "account"; a: WAccount } | { entity: "prospect"; p: WProspect }, st: string, src: string): void {
+  raiseStatus(t: { entity: "account"; a: WAccount } | { entity: "prospect"; p: WProspect }, st: string, src: string): void {
     if (t.entity === "account") {
       const a = t.a;
       if (a.locked.has("own_status")) {
@@ -612,11 +627,19 @@ export class MergeDb {
         `${pyStrV(x.f.Company)} · ${truthy(x.f.Country) ? x.f.Country : "?"} · ${truthy(x.f.Website) ? x.f.Website : "no web"} · ${pyStrV(x.f.Status)}`;
       this.reviews.push({ kind, a: a as number, b: b as number, why, descA: desc(this.acc(a as number)), descB: desc(this.acc(b as number)) });
     } else {
-      const desc = (x: WProspect) =>
-        `${pyStrV(x.f["Full name"])} · ${pyStrV(this.acc(x.acc).f.Company)} · ${truthy(x.f.LinkedIn) ? x.f.LinkedIn : truthy(x.f.Email) ? x.f.Email : "-"}`;
-      this.reviews.push({ kind, a: a as WProspect, b: b as WProspect, why, descA: desc(a as WProspect), descB: desc(b as WProspect) });
+      this.reviews.push({ kind, a: a as WProspect, b: b as WProspect, why, ...this.prospectDescs(a as WProspect, b as WProspect) });
     }
     this.report.review++;
+  }
+
+  private prospectDescs(a: WProspect, b: WProspect): { descA: string; descB: string } {
+    const desc = (x: WProspect) => `${pyStrV(x.f["Full name"])} · ${pyStrV(this.acc(x.acc).f.Company)} · ${truthy(x.f.LinkedIn) ? x.f.LinkedIn : truthy(x.f.Email) ? x.f.Email : "-"}`;
+    return { descA: desc(a), descB: desc(b) };
+  }
+
+  /** A review only the app raises (D16): not counted in PY's "Cặp cần kiểm tra". */
+  private pushReview(r: NewReview): void {
+    this.reviews.push(r);
   }
 
   // ---------------------------------------------------------------- merges (PY 714-773)
@@ -702,7 +725,12 @@ export class MergeDb {
     for (const p of this.prospects) if (p.acc === ib) p.acc = ia;
     this.touched.delete(ib);
     this.touched.add(ia);
-    this.reindex();
+    this.reindexAfterMerge();
+  }
+
+  private reindexAfterMerge(): void {
+    if (this.deferReindex) this.indexStale = true;
+    else this.reindex();
   }
 
   /** A locked field of the kept record stays; B's own locked value that differs is a conflict (PLAN §3.4). */
@@ -770,14 +798,30 @@ export class MergeDb {
     for (const fid of pb.locked) pa.locked.add(fid);
     this.addNote(t, "Gộp", `${why}: đã gộp bản ghi "${pyStrV(pb.f["Full name"])}" (${truthy(pb.f.LinkedIn) ? pb.f.LinkedIn : truthy(pb.f.Email) ? pb.f.Email : "-"}).`);
     // D16: B's LinkedIn / email that differ from A become aliases of A.
-    // An alias another record already owns stays with it (PLAN §3.3).
     for (const [k, x] of this.proAlias) if (x === pb) this.proAlias.set(k, pa);
     const bli = liKey(pb.f.LinkedIn);
-    if (bli && bli !== liKey(pa.f.LinkedIn) && !this.proAlias.has(`li:${bli}`)) this.proAlias.set(`li:${bli}`, pa);
+    if (bli && bli !== liKey(pa.f.LinkedIn)) this.addProspectAlias("li", bli, pa, pb);
     const be = s(pb.f.Email).toLowerCase();
-    if (be.includes("@") && be !== s(pa.f.Email).toLowerCase() && !this.proAlias.has(`email:${be}`)) this.proAlias.set(`email:${be}`, pa);
+    if (be.includes("@") && be !== s(pa.f.Email).toLowerCase()) this.addProspectAlias("email", be, pa, pb);
     this.prospects = this.prospects.filter((p) => p !== pb);
-    this.reindex();
+    this.reindexAfterMerge();
+  }
+
+  /**
+   * D16 / PLAN §3.3: `value` (B's LinkedIn slug or email) becomes an alias of A,
+   * unless another prospect C uses it as its live value, or C already owns it as
+   * an alias: then C keeps it and the pair A–C goes to review instead. The review
+   * is the app's (PY has no prospect aliases), so PY's review counter is not raised.
+   */
+  private addProspectAlias(kind: "li" | "email", value: string, pa: WProspect, pb: WProspect): void {
+    const live = this.prospects.find((c) => c !== pa && c !== pb && (kind === "li" ? this.k.li(c.f.LinkedIn) === value : s(c.f.Email).toLowerCase() === value));
+    const owner = live ?? this.proAlias.get(`${kind}:${value}`);
+    if (owner === undefined) {
+      this.proAlias.set(`${kind}:${value}`, pa);
+      return;
+    }
+    if (owner === pa) return;
+    this.pushReview({ kind: "Prospect", a: pa, b: owner, why: D16_ALIAS_TAKEN_WHY, ...this.prospectDescs(pa, owner) });
   }
 
   /** D16 aliases currently pointing at `p` (for the ChangeSet of new records). */
@@ -792,41 +836,61 @@ export class MergeDb {
   }
 
   // ---------------------------------------------------------------- finalize (PY 776-856)
-  /** PY finalize (776): returns [merged accounts, merged prospects]; the review list is resolved in `finalReviews`. */
+  /**
+   * PY finalize (776): returns [merged accounts, merged prospects]; the review list is resolved in `finalReviews`.
+   * PY rescans every record after each merge (780-800) and merges the first clash in
+   * dict order (the record holding a key first keeps it). A merge never changes the
+   * kept record's key: a key reads Website, Company and Country (account) or
+   * LinkedIn slug, email and name + account key (prospect), and a merge only fills
+   * the kept record's EMPTY fields from a record with the same key, whose value maps
+   * to the same key part. So the clashes are known up front: every later record of a
+   * key merges into the first one, in record order — one pass instead of a rescan
+   * per merge (G3 perf). The assumption is checked on every merge.
+   */
   finalize(): [number, number] {
-    let merged = 0;
-    for (;;) {
-      const seen = new Map<string, number>();
-      let clash: [number, number] | null = null;
-      for (const [iid, a] of this.accounts) {
-        const k = this.accountKeyOf(a.f);
-        if (seen.has(k)) {
-          clash = [seen.get(k)!, iid];
-          break;
-        }
-        seen.set(k, iid);
+    this.deferReindex = true;
+    try {
+      const merged = this.mergeClashes(
+        [...this.accounts.values()],
+        (a) => this.accountKeyOf(a.f),
+        (keep, drop) => this.mergeAccounts(keep.id, drop.id, MERGE_AUTO_WHY, "auto_key"),
+      );
+      for (const a of this.accounts.values()) a.f["Account key"] = this.accountKeyOf(a.f);
+      const pmerged = this.mergeClashes(
+        [...this.prospects],
+        (p) => prospectKey(p.f, this.acc(p.acc).f["Account key"]!),
+        (keep, drop) => this.mergeProspects(keep, drop, MERGE_AUTO_WHY, "auto_key"),
+      );
+      this.finalizeDefaults();
+      return [merged, pmerged];
+    } finally {
+      this.deferReindex = false;
+      if (this.indexStale) {
+        this.indexStale = false;
+        this.reindex();
       }
-      if (!clash) break;
-      this.mergeAccounts(clash[0], clash[1], MERGE_AUTO_WHY, "auto_key");
-      merged++;
     }
-    for (const a of this.accounts.values()) a.f["Account key"] = this.accountKeyOf(a.f);
-    let pmerged = 0;
-    for (;;) {
-      const seen = new Map<string, WProspect>();
-      let clash: [WProspect, WProspect] | null = null;
-      for (const p of this.prospects) {
-        const k = prospectKey(p.f, this.acc(p.acc).f["Account key"]!);
-        if (seen.has(k)) {
-          clash = [seen.get(k)!, p];
-          break;
-        }
-        seen.set(k, p);
-      }
-      if (!clash) break;
-      this.mergeProspects(clash[0], clash[1], MERGE_AUTO_WHY, "auto_key");
-      pmerged++;
+  }
+
+  /** The merge loop of finalize (PY 780-800) for one kind of record, in `records` order. */
+  private mergeClashes<T>(records: readonly T[], keyOf: (r: T) => string, merge: (keep: T, drop: T) => void): number {
+    const first = new Map<string, T>();
+    const clashes: [T, T, string][] = [];
+    for (const r of records) {
+      const k = keyOf(r);
+      const holder = first.get(k);
+      if (holder === undefined) first.set(k, r);
+      else clashes.push([holder, r, k]);
     }
+    for (const [keep, drop, k] of clashes) {
+      merge(keep, drop);
+      if (keyOf(keep) !== k) throw new Error("finalize: a merge changed the key of the record kept");
+    }
+    return clashes.length;
+  }
+
+  /** PY finalize 805-833: derived values and flags, after the merge loops. */
+  private finalizeDefaults(): void {
     const pstat = new Map<number, number>();
     for (const p of this.prospects) pstat.set(p.acc, Math.max(pstat.get(p.acc) ?? 0, rank(s(p.f.Status))));
     for (const [iid, a] of this.accounts) {
@@ -857,7 +921,6 @@ export class MergeDb {
       if (!s(p.f.Outcome) && !p.locked.has("outcome")) p.f.Outcome = p.f.Status !== "Target" ? "Open" : "Not started";
       this.flagConflicts(p);
     }
-    return [merged, pmerged];
   }
 
   /** PY 820-821 / 830-831, derived from field_conflict entries (D1). */

@@ -35,8 +35,6 @@ export const ERROR_CODES = {
   SOURCE_MISMATCH: "SOURCE_MISMATCH",
   /** A destructive script refused to run on this environment label (M2.1). */
   ENVIRONMENT_REFUSED: "ENVIRONMENT_REFUSED",
-  /** Engine entry point whose port has not landed yet (src/domain/engine only). */
-  NOT_IMPLEMENTED: "NOT_IMPLEMENTED",
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
@@ -57,12 +55,4 @@ export class DomainError extends Error {
 
 export function isDomainError(e: unknown, code?: ErrorCode): e is DomainError {
   return e instanceof DomainError && (code === undefined || e.code === code);
-}
-
-/** Thrown only by the typed signatures in src/domain/engine until the port lands (G2). */
-export class NotImplementedError extends DomainError {
-  constructor(what: string) {
-    super("NOT_IMPLEMENTED", `${what} is not implemented yet (MergeEngine port, PLAN M3a).`, { what });
-    this.name = "NotImplementedError";
-  }
 }

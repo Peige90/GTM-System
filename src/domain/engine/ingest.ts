@@ -23,7 +23,9 @@ export type EngineTable = {
   body: readonly (readonly Cell[])[];
 };
 
-export type RowOutcome = { row: number; acc: number | null; pro: WProspect | null; skipped: boolean };
+export type RowOutcome = { row: number; acc: number | null; pro: WProspect | null; skipped: boolean; reason?: SkipReason };
+/** Why a row was not ingested (ChangeSet `skippedRows[].reason`): no company (D14), or an app-export prospect whose account is unknown (D9). */
+export type SkipReason = "missing_company" | "unknown_account";
 
 const UNMAPPED_SKIP = /^(#|no\.?|stt|unnamed.*|column\d*)$/;
 const ESG_RE = pyRegex(String.raw`\besg\b`);

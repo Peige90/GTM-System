@@ -153,8 +153,8 @@ export const ChangeSet = z.strictObject({
    * the record kept). `row`: 0-based count of body rows across all tables, in input order.
    */
   rowRefs: z.array(z.strictObject({ row: z.int().nonnegative(), accountRef: AccountRef, prospectRef: ProspectRef.nullable() })),
-  /** Rows not ingested, with a reason code and no data value (D14). */
-  skippedRows: z.array(z.strictObject({ row: z.int().nonnegative(), reason: z.enum(["missing_company"]) })),
+  /** Rows not ingested, with a reason code and no data value: no company (D14); an app-export prospect whose Account key is unknown (D9). */
+  skippedRows: z.array(z.strictObject({ row: z.int().nonnegative(), reason: z.enum(["missing_company", "unknown_account"]) })),
   summary: z.strictObject({
     rows: z.int().nonnegative(),
     accountsNew: z.int().nonnegative(),

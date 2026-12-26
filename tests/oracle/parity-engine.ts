@@ -170,7 +170,7 @@ async function main(): Promise<number> {
 
     const fieldMap = { account: [...ACCOUNT_FIELD_OF], prospect: [...PROSPECT_FIELD_OF] };
     const all: { run: string; m: Mismatch }[] = [];
-    const devTotal = { D1: 0, D5: 0, D8: 0, D12: 0, D1_changeset: 0, D5D8_changeset: 0, D16_changeset: 0 };
+    const devTotal = { D1: 0, D5: 0, D8: 0, D16: 0, D12: 0, D1_changeset: 0, D5D8_changeset: 0, D16_changeset: 0 };
     const compared = { runs: 0, accounts: 0, prospects: 0, reviews: 0, rows: 0, candidateCalls: 0, merges: 0 };
     let finalizeMs = 0;
     const csFiles: string[] = [];
@@ -200,6 +200,7 @@ async function main(): Promise<number> {
       devTotal.D1 += st.deviations.D1;
       devTotal.D5 += st.deviations.D5;
       devTotal.D8 += st.deviations.D8;
+      devTotal.D16 += st.deviations.D16;
       compared.runs++;
       for (const k of Object.keys(st.compared) as (keyof typeof st.compared)[]) compared[k] += st.compared[k];
       // B′: the vendored PY engine on the same Snapshot and rows → ChangeSet

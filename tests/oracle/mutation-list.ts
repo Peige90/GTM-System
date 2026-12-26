@@ -215,9 +215,16 @@ MUTATIONS.push(
   m(E, `todate(v)! < todate(A.f[k])!`, `todate(v)! > todate(A.f[k])!`),
   m(E, `} else if (STATUS_RANK[B.own] > STATUS_RANK[A.own]) A.own = B.own;`, `}`),
   m(E, `if (al && al !== accountKey(A.f)) {`, `if (al) {`),
-  m(E, `if (bli && bli !== liKey(pa.f.LinkedIn) && !this.proAlias.has(\`li:\${bli}\`)) this.proAlias.set(\`li:\${bli}\`, pa);`, ``),
-  // finalize
-  m(E, `clash = [seen.get(k)!, iid];`, `clash = [iid, seen.get(k)!];`),
+  m(E, `if (bli && bli !== liKey(pa.f.LinkedIn)) this.addProspectAlias("li", bli, pa, pb);`, ``),
+  // D16 follow-up (G3 Critic): a live value or an alias of another prospect is a review, not an alias
+  m(E, `const owner = live ?? this.proAlias.get(\`\${kind}:\${value}\`);`, `const owner = this.proAlias.get(\`\${kind}:\${value}\`);`),
+  m(E, `    if (owner === pa) return;
+    this.pushReview(`, `    if (owner === pa) return;
+    void (`),
+  // finalize (one-pass merge loop, G3)
+  m(E, `else clashes.push([holder, r, k]);`, `else clashes.push([r, holder, k]);`),
+  m(E, `if (holder === undefined) first.set(k, r);`, `first.set(k, r);
+      if (holder === undefined) void 0;`),
   m(E, `if (!s(a.f.Country) && truthy(a.f.Website)) set("Country", "country", countryFromDomain(a.f.Website));`, ``),
   m(E, `seg.startsWith("Chưa phân loại") || seg.endsWith(" ?")`, `seg.startsWith("Chưa phân loại")`),
   m(E, `else if (a.f.Outcome === "Not started" && a.f.Status !== "Target") set("Outcome", "outcome", "Open");`, ``),

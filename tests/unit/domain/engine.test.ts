@@ -284,7 +284,7 @@ describe("ingest_file (PY 877-954)", () => {
     const r = runEngine({ snapshot: snap({}), sourceLabel: label, tables: [t1, t2] });
     expect(r.changeSet.accounts.create.map((a) => a.fields.sources)).toEqual([[`${label} › Sheet A`], [`${label} › Sheet B`], [`${label} › Sheet B`]]);
   });
-  it("ingestRecords (header-keyed rows) equals ingestTables; app-export mode belongs to G3 (D9)", () => {
+  it("ingestRecords (header-keyed rows) equals ingestTables; an app export is refused there (D9 has its own function)", () => {
     const s0 = snap({ accounts: [acc({ company: "Acme", website: "acme.com" })] });
     const viaRecords = ingestRecords([{ Company: "Acme", Website: "acme.com", Notes: "x" }, { Company: "New" }], { Company: "company", Website: "website", Notes: "notes" }, ctx(s0));
     const viaTables = ingestTables([table(MAP, ["Company", "Website", "Notes"], [["Acme", "acme.com", "x"], ["New", null, null]])], ctx(s0));

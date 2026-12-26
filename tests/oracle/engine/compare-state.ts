@@ -7,10 +7,12 @@
 //   D5  the top-3 of similar_accounts differ only by candidate order (the full
 //       candidate sets are equal and both picks come from them);
 //   D8  a review pair kept by one side and dropped by the other only because PY
-//       deduplicates by stored key text and the app by record id.
+//       deduplicates by stored key text and the app by record id;
+//   D16 a review only the app raises: a merged prospect's LinkedIn/email that is
+//       another prospect's live value or alias (PY has no prospect aliases).
 // A mismatch keeps the two values in memory for the signature printer; values
 // are never printed (parity-engine.ts prints classes, counts, char classes).
-import { ACCOUNT_COLS, HISTORY_COL, KEY_ALIAS_COL, MergeDb, PROSPECT_COLS, TAGS_COL, type WAccount, type WProspect, pairKey, splitList } from "../../../src/domain/engine/db";
+import { ACCOUNT_COLS, D16_ALIAS_TAKEN_WHY, HISTORY_COL, KEY_ALIAS_COL, MergeDb, PROSPECT_COLS, TAGS_COL, type WAccount, type WProspect, pairKey, splitList } from "../../../src/domain/engine/db";
 import type { ChangeSet } from "../../../src/domain/changeset";
 import { todate } from "../../../src/domain/normalize";
 import { parseHistoryLine } from "../../../src/domain/timeline";
@@ -20,7 +22,7 @@ import { type BuiltSnapshot, type Cols, type FinalRun, type InitialDump, pyText 
 export type Mismatch = { cls: string; ordinal: number | null; isNew: boolean; py: string; ts: string };
 export type StateResult = {
   mismatches: Mismatch[];
-  deviations: { D1: number; D5: number; D8: number };
+  deviations: { D1: number; D5: number; D8: number; D16: number };
   compared: { accounts: number; prospects: number; reviews: number; rows: number; candidateCalls: number; merges: number };
   /** Review pairs explained by D5 / D8 (canonical keys), reused by the ChangeSet comparison. */
   reviewDeviationKeys: Set<string>;
@@ -60,7 +62,7 @@ const linesOf = (t: string | null) => new Set(nz(t).split("\n").filter((x) => x)
 
 export function compareState(built: BuiltSnapshot, initial: InitialDump, py: FinalRun, db: MergeDb, cs: ChangeSet): StateResult {
   const mm: Mismatch[] = [];
-  const dev = { D1: 0, D5: 0, D8: 0 };
+  const dev = { D1: 0, D5: 0, D8: 0, D16: 0 };
   const reviewDeviationKeys = new Set<string>();
   const add = (cls: string, ordinal: number | null, isNew: boolean, pyv: string | null | number, tsv: string | null | number) =>
     mm.push({ cls, ordinal, isNew, py: String(pyv ?? ""), ts: String(tsv ?? "") });
@@ -266,6 +268,9 @@ export function compareState(built: BuiltSnapshot, initial: InitialDump, py: Fin
       reviewDeviationKeys.add(pairKey(r.entity, r.a, r.b));
     } else if (inFull(r) && (fullOf.get(r.b)?.size ?? 0) > 3) {
       dev.D5++;
+      reviewDeviationKeys.add(pairKey(r.entity, r.a, r.b));
+    } else if (r.entity === "prospect" && r.reason === D16_ALIAS_TAKEN_WHY) {
+      dev.D16++;
       reviewDeviationKeys.add(pairKey(r.entity, r.a, r.b));
     } else add(`review.${r.entity}_extra_in_ts`, null, true, "", canon(r));
   }

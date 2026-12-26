@@ -7,7 +7,7 @@
 // a research file can have several sheets and repeated or numeric-looking
 // headers, which the header-keyed RawRow of `ingestRecords` cannot carry.
 import type { ChangeSet } from "../changeset";
-import { DomainError, NotImplementedError } from "../errors";
+import { DomainError } from "../errors";
 import { accountKey, liKey, prospectKey } from "../keys";
 import { s } from "../normalize";
 import { rollup } from "../rollup";
@@ -19,6 +19,7 @@ import { capturePreFinalize, emitChangeSet } from "./emit";
 import { type EngineTable, type RowOutcome, ingestTables as ingestIntoDb } from "./ingest";
 
 export { pyInboxLabel, type EngineTable } from "./ingest";
+export { APP_EXPORT_SHEETS, ingestAppExport, isAppExport, type AppExportContext } from "./app-export";
 
 /** One input row: header -> cell text, as read by reader.ts (port of read_table_rows, PY 347-373). */
 export type RawRow = Readonly<Record<string, string>>;
@@ -34,8 +35,9 @@ export type EngineContext = {
   /** APP_TIMEZONE, for "today" in notes and review dates. */
   timeZone: string;
   /**
-   * `standard`: PY ingest_file rules. `app-export`: D9 identity mapping for a file
-   * the app exported (no notes fill, Deals sheet skipped, no research).
+   * `standard`: PY ingest_file rules. `app-export`: a file the app exported (D9),
+   * which goes through its own function, `ingestAppExport`; the ingest_file entry
+   * points refuse it.
    */
   mode: "standard" | "app-export";
 };
@@ -97,8 +99,8 @@ function findProspect(db: MergeDb, ref: string): WProspect {
 }
 
 function requireStandard(ctx: EngineContext): void {
-  // D9 (identity mapping of an app export) belongs to gate G3 (services/ingest); it is not a PY rule.
-  if (ctx.mode !== "standard") throw new NotImplementedError("ingest in app-export mode (D9, gate G3)");
+  // D9 (identity mapping of an app export) is not a PY rule: ingestAppExport, never ingest_file.
+  if (ctx.mode !== "standard") throw new DomainError("VALIDATION", "An app export is imported with ingestAppExport (D9).", { mode: ctx.mode });
 }
 
 /** Port of ingest_file (PY 877-954) over the tables of one file, followed by finalize. */
