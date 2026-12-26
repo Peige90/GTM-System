@@ -103,6 +103,48 @@ describe("D9 app export import", () => {
     expect(cs.events).toContainEqual(expect.objectContaining({ type: "field_conflict", accountRef: moved.id, payload: expect.objectContaining({ field: "Website", incoming: "acme.com" }) }));
   });
 
+  it("edited key, website NOT locked: still matched, and Website / Company / Country of the row are conflicts — never written", () => {
+    const old = exportTables(s0());
+    (old[0]!.body as Cell[][])[0]![old[0]!.headers.indexOf("Company")] = "Acme Corp";
+    const moved = acc({ ...a1.fields, website: "acme.io" }, { ...a1, key: "acme.io", lockedFields: [] });
+    const cs = ingestAppExport(old, { snapshot: snap({ accounts: [moved, a2], prospects: [{ ...p1, accountId: moved.id }, p2] }), sourceLabel: "Import: old-export.xlsx" });
+    expect(cs.accounts.create).toEqual([]);
+    const upd = cs.accounts.update.find((u) => u.id === moved.id);
+    expect(upd?.set.website).toBeUndefined();
+    expect(upd?.set.company).toBeUndefined();
+    expect(cs.events.filter((e) => e.type === "field_conflict" && e.accountRef === moved.id).map((e) => (e.payload as { field: string }).field).sort()).toEqual(["Company", "Website"]);
+  });
+
+  it("a row WITHOUT a key keeps PY's guard: same name, another domain is another company (Critic re-review A and B)", () => {
+    // No Key phụ anywhere (neither in the snapshot nor in the file): PY's match_account would follow it (514).
+    const noAlias = snap({ accounts: [a1, a2], prospects: [p1, p2] });
+    const t = exportTables(noAlias);
+    const h = t[0]!.headers;
+    const row = (company: string, website: string, country: string | null, industry: string | null) => {
+      const r = [...t[0]!.body[0]!] as Cell[];
+      r[h.indexOf("Account key")] = null;
+      r[h.indexOf("Company")] = company;
+      r[h.indexOf("Website")] = website;
+      r[h.indexOf("Country")] = country;
+      r[h.indexOf("Industry")] = industry;
+      r[h.indexOf("Key phụ (đã gộp)")] = null;
+      return r;
+    };
+    (t[0]!.body as Cell[][]).push(row("Acme", "acme-tools.com", "Vietnam", "Tools"), row("ACME Pty", "acme.com.au", null, null));
+    const cs = ingestAppExport(t, { snapshot: noAlias, sourceLabel: "Import: export.xlsx" });
+    expect(cs.accounts.create.map((a) => [a.fields.company, a.fields.website])).toEqual([
+      ["Acme", "acme-tools.com"],
+      ["ACME Pty", "acme.com.au"],
+    ]);
+    // The existing Acme is untouched: no update, no conflict on it.
+    expect(cs.accounts.update.find((u) => u.id === a1.id)).toBeUndefined();
+    expect(cs.events.filter((e) => e.accountRef === a1.id)).toEqual([]);
+    // And each new account gets PY's similar-account review against it.
+    const pairs = cs.reviews.create.filter((r) => r.entity === "account").map((r) => [r.a, r.b]);
+    expect(pairs).toContainEqual([a1.id, "tmp:acc:1"]);
+    expect(pairs).toContainEqual([a1.id, "tmp:acc:2"]);
+  });
+
   it("an unknown key with no Company is skipped (D14); an unmatched company is created with PY's similar-account review; an unknown prospect key matches by email", () => {
     const t = exportTables(s0());
     const ah = t[0]!.headers;

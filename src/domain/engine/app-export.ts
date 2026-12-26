@@ -14,7 +14,9 @@
 //   - cells are read with s() (D6: an integral number has no ".0").
 // Re-importing an unedited export yields an empty ChangeSet (AC-12).
 // A key that matches nothing (edited since the export) falls back to PY's own
-// matching (find_or_create / upsert_prospect lookup), never a silent duplicate.
+// matching (find_or_create / upsert_prospect lookup), never a silent duplicate;
+// only a row that carried a key may also match by name + country without its
+// website, and then its Website / Company / Country become field_conflicts.
 // Decisions where PLAN is silent (G3, marked in the gate report): an empty cell
 // never clears a stored value; a prospect never moves account (a row placing it
 // elsewhere is reported as `account_mismatch`); the rows do not mark accounts as
@@ -36,6 +38,8 @@ export const APP_EXPORT_SHEETS = { accounts: "Accounts", prospects: "Prospects",
 const ACCOUNT_IGNORED = new Set<string>(["Account key", KEY_ALIAS_COL, TAGS_COL, "# Prospects", "# Deals", "Deal value USD", "# Sources", HISTORY_COL, "Sources", "Data flag", "Status", "Last touch"]);
 /** Prospect columns that are never written: the key, the account copies (SPEC §2), History, lists. */
 const PROSPECT_IGNORED = new Set<string>(["Prospect key", "Account key", "Company", "Segment", "Country", "Industry", "Business line", HISTORY_COL, "Sources", "Data flag", "Status", "Last touch"]);
+/** The columns account_key reads (PY 244). */
+const KEY_COLS = new Set<string>(["Website", "Company", "Country"]);
 const DATE_COLS = new Set<string>([...ACCOUNT_FIELDS, ...PROSPECT_FIELDS].filter((f) => f.kind === "date").map((f) => f.excel));
 
 /** A file is an app export when it has an Accounts and a Prospects sheet whose headers hold every workbook column. */
@@ -105,13 +109,14 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
     }
   }
 
-  function setField(rec: WAccount | WProspect, entity: "account" | "prospect", col: string, fid: string | undefined, raw: Cell): void {
+  /** `conflictOnly`: a differing value is recorded as a field_conflict, never written (identity columns of an edited-key match). */
+  function setField(rec: WAccount | WProspect, entity: "account" | "prospect", col: string, fid: string | undefined, raw: Cell, conflictOnly = false): void {
     const v = DATE_COLS.has(col) ? (todate(raw) ?? s(raw)) : s(raw);
     if (!v || fid === undefined) return;
     const cur = rec.f[col];
     if (s(cur) === v) return;
     const target = entity === "account" ? { entity: "account" as const, a: rec as WAccount } : { entity: "prospect" as const, p: rec as WProspect };
-    if (rec.locked.has(fid)) db.addConflict(target, col, cur, v, src);
+    if (conflictOnly || rec.locked.has(fid)) db.addConflict(target, col, cur, v, src);
     else rec.f[col] = v;
   }
 
@@ -135,8 +140,9 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
 
   /**
    * Accounts sheet row: the stored key or an alias of it; otherwise PY's own
-   * matching (match_account: domain, Key phụ, name + country; then name + country
-   * without the row's website) so an edited key
+   * matching (match_account: domain, Key phụ, name + country; for a row whose key
+   * was edited since the export, then name + country without the row's website,
+   * with Website / Company / Country kept as conflicts) so an edited key
    * (e.g. a new website, which leaves no alias, §3.3) never yields a duplicate,
    * and a new account gets PY's similar-account reviews. No company → D14 skip.
    */
@@ -144,15 +150,22 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
     const key = s(get("Account key"));
     let a = key ? accountByKey.get(key) : undefined;
     let created = false;
+    let editedKey = false;
     if (a) db.report.accMatch++;
     else {
       const company = s(get("Company"));
       if (!company) return { skip: "missing_company" };
-      // The row's Website may be the very value edited since the export (a new website changes the key
-      // and leaves no alias, §3.3): match by domain first, then by name + country alone.
       const rec = { Company: company, Website: s(get("Website")), Country: s(get("Country")), _email: "" };
       let [iid] = db.matchAccount(rec);
-      if (iid === null) [iid] = db.matchAccount({ ...rec, Website: "" });
+      // Edited key: the row HAD a key when exported and it matches nothing now, so the record's
+      // website (part of the key) may have been changed since — a new website changes the key and
+      // leaves no alias (§3.3). Only then, match by name + country without the row's website, and keep
+      // the row's Website / Company / Country as field_conflict (never overwrite). A row without a key
+      // takes PY's own path: PY's "same name, different domain = different company" guard stands.
+      if (iid === null && key) {
+        [iid] = db.matchAccount({ ...rec, Website: "" });
+        editedKey = iid !== null;
+      }
       if (iid !== null) db.report.accMatch++;
       else {
         iid = db.createAccount(company).id;
@@ -162,7 +175,7 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
       a = db.acc(iid);
       if (key) accountByKey.set(key, a);
     }
-    for (const col of ACC_COLS) if (!ACCOUNT_IGNORED.has(col)) setField(a, "account", col, ACCOUNT_FIELD_OF.get(col), get(col));
+    for (const col of ACC_COLS) if (!ACCOUNT_IGNORED.has(col)) setField(a, "account", col, ACCOUNT_FIELD_OF.get(col), get(col), editedKey && KEY_COLS.has(col));
     const st = s(get("Status"));
     // D9: the export writes the rolled-up status; equal to the snapshot's rollup means "not edited".
     const rolled = a.isNew ? null : rolledStatus.get(a.ref);
