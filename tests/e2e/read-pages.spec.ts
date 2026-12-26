@@ -132,7 +132,7 @@ test("list: filters, chips, sort and paging live in the URL and survive a reload
   await expect(total).toHaveText("3,407");
 });
 
-test("list: two tags give two chips; search and back/forward follow the URL", async () => {
+test("list: two tags give two chips; filters follow the URL, the search text never does (user decision 26/12)", async () => {
   await viewer.goto("/accounts");
   await viewer.getByTestId("list-filters").getByTestId("filter-tags").click();
   const boxes = viewer.getByTestId("list-filters").getByRole("checkbox");
@@ -142,11 +142,23 @@ test("list: two tags give two chips; search and back/forward follow the URL", as
   await expect(viewer.getByTestId("filter-chips").getByText(/^Tag: /)).toHaveCount(2);
   await viewer.goto("/accounts?mode=prospects");
   await viewer.getByTestId("list-search").fill("Person 0001");
-  await expect(viewer).toHaveURL(/q=Person\+0001/);
-  await expect(viewer.getByTestId("list-prospects")).toBeVisible();
-  await viewer.goBack();
+  await expect(viewer.getByTestId("list-total")).not.toHaveText("1,338");
+  await expect(viewer.getByTestId("list-prospects").getByText("Person 0001").first()).toBeVisible();
+  expect(new URL(viewer.url()).search).not.toMatch(/(^|[?&])q=/);
+  expect(viewer.url()).not.toContain("Person");
+  // A filter change keeps the search; the URL still carries filters only.
+  await viewer.getByTestId("list-filters").getByTestId("filter-status").click();
+  await viewer.getByTestId("list-filters").getByRole("checkbox").first().check();
+  await expect(viewer).toHaveURL(/status=/);
+  expect(viewer.url()).not.toMatch(/[?&]q=/);
+  await expect(viewer.getByTestId("list-search")).toHaveValue("Person 0001");
+  // Clearing the box shows the whole filtered list again.
+  await viewer.getByTestId("list-search").fill("");
+  await viewer.getByTestId("list-search").press("Enter");
+  await expect(viewer.getByText(/prospects match$/)).toBeVisible();
+  // An old link with q= is ignored: the full list shows.
+  await viewer.goto("/accounts?mode=prospects&q=Person+0001");
   await expect(viewer.getByTestId("list-total")).toHaveText("1,338");
-  await expect(viewer.getByTestId("list-search")).toHaveValue("");
 });
 
 test("detail: prospect panel, timeline filter and research sources", async () => {

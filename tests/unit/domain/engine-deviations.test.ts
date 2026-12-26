@@ -316,3 +316,32 @@ describe("locked_fields (PLAN §3.4)", () => {
     expect(events(r.changeSet)).toContainEqual(expect.objectContaining({ type: "field_conflict", payload: expect.objectContaining({ field: "Notes", incoming: "[S] theirs" }) }));
   });
 });
+
+describe("D18 notes of a company-LinkedIn row without a prospect stay on the account (user decision 26/12)", () => {
+  it("PY drops them (pyCompat); the app keeps them; a row that does create a prospect is unchanged", () => {
+    const s0 = snap({ accounts: [acc({ company: "Acme", website: "acme.com" }, { key: "acme.com" })] });
+    const t = [table(MAP, ["Company", "Website", "LinkedIn", "Notes", "Extra"], [
+      ["Acme", "acme.com", "https://www.linkedin.com/company/acme", "Met at expo", "x1"],
+      ["Acme", "acme.com", "https://www.linkedin.com/in/lan", "Person note", "x2"],
+    ])];
+    const app = runEngine({ snapshot: s0, sourceLabel: "S", tables: t });
+    const py = runEngine({ snapshot: s0, sourceLabel: "S", tables: t, pyCompat: true });
+    const appA = [...app.db.accounts.values()][0]!;
+    const pyA = [...py.db.accounts.values()][0]!;
+    expect(appA.f.Notes).toBe("[S] Met at expo; Extra: x1");
+    expect(pyA.f.Notes ?? "").not.toContain("Met at expo");
+    expect(app.db.d18Notes).toEqual([{ acc: appA.id, line: "[S] Met at expo; Extra: x1" }]);
+    // The second row created a prospect: its notes went to the prospect in both runs.
+    expect(app.db.prospects[0]!.f.Notes).toBe(py.db.prospects[0]!.f.Notes);
+    expect(app.changeSet.rowRefs.map((r) => r.prospectRef === null)).toEqual([true, false]);
+  });
+});
+
+describe("D19 vice president is VP / Director / Head (user decision 26/12)", () => {
+  it("blank Seniority + a vice-president title → VP in finalize; PY's rule (pyCompat) gives C-level", () => {
+    const a = acc({ company: "Acme", website: "acme.com" }, { key: "acme.com" });
+    const p = pro(a, { full_name: "Lan", email: "lan@acme.com", title: "Senior Vice President, Sales", seniority: null }, { key: "lan@acme.com" });
+    expect(runEngine({ snapshot: snap({ accounts: [a], prospects: [p] }), sourceLabel: "S" }).db.prospects[0]!.f.Seniority).toBe("VP / Director / Head");
+    expect(runEngine({ snapshot: snap({ accounts: [a], prospects: [p] }), sourceLabel: "S", pyCompat: true }).db.prospects[0]!.f.Seniority).toBe("C-level / Founder");
+  });
+});

@@ -61,11 +61,13 @@ export type EngineInput = {
   keepCandidates?: boolean;
   /** Oracle only: similar_accounts over every account, by id, before the rows (PY scan_existing, 858, without its cap). */
   similarAll?: boolean;
+  /** Parity only: no D18 / D19 (src/domain/engine/db.ts DbOptions). */
+  pyCompat?: boolean;
 };
 
 /** Merges, rows, finalize, ChangeSet. */
 export function runEngine(input: EngineInput): EngineRun {
-  const db = new MergeDb(input.snapshot, { keepCandidates: input.keepCandidates });
+  const db = new MergeDb(input.snapshot, { keepCandidates: input.keepCandidates, pyCompat: input.pyCompat });
   for (const m of input.merges ?? []) applyMerge(db, m.entity, m.keepId, m.dropId, m.reviewId);
   if (input.similarAll) for (const id of [...db.accounts.keys()].sort((x, y) => x - y)) db.similarAccountsAll(id);
   const rows = input.tables ? ingestIntoDb(db, input.tables, input.sourceLabel) : [];

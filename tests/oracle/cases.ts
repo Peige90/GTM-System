@@ -244,7 +244,7 @@ function handCases(): Case[] {
   for (const v of [...SIZE_TEXT, "1000-5000+", "+1000 to 5000", "100k", "99k", "10", "11", "50", "51", "200", "201", "225", "501", "1001", "10-11", "50-51", "100-400", "1-2-900", "999999", "1000000", "1000000 or 20", "5+", "+", "1.000", "12 k"]) out.push(c("size_band", S(v)));
   out.push(c("size_band", T.int(250)), c("size_band", T.float(1500.5)));
   for (const v of [...TITLES, "", "ếceo", "cfo-elect", "headhunter", "Teamlead", "CIO", "CRO", "CPO", "CDO", "COO", "CTO", "CFO", "CEO", "CXO", "CSO", "Vice President", "SVP", "President", "Chairman", "Founders", "Co-owner", "Partnerships Manager", "Managing Directors",
-    "Group CEOs", "Director & CEOs", "MD", "MDs", "VP", "VPs", "Directorate", "Headmaster", "Product Manager", "Tech Lead", "Principal", "Senior", "Chief of Staff", "Sales Director", "Senior Director", "Lead Partner", "Manager, Office of the President"]) out.push(c("seniority", S(v)));
+    "Group CEOs", "Director & CEOs", "MD", "MDs", "VP", "VPs", "Directorate", "Headmaster", "Product Manager", "Tech Lead", "Principal", "Senior", "Chief of Staff", "Sales Director", "Senior Director", "Lead Partner", "Manager, Office of the President", "Vice President", "Senior Vice President", "Vice-President of Sales", "Vice President & CFO", "President"]) out.push(c("seniority", S(v)));
   for (const a of [
     { Country: "Vietnam", Industry: "Fintech & Payments", "Account type": "Direct client", "Business line": "GEM" },
     { Country: "Narnia", Industry: "", "Account type": "Partner (Consultancy/SI)" },

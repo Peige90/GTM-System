@@ -148,10 +148,21 @@ const C_LEVEL = pyRegex(String.raw`\bc[eotfirpd]o\b|chief|founder|owner|presiden
 const VP_LEVEL = pyRegex(String.raw`\bvp\b|vice president|director|head`);
 const MANAGER = pyRegex(String.raw`manager|lead|principal|senior`);
 
-/** PY seniority (154): job title → seniority band; "" when empty. */
-export function seniority(title: Cell): string {
+/** D19: "vice president" in any spacing or hyphenation (Vice President, Vice-President, Senior Vice President). */
+const VICE_PRESIDENT = pyRegex(String.raw`vice[\s-]*president`);
+const VICE_PRESIDENT_ALL = pyRegex(String.raw`vice[\s-]*president`, "g");
+
+/**
+ * PY seniority (154): job title → seniority band; "" when empty.
+ * D19 (user decision 26/12, PLAN §3.4): PY tests C-level first, and "president"
+ * is C-level, so "Vice President" came out C-level / Founder. The app reads a
+ * vice president as VP / Director / Head, unless the rest of the title is
+ * C-level on its own ("VP & CFO"). `d19: false` is PY's rule (parity only).
+ */
+export function seniority(title: Cell, opts: { d19?: boolean } = {}): string {
   const t = s(title).toLowerCase();
   if (!t) return "";
+  if (opts.d19 !== false && VICE_PRESIDENT.test(t)) return C_LEVEL.test(t.replace(VICE_PRESIDENT_ALL, " ")) ? "C-level / Founder" : "VP / Director / Head";
   if (C_LEVEL.test(t)) return "C-level / Founder";
   if (VP_LEVEL.test(t)) return "VP / Director / Head";
   if (MANAGER.test(t)) return "Manager / Lead";

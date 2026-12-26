@@ -152,6 +152,12 @@ function memo<T>(fn: (v: V | undefined) => T): (v: V | undefined) => T {
 export type DbOptions = {
   /** D5: also keep the full similar_accounts candidate list (oracle). */
   keepCandidates?: boolean;
+  /**
+   * Parity only: PY's behaviour where the app deviates by a user decision
+   * (26/12): no D18 (row notes kept on the account when no prospect is created)
+   * and no D19 (vice president → VP). parity:* runs both ways and counts the difference.
+   */
+  pyCompat?: boolean;
 };
 
 export class MergeDb {
@@ -181,6 +187,11 @@ export class MergeDb {
    */
   private deferReindex = false;
   private indexStale = false;
+  /** D18 notes kept on an account (row → account notes line), for parity's D18 count. */
+  d18Notes: { acc: number; line: string }[] = [];
+  get pyCompat(): boolean {
+    return this.opts.pyCompat === true;
+  }
   private readonly k = {
     host: memo(host),
     root: memo(rootDomain),
@@ -916,7 +927,7 @@ export class MergeDb {
     for (const p of this.prospects) {
       const a = this.acc(p.acc);
       p.f["Prospect key"] = prospectKey(p.f, a.f["Account key"]!);
-      if (!s(p.f.Seniority) && !p.locked.has("seniority")) p.f.Seniority = seniority(p.f.Title);
+      if (!s(p.f.Seniority) && !p.locked.has("seniority")) p.f.Seniority = seniority(p.f.Title, { d19: !this.pyCompat });
       if (!s(p.f.Status)) p.f.Status = "Target";
       if (!s(p.f.Outcome) && !p.locked.has("outcome")) p.f.Outcome = p.f.Status !== "Target" ? "Open" : "Not started";
       this.flagConflicts(p);

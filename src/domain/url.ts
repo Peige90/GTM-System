@@ -4,6 +4,10 @@
 // `cr=<tagId>.<metric>`. Serialization omits defaults and uses a fixed key order,
 // so parse(serialize(f)) equals f and equal filters give equal URLs. Works in the
 // browser and on the server (URLSearchParams only).
+// The free-text search `q` is NOT in the URL (user decision 26/12): request URLs
+// land in the Vercel logs, and a search is often a person's name. The list keeps
+// it in client state and runs it through a Server Action (POST body); a `q=` in
+// an old link is ignored.
 import type { z } from "zod";
 import {
   AccountFilter,
@@ -98,7 +102,6 @@ function codec<S extends z.ZodType>(schema: S, spec: Spec): UrlCodec<S> {
 const pageSpec = { sort: "string", dir: "string", page: "int", pageSize: "int" } as const satisfies Spec;
 
 export const accountFilterUrl = codec(AccountFilter, {
-  q: "string",
   tags: "list",
   country: "list",
   region: "list",
@@ -124,7 +127,6 @@ export const accountFilterUrl = codec(AccountFilter, {
 });
 
 export const prospectFilterUrl = codec(ProspectFilter, {
-  q: "string",
   tags: "list",
   country: "list",
   region: "list",

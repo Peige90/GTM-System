@@ -170,7 +170,7 @@ async function main(): Promise<number> {
 
     const fieldMap = { account: [...ACCOUNT_FIELD_OF], prospect: [...PROSPECT_FIELD_OF] };
     const all: { run: string; m: Mismatch }[] = [];
-    const devTotal = { D1: 0, D5: 0, D8: 0, D16: 0, D12: 0, D1_changeset: 0, D5D8_changeset: 0, D16_changeset: 0 };
+    const devTotal = { D1: 0, D5: 0, D8: 0, D16: 0, D12: 0, D18: 0, D19: 0, D1_changeset: 0, D5D8_changeset: 0, D16_changeset: 0 };
     const compared = { runs: 0, accounts: 0, prospects: 0, reviews: 0, rows: 0, candidateCalls: 0, merges: 0 };
     let finalizeMs = 0;
     const csFiles: string[] = [];
@@ -186,7 +186,8 @@ async function main(): Promise<number> {
         appTables = read.map((t) => ({ sheet: t.sheet, headers: t.headers, mapping: t.mapping, body: t.body }));
         sourceLabel = pyInboxLabel(run.fileName!, tables, MDATE);
       }
-      const ts = runEngine({ snapshot: built.snapshot, sourceLabel, tables, merges: built.merges, keepCandidates: true, similarAll: run.similarAll });
+      // pyCompat: the comparison with PY runs without D18 / D19; the app run below proves them.
+      const ts = runEngine({ snapshot: built.snapshot, sourceLabel, tables, merges: built.merges, keepCandidates: true, similarAll: run.similarAll, pyCompat: true });
       finalizeMs = Math.max(finalizeMs, ts.finalizeMs);
       // Canary only: force value mismatches so the printer's paths run over marker data (B-4).
       if (process.env.GTM_PARITY_CANARY_PERTURB === "1") {
@@ -233,11 +234,19 @@ async function main(): Promise<number> {
       devTotal.D16_changeset += cc.deviations.D16;
       // D12: the app maps Last touch; the run differs from the PY-mapped one only in Notes and Last touch
       if (appTables && tables && appTables.some((t, k) => [...t.mapping.values()].length !== [...tables![k]!.mapping.values()].length)) {
-        const app = runEngine({ snapshot: built.snapshot, sourceLabel, tables: appTables, merges: built.merges });
+        const app = runEngine({ snapshot: built.snapshot, sourceLabel, tables: appTables, merges: built.merges, pyCompat: true });
         const fileDates = new Set<string>();
         for (const tb of appTables) for (const [ci, f] of tb.mapping) if (f === "last_touch") for (const r of tb.body) { const d = todate(r[ci] ?? null); if (d) fileDates.add(d); }
         const r = checkD12(ts.db, app.db, fileDates);
         devTotal.D12 += r.records;
+        for (const m of r.mismatches) all.push({ run: run.name, m });
+      }
+      // D18 / D19: the same run with the app's rules differs only by the kept notes (D18) and vice-president seniority (D19).
+      {
+        const appRun = runEngine({ snapshot: built.snapshot, sourceLabel, tables, merges: built.merges, similarAll: run.similarAll });
+        const r = checkD18D19(ts.db, appRun.db);
+        devTotal.D18 += r.d18;
+        devTotal.D19 += r.d19;
         for (const m of r.mismatches) all.push({ run: run.name, m });
       }
       for (const a of ts.db.accounts.values()) for (const v of Object.values(a.f)) if (typeof v === "string" && v.length > TEXT_MAX) overText++;
@@ -336,6 +345,49 @@ function runOracleAllowFail(args: string[]): { file: string; errors: string[] }[
 }
 
 /** D12 proof: the app-mapped run equals the PY-mapped run except Notes (no "Last touch: …" text) and Last touch, which only moves up to a date of the file (max rule, never an overwrite). */
+/** D18 / D19 (user decisions 26/12): `py` ran with pyCompat, `app` with the app's rules, on the same input. */
+export function checkD18D19(py: MergeDb, app: MergeDb): { d18: number; d19: number; mismatches: Mismatch[] } {
+  const mismatches: Mismatch[] = [];
+  const add = (cls: string, a: string, b: string) => mismatches.push({ cls, ordinal: null, isNew: false, py: a, ts: b });
+  const pyAcc = new Map([...py.accounts.values()].map((a) => [a.ref, a]));
+  const kept = new Map<number, string[]>();
+  for (const n of app.d18Notes) kept.set(n.acc, [...(kept.get(n.acc) ?? []), n.line]);
+  let d18 = 0;
+  if (pyAcc.size !== app.accounts.size) add("d18d19.account_count", String(pyAcc.size), String(app.accounts.size));
+  for (const a of app.accounts.values()) {
+    const p = pyAcc.get(a.ref);
+    if (!p) {
+      add("d18d19.account_missing", "", a.ref);
+      continue;
+    }
+    for (const col of Object.keys(a.f)) {
+      const x = p.f[col] ?? null;
+      const y = a.f[col] ?? null;
+      if (x === y) continue;
+      const lines = kept.get(a.id) ?? [];
+      const expected = lines.reduce((acc, l) => (acc.includes(l) ? acc : `${acc}\n${l}`.trim()), x ?? "");
+      if (col === "Notes" && lines.length && y === expected) d18 += lines.length;
+      else add(`d18d19.account_${col === "Notes" ? "notes" : "other"}`, x ?? "", y ?? "");
+    }
+  }
+  const pyPro = new Map(py.prospects.map((p) => [p.ref, p]));
+  let d19 = 0;
+  if (pyPro.size !== app.prospects.length) add("d18d19.prospect_count", String(pyPro.size), String(app.prospects.length));
+  for (const p of app.prospects) {
+    const q = pyPro.get(p.ref);
+    if (!q) {
+      add("d18d19.prospect_missing", "", p.ref);
+      continue;
+    }
+    for (const col of Object.keys(p.f)) {
+      if ((q.f[col] ?? null) === (p.f[col] ?? null)) continue;
+      if (col === "Seniority" && q.f[col] === "C-level / Founder" && p.f[col] === "VP / Director / Head" && /vice[\s-]*president/iu.test(p.f.Title ?? "")) d19++;
+      else add(`d18d19.prospect_${col === "Seniority" ? "seniority" : "other"}`, q.f[col] ?? "", p.f[col] ?? "");
+    }
+  }
+  return { d18, d19, mismatches };
+}
+
 function checkD12(pyMapped: MergeDb, appMapped: MergeDb, fileDates: ReadonlySet<string>): { records: number; mismatches: Mismatch[] } {
   const mm: Mismatch[] = [];
   let records = 0;

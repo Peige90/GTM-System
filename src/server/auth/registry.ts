@@ -25,6 +25,8 @@ export const ACTIONS = {
   // G3: import actions with their service (the page is G4).
   "import#previewAction": "admin",
   "import#commitAction": "admin",
+  // List search by POST (user decision 26/12: no search text in URLs).
+  "list#searchListAction": "user",
 } as const satisfies Record<string, Access>;
 
 /** Route handlers under src/app/api. */

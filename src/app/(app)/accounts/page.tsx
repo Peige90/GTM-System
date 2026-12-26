@@ -1,15 +1,17 @@
 // Accounts & Prospects list (SPEC §3.3, PLAN M5.4, Pen frame "Accounts List").
 // Mode, filters and sort are the URL (both ways): every picker pushes a URL,
 // this page parses it with the shared codec and queries with the same filter
-// the dashboard counted. Read-only: bulk tag, export and import arrive in G4.
+// the dashboard counted. The free-text search is not in the URL (user decision
+// 26/12): SearchableList runs it through a Server Action. Read-only: bulk tag,
+// export and import arrive in G4.
 import Link from "next/link";
 import { MultiSelect } from "@/components/filters/multi-select";
-import { SearchBox } from "@/components/filters/search-box";
-import { ListTable, type HeaderFilter } from "@/components/list/list-table";
+import type { HeaderFilter } from "@/components/list/list-table";
+import { SearchableList } from "@/components/list/searchable-list";
 import { withParams } from "@/components/links";
 import { formatInt } from "@/components/ui/format";
 import { Icon } from "@/components/ui/icons";
-import { Notice, Pagination, Segmented } from "@/components/ui/primitives";
+import { Notice, Segmented } from "@/components/ui/primitives";
 import { ACCOUNT_COLUMNS, DEFAULT_ACCOUNT_COLUMNS, DEFAULT_PROSPECT_COLUMNS, PROSPECT_COLUMNS, type AccountFilter, type ProspectFilter } from "@/domain/filters";
 import { parseListState } from "@/domain/url";
 import { requireUser } from "@/server/auth/guards";
@@ -120,8 +122,6 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
     <MultiSelect key={param} label={label} param={param} options={opts} selected={sel} basePath="/accounts" query={query} hint={hint} />
   );
   const columns = (isAccounts ? ACCOUNT_COLUMNS : PROSPECT_COLUMNS).map((c) => ({ id: c.id, label: c.label, sortable: c.sortable }));
-  const first = (page.page - 1) * page.pageSize + 1;
-  const last = first + page.rows.length - 1;
 
   return (
     <div className="space-y-4" data-testid={`list-${mode}`}>
@@ -131,27 +131,20 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
           { label: <>Prospects <span className="tabular-nums">{formatInt(prospectsTotal)}</span></>, href: "/accounts?mode=prospects", active: !isAccounts, testId: "mode-prospects" },
         ]}
       />
-      <div className="flex flex-wrap items-end justify-between gap-3 pb-2">
-        <p className="flex items-baseline gap-3">
-          <span className="font-serif text-title leading-none text-leaf" data-testid="list-total">
-            {formatInt(page.total)}
-          </span>
-          <span className="text-meta text-cool-gray">{isAccounts ? "accounts" : "prospects"} match</span>
-        </p>
-      </div>
-      <ListTable
+      <SearchableList
         mode={mode}
         columns={columns}
         // Website sits under the company and title under the name (as in the Pen frame), so the table fits (review design 3).
         defaultColumns={isAccounts ? DEFAULT_ACCOUNT_COLUMNS.filter((c) => c !== "website") : DEFAULT_PROSPECT_COLUMNS.filter((c) => c !== "title")}
-        rows={page.rows as unknown as (Record<string, unknown> & { id: string })[]}
+        initial={page as unknown as { rows: (Record<string, unknown> & { id: string })[]; total: number; page: number; pageSize: number }}
         sort={filter.sort}
         dir={filter.dir}
         query={query}
         headerFilters={header}
-        toolbar={
+        placeholder={isAccounts ? "Company, website or key" : "Name, email, title or company"}
+        sortLabel={`sorted by ${columns.find((c) => c.id === filter.sort)?.label.toLowerCase()} (${filter.dir === "asc" ? "ascending" : "descending"}), then ${isAccounts ? "company" : "name"}`}
+        filters={
           <>
-            <SearchBox key={f.q ?? ""} value={f.q ?? ""} basePath="/accounts" query={query} placeholder={isAccounts ? "Company, website or key" : "Name, email, title or company"} />
             {bar("tags", "Tags", tagOptions, f.tags, tagHint)}
             {bar("country", "Country", countryOptions, f.country)}
             {bar("industry", "Industry", options.industry, f.industry)}
@@ -177,13 +170,6 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
           )
         }
       />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-2xs text-cool-gray">
-          {page.total ? `Rows ${formatInt(first)}–${formatInt(last)} of ${formatInt(page.total)}` : "No rows"} · sorted by {columns.find((c) => c.id === filter.sort)?.label.toLowerCase()} ({filter.dir === "asc" ? "ascending" : "descending"}), then{" "}
-          {isAccounts ? "company" : "name"}
-        </p>
-        <Pagination page={page.page} pageSize={page.pageSize} total={page.total} hrefFor={(p) => withParams(query, { page: p === 1 ? undefined : String(p) }, "/accounts")} />
-      </div>
     </div>
   );
 }

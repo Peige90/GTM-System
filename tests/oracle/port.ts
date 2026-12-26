@@ -95,6 +95,8 @@ export const PORT: Record<string, (args: unknown[]) => Typed | Promise<Typed>> =
   industry_norm: (vals) => T.str(industryNorm(...vals.map(cell))),
   size_band: ([v]) => T.str(sizeBand(cell(v))),
   seniority: ([v]) => T.str(seniority(cell(v))),
+  /** PY's rule without D19 (compare.ts proves each D19 case against it). */
+  seniority_py_compat: ([v]) => T.str(seniority(cell(v), { d19: false })),
   segment: ([a]) => T.str(segment(rec(a))),
   norm_header: ([h]) => T.str(normHeader(cell(h))),
   map_headers: ([hs]) => dict(mapHeaders(hs as Cell[])),

@@ -33,7 +33,7 @@ async function parity(dir: string): Promise<string | null> {
     }
     let ts;
     try {
-      ts = runEngine({ snapshot: built.snapshot, sourceLabel: label, tables, merges: built.merges, keepCandidates: true });
+      ts = runEngine({ snapshot: built.snapshot, sourceLabel: label, tables, merges: built.merges, keepCandidates: true, pyCompat: true });
     } catch {
       return "throw";
     }

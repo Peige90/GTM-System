@@ -5,7 +5,9 @@
 // source label is injected (PY builds it from the file name, the LLM guess
 // and the file's mtime, 882-891: `pyInboxLabel` reproduces it for parity).
 // D12: a mapped Last touch column raises the last touch (max rule) instead of
-// landing in Notes as an unmapped column. Pure: no I/O, no clock.
+// landing in Notes as an unmapped column. D18: a row PY counts as a person
+// (company LinkedIn) but that creates no prospect keeps its notes on the account.
+// Pure: no I/O, no clock.
 import { guessLlm, normHeader } from "../aliases";
 import { rootDomain } from "../keys";
 import { type Cell, pyRegex, pySlice, s, todate } from "../normalize";
@@ -145,6 +147,16 @@ export function ingestTables(db: MergeDb, tables: readonly EngineTable[], label:
           { "Full name": full, Title: v.title ?? "", Email: email, Phone: v.phone ?? "", LinkedIn: li, Status: status || "Target", "Owner / PIC": v.owner ?? "", _pnotes: pnotes },
           src,
         );
+        // D18 (user decision 26/12): a company LinkedIn URL makes PY 937 count the row as a
+        // person; when no prospect comes of it (no name, no /in/ slug, no email) PY drops the
+        // row's Notes and unmapped columns. The app keeps them on the account, as PY does
+        // for a row without a person.
+        if (pro === null && pnotes && !db.pyCompat) {
+          const a = db.acc(iid);
+          const before = a.f.Notes;
+          db.addNote({ entity: "account", a }, src, pnotes);
+          if (a.f.Notes !== before) db.d18Notes.push({ acc: iid, line: `[${src}] ${s(pnotes)}` });
+        }
       }
       if (v.last_touch !== undefined) applyLastTouch(db, iid, pro, v.last_touch, src);
       out.push({ row: n, acc: iid, pro, skipped: false });

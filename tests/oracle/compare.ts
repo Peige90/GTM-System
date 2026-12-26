@@ -123,19 +123,25 @@ function isInsidePort(py: Typed, ts: Typed): boolean {
   );
 }
 
-export type Outcome = { status: "exact" | "deviation" | "mismatch"; d6: boolean; d17: boolean; port: Typed } & Notes;
+export type Outcome = { status: "exact" | "deviation" | "mismatch"; d6: boolean; d17: boolean; d19: boolean; port: Typed } & Notes;
+
+/** D19: the port reads a vice-president title as VP; PY's rule (port without D19) must give PY's answer. */
+const D19_TITLE = /vice[\s-]*president/iu;
 
 export async function evaluate(cs: Case, py: Typed): Promise<Outcome> {
   const port = await runPort(cs.fn, cs.args);
   const reader = cs.fn === "read_table_rows";
   const notes: Notes = { floatCells: 0, d12: 0 };
-  const out = { d6: false, d17: false, port };
+  const out = { d6: false, d17: false, d19: false, port };
   if (equal(py, port, { cells: reader, d12: reader || cs.fn === "map_headers" }, notes)) {
     return { ...out, ...notes, status: notes.floatCells || notes.d12 ? "deviation" : "exact" };
   }
   const none: Notes = { floatCells: 0, d12: 0 };
   if (cs.dev === "D6" && equal(py, await runPort(cs.fn, cs.args.map((a) => floatsAsText(a, true)))) && equal(port, await runPort(cs.fn, cs.args.map((a) => floatsAsText(a, false))))) {
     return { ...out, ...none, d6: true, status: "deviation" };
+  }
+  if (cs.fn === "seniority" && canonical(port) === canonical(T.str("VP / Director / Head")) && D19_TITLE.test(String((cs.args[0] as { v?: unknown }).v ?? "")) && equal(py, await runPort("seniority_py_compat", cs.args))) {
+    return { ...out, ...none, d19: true, status: "deviation" };
   }
   if (cs.dev === "D17") {
     const file = (cs.args[0] as { v: string }).v;

@@ -12,7 +12,8 @@ Everything here is generated or hand-written; nothing is copied from the real wo
   CRLF, odd Vietnamese headers, Thai/Chinese/Vietnamese/Japanese names, legal suffixes, `.co.th`/`.com.au`
   domains, free-mail emails), `research_bom.csv` (UTF-8 BOM, preamble rows, quoted delimiters and line breaks,
   fullwidth/Greek text), `contacts_utf16.tsv` (UTF-16-LE with BOM, person list), `accounts_name_location.csv`
-  (account list with "Name" and "Location" columns). `pnpm parity:functions` also writes more edge files (cp1258,
+  (account list with "Name" and "Location" columns), `company_linkedin_vp.csv` (a company LinkedIn URL row with notes and no
+  person → D18; vice-president titles → D19; G3). `pnpm parity:functions` also writes more edge files (cp1258,
   latin-1, UTF-16 without BOM, NUL, field limit, a multi-sheet xlsx) to a temp dir.
 - `xlsx/` — hand-made workbooks written by `tests/oracle/make_xlsx_fixtures.py`: `dimension_*.xlsx` (the same table with
   a correct, too small, oversized or missing `<dimension>` tag, D17) and `cell_types.xlsx` (numbers stored as `250.0`,

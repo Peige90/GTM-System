@@ -31,7 +31,7 @@ async function main(): Promise<number> {
 
     const perFn = new Map<string, { n: number; bad: number }>();
     const dump: unknown[] = [];
-    const n = { exact: 0, d6: 0, d6ReaderFiles: 0, d6ReaderCells: 0, d12: 0, d17: 0, mismatches: 0 };
+    const n = { exact: 0, d6: 0, d6ReaderFiles: 0, d6ReaderCells: 0, d12: 0, d17: 0, d19: 0, mismatches: 0 };
     for (let i = 0; i < cases.length; i++) {
       const cs = cases[i]!;
       const o = await evaluate(cs, results[i]!);
@@ -41,6 +41,7 @@ async function main(): Promise<number> {
       n.d6ReaderCells += o.floatCells;
       if (o.d12) n.d12++;
       if (o.d17) n.d17++;
+      if (o.d19) n.d19++;
       const stat = perFn.get(cs.fn) ?? { n: 0, bad: 0 };
       stat.n++;
       if (o.status === "mismatch") {

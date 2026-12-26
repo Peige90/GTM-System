@@ -12,7 +12,7 @@ export const KEYWORD_REGEXES: { file: string; name: string; equivalent?: Record<
   { file: "status.ts", name: "MEETING" },
   { file: "status.ts", name: "OUTREACH" },
   { file: "rules.ts", name: "C_LEVEL" },
-  { file: "rules.ts", name: "VP_LEVEL", equivalent: { "vice president": "C_LEVEL is tested first and has 'president', in PY too (157-158): 'Vice President' is C-level / Founder" } },
+  { file: "rules.ts", name: "VP_LEVEL", equivalent: { "vice president": "D19 answers every title containing vice president (any spacing or hyphen) before VP_LEVEL is tested; with d19: false (PY) C_LEVEL's 'president' is tested first (PY 157-158)" } },
   { file: "rules.ts", name: "MANAGER" },
   { file: "reader.ts", name: "SKIP_SHEET_RE" },
 ];
@@ -245,6 +245,8 @@ MUTATIONS.push(
       };`),
   // ingest_file
   m(I, "pyRegex(String.raw`\\besg\\b`)", "pyRegex(String.raw`esg`)"),
+  // D18 (killed by the engine unit tests: parity runs with pyCompat)
+  m(I, `if (pro === null && pnotes && !db.pyCompat) {`, `if (false) {`),
   m(I, '![...personCols].every((c) => c === "email")', "true"),
   m(I, "const d = rootDomain(email) || rootDomain(v.website ?? null);", "const d = rootDomain(v.website ?? null);"),
   m(I, "|stt|", "|"),

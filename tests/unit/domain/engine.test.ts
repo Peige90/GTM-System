@@ -254,10 +254,13 @@ describe("ingest_file (PY 877-954)", () => {
     const emailOnly = runEngine({ snapshot: snap({}), sourceLabel: "S", tables: [table(MAP, ["Company", "Email"], [["Acme", "a@acme.com"]])] });
     expect(emailOnly.changeSet.prospects.create).toEqual([]);
     // PY 907-909 keeps `li` after moving it to company_linkedin, so the row "has a person": the notes go to the
-    // prospect path, and upsert_prospect returns at once (no name, no /in/ slug, no email) — the notes are dropped.
-    const li = runEngine({ snapshot: snap({}), sourceLabel: "S", tables: [table(MAP, ["Company", "LinkedIn", "Email", "Notes"], [["Acme", "https://linkedin.com/company/acme", "", "hello"]])] });
+    // prospect path, and upsert_prospect returns at once (no name, no /in/ slug, no email) — PY drops the notes;
+    // the app keeps them on the account (D18, user decision 26/12).
+    const tables = [table(MAP, ["Company", "LinkedIn", "Email", "Notes"], [["Acme", "https://linkedin.com/company/acme", "", "hello"]])];
+    const li = runEngine({ snapshot: snap({}), sourceLabel: "S", tables });
     expect(li.changeSet.accounts.create[0]!.fields.linkedin_company).toBe("https://linkedin.com/company/acme");
-    expect(li.changeSet.accounts.create[0]!.fields.notes).toBeUndefined();
+    expect(li.changeSet.accounts.create[0]!.fields.notes).toBe("[S] hello");
+    expect(runEngine({ snapshot: snap({}), sourceLabel: "S", tables, pyCompat: true }).changeSet.accounts.create[0]!.fields.notes).toBeUndefined();
     expect(li.changeSet.prospects.create).toEqual([]);
     expect(li.changeSet.rowRefs).toEqual([{ row: 0, accountRef: "tmp:acc:1", prospectRef: null }]);
   });

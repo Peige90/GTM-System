@@ -87,7 +87,6 @@ describe("URL helpers", () => {
     status: ["Meeting", "Qualified Lead"],
     outcome: ["Open"],
     businessLine: ["GEM"],
-    q: "công ty & co",
     noProspects: true,
     missingIndustry: true,
     dataFlag: "Country suy luận",
@@ -118,9 +117,17 @@ describe("URL helpers", () => {
 
   it("defaults serialize to an empty query; equal filters give equal URLs", () => {
     expect(accountFilterUrl.serialize(AccountFilter.parse({})).toString()).toBe("");
-    expect(accountFilterUrl.serialize(AccountFilter.parse({ status: ["Meeting"], q: "x" })).toString()).toBe(
-      accountFilterUrl.serialize(AccountFilter.parse({ q: "x", status: ["Meeting"] })).toString(),
+    expect(accountFilterUrl.serialize(AccountFilter.parse({ status: ["Meeting"], outcome: ["Open"] })).toString()).toBe(
+      accountFilterUrl.serialize(AccountFilter.parse({ outcome: ["Open"], status: ["Meeting"] })).toString(),
     );
+  });
+
+  it("the search text never goes into the URL (user decision 26/12): serialize drops q, parse ignores q=", () => {
+    for (const codec of [accountFilterUrl, prospectFilterUrl] as const) {
+      const sp = codec.serialize({ ...(codec === accountFilterUrl ? AccountFilter : ProspectFilter).parse({ q: "Lan Tran", status: ["Meeting"] }) } as never);
+      expect(sp.toString()).toBe("status=Meeting");
+      expect((codec.parse(new URLSearchParams("q=Lan+Tran")).data as { q?: string }).q).toBeUndefined();
+    }
   });
 
   it("parses Next.js searchParams objects (string | string[])", () => {
@@ -178,11 +185,13 @@ describe("URL helpers", () => {
 
 describe("NUL in text (review G-R, H1)", () => {
   it("is rejected in every free-text field of both modes", () => {
-    for (const key of ["q", "country", "region", "industry", "segment", "dataFlag"]) {
+    expect(AccountFilter.safeParse({ q: "a\u0000b" }).success).toBe(false);
+    expect(ProspectFilter.safeParse({ q: "a\u0000b" }).success).toBe(false);
+    for (const key of ["country", "region", "industry", "segment", "dataFlag"]) {
       expect(accountFilterUrl.parse(new URLSearchParams([[key, "a\u0000b"]])).success, key).toBe(false);
       expect(accountFilterUrl.parse(new URLSearchParams([[key, "a\u0000"]])).success, key).toBe(false);
     }
-    for (const key of ["q", "country", "region", "industry", "seniority"]) {
+    for (const key of ["country", "region", "industry", "seniority"]) {
       expect(prospectFilterUrl.parse(new URLSearchParams([[key, "a\u0000b"]])).success, key).toBe(false);
     }
   });
