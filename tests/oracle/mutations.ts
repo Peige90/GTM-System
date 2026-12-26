@@ -142,8 +142,10 @@ async function main(): Promise<number> {
     });
     const engineAll = all.filter((x) => x.file.startsWith("engine/"));
     const engineKilled = engineAll.filter((x) => verdicts[all.indexOf(x)] !== "survived").length;
-    const byParity = engineAll.filter((x) => verdicts[all.indexOf(x)]!.startsWith("killed parity")).length;
-    console.log(`parity_mutations_engine mutants=${engineAll.length} killed=${engineKilled} by_parity=${byParity} by_unit=${engineAll.filter((x) => verdicts[all.indexOf(x)] === "killed unit").length}`);
+    const by = (v: string) => engineAll.filter((x) => verdicts[all.indexOf(x)] === v).length;
+    console.log(
+      `parity_mutations_engine mutants=${engineAll.length} killed=${engineKilled} parity_only=${by("killed parity")} unit_only=${by("killed unit")} both=${by("killed parity+unit")} killed_by_parity=${by("killed parity") + by("killed parity+unit")} killed_by_unit=${by("killed unit") + by("killed parity+unit")}`,
+    );
     console.log(`parity_mutations mutants=${all.length} killed=${killed} crashed=${crashed} equivalent=${equivalent} unexpected=${bad} jobs=${jobs} seconds=${Math.round((Date.now() - started) / 1000)}`);
     return bad === 0 ? 0 : 1;
   } finally {

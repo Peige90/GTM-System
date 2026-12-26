@@ -1,7 +1,7 @@
 // Started by mutations.ts inside a temp copy of the port for an engine mutant:
 // replays the TS engine on the cached PY runs (engine/oracle-prep.ts) and
-// runs the engine unit tests; if they pass, compares state and ChangeSet like
-// parity:synthetic. Prints "killed <by>" or "survived".
+// runs the engine unit tests and compares state and ChangeSet like
+// parity:synthetic. Prints "killed parity|unit|parity+unit" or "survived".
 // Usage: tsx tests/oracle/engine-mutant-worker.ts <oracle run dir>
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -49,17 +49,14 @@ async function parity(dir: string): Promise<string | null> {
 
 async function main() {
   const dir = process.argv[2]!;
-  // Unit tests first: most engine mutants die there, and they cost less than the parity replay.
+  // Both checks run on every mutant, so the report can tell what parity alone and the unit tests alone see.
   const r = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.mutant.mts", "--no-isolate", "tests/unit/domain/engine.test.ts", "tests/unit/domain/engine-deviations.test.ts"], {
     encoding: "utf8",
     stdio: ["ignore", "ignore", "ignore"],
   });
-  if (r.status !== 0) {
-    process.stdout.write("killed unit\n");
-    return;
-  }
+  const unit = r.status !== 0;
   const p = await parity(dir);
-  process.stdout.write(p ? `killed parity(${p})\n` : "survived\n");
+  process.stdout.write(unit || p ? `killed ${[p ? "parity" : "", unit ? "unit" : ""].filter((x) => x).join("+")}\n` : "survived\n");
 }
 
 void main();

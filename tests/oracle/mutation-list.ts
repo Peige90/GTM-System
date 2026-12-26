@@ -215,7 +215,7 @@ MUTATIONS.push(
   m(E, `todate(v)! < todate(A.f[k])!`, `todate(v)! > todate(A.f[k])!`),
   m(E, `} else if (STATUS_RANK[B.own] > STATUS_RANK[A.own]) A.own = B.own;`, `}`),
   m(E, `if (al && al !== accountKey(A.f)) {`, `if (al) {`),
-  m(E, `if (bli && bli !== liKey(pa.f.LinkedIn)) this.proAlias.set(\`li:\${bli}\`, pa);`, ``),
+  m(E, `if (bli && bli !== liKey(pa.f.LinkedIn) && !this.proAlias.has(\`li:\${bli}\`)) this.proAlias.set(\`li:\${bli}\`, pa);`, ``),
   // finalize
   m(E, `clash = [seen.get(k)!, iid];`, `clash = [iid, seen.get(k)!];`),
   m(E, `if (!s(a.f.Country) && truthy(a.f.Website)) set("Country", "country", countryFromDomain(a.f.Website));`, ``),
@@ -225,6 +225,17 @@ MUTATIONS.push(
   m(E, `      this.flagConflicts(t.a);`, ``),
   m(E, `if (A.f["Account key"] === B.f["Account key"]) continue;`, ``, "after finalize's merge loop no two live accounts share a key (PY 847 is unreachable for new rows too); the pair is already dropped as merged"),
   m(E, `if (!s(p.f.Seniority) && !p.locked.has("seniority"))`, `if (!s(p.f.Seniority))`),
+  // review gaps (G2 Critic)
+  m(E, `"global", "digital"`, `"digital"`),
+  m(E, `return items.includes(v) ? null : [...items, v].join(sep);`, `return items.some((x) => x.toLowerCase() === v.toLowerCase()) ? null : [...items, v].join(sep);`),
+  m(E, `set("Country", "country", countryNorm(a.f.Country) || a.f.Country);`, `set("Country", "country", countryNorm(a.f.Country));`),
+  m(E, `if (this.touched.has(iid) || !s(a.f.Region))`, `if (!s(a.f.Region))`),
+  m(E, `if (cur.includes(line)) return;`, `if (cur.split("\n").includes(line)) return;`),
+  m(E, `const set = (col: string, fid: string, v: V) => {
+        if (!a.locked.has(fid)) a.f[col] = v;
+      };`, `const set = (col: string, fid: string, v: V) => {
+        a.f[col] = v;
+      };`),
   // ingest_file
   m(I, "pyRegex(String.raw`\\besg\\b`)", "pyRegex(String.raw`esg`)"),
   m(I, '![...personCols].every((c) => c === "email")', "true"),
