@@ -223,8 +223,12 @@ function plain(v: ExcelJS.CellValue | undefined): ReaderCell {
  * columns 1..max_column. D17: the size is the real extent of the cells; openpyxl
  * trusts the sheet's <dimension> tag and drops cells outside a tag that is too small.
  */
+/** Physical rows a sheet may have before the grid is built (an import keeps ≤ 5,000 body rows). */
+export const MAX_SHEET_ROWS = 50_000;
+
 function sheetGrid(ws: ExcelJS.Worksheet): ReaderCell[][] {
   const maxRow = ws.rowCount;
+  if (maxRow > MAX_SHEET_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "A sheet has too many rows.", { rows: maxRow });
   let maxCol = 0;
   ws.eachRow({ includeEmpty: false }, (row) => {
     row.eachCell({ includeEmpty: false }, (_c, col) => {
@@ -246,7 +250,9 @@ async function xlsxGrids(raw: Uint8Array): Promise<[string, ReaderCell[][]][]> {
   let wb: ExcelJS.Workbook;
   try {
     wb = await loadXlsx(raw);
-  } catch {
+  } catch (e) {
+    // The zip-bomb guard's own refusals (too large / unreadable) keep their code.
+    if (e instanceof DomainError) throw e;
     throw new DomainError("IMPORT_UNREADABLE", "The workbook could not be read.", { reason: "xlsx" });
   }
   const grids: [string, ReaderCell[][]][] = [];
