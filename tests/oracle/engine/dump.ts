@@ -121,7 +121,10 @@ export function snapshotFromDump(d: InitialDump): BuiltSnapshot {
       key: a.oldKey,
       seq: i + 1,
       fields,
+      // PY's Status column is both: the stored rollup and, at migration, own_status (M2.2).
       ownStatus: isStatus(st) ? st : "Target",
+      status: isStatus(st) ? st : "Target",
+      lastTouch: pyText(a.cols["Last touch"]),
       sources: splitList(pyText(a.cols.Sources)),
       dataFlags: splitList(pyText(a.cols["Data flag"])),
       lockedFields: [],

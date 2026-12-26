@@ -10,6 +10,7 @@ import type { ChangeSet } from "../changeset";
 import { DomainError, NotImplementedError } from "../errors";
 import { accountKey, liKey, prospectKey } from "../keys";
 import { s } from "../normalize";
+import { rollup } from "../rollup";
 import type { Snapshot } from "../snapshot";
 import type { Clock } from "../time";
 import { STATUS_RANK, type Status } from "../vocab";
@@ -196,8 +197,9 @@ export type InvariantReport = {
 
 /**
  * Engine invariants used by migrate-excel step (d) and scripts/check-invariants.ts.
- * Fails on duplicate keys, orphan prospects and aliases that collide with
- * another record's live value; stale stored keys are counted, not failed (M2.6d).
+ * Fails on duplicate keys, orphan prospects, aliases that collide with another
+ * record's live value and a stored rollup (status, last touch) that differs from
+ * rollup(); stale stored keys are counted, not failed (M2.6d).
  */
 export function checkInvariants(snapshot: Snapshot): InvariantReport {
   const accountIds = new Set(snapshot.accounts.map((a) => a.id));
@@ -226,6 +228,17 @@ export function checkInvariants(snapshot: Snapshot): InvariantReport {
     const owner = (al.kind === "li" ? liveLi : liveEmail).get(al.value);
     return owner !== undefined && owner !== al.prospectId;
   }).length;
-  const ok = counts.duplicateAccountKeys + counts.duplicateProspectKeys + counts.aliasOnLiveKey + counts.prospectAliasOnLiveValue === 0;
+  // Rollup invariant (SPEC §4.1): stored status / last touch = rollup(own, prospects).
+  const prospectsOf = new Map<string, { id: string; status: Status; lastTouch: string | null }[]>();
+  for (const p of snapshot.prospects) prospectsOf.set(p.accountId, [...(prospectsOf.get(p.accountId) ?? []), { id: p.id, status: p.status, lastTouch: p.fields.last_touch ?? null }]);
+  counts.rollupStatusMismatch = 0;
+  counts.rollupLastTouchMismatch = 0;
+  for (const a of snapshot.accounts) {
+    const r = rollup({ ownStatus: a.ownStatus, ownLastTouch: a.fields.own_last_touch ?? null, prospects: prospectsOf.get(a.id) ?? [] });
+    if (r.status !== a.status) counts.rollupStatusMismatch++;
+    if ((r.lastTouch ?? null) !== (a.lastTouch ?? null)) counts.rollupLastTouchMismatch++;
+  }
+  const ok =
+    counts.duplicateAccountKeys + counts.duplicateProspectKeys + counts.aliasOnLiveKey + counts.prospectAliasOnLiveValue + counts.rollupStatusMismatch + counts.rollupLastTouchMismatch === 0;
   return { ok, counts };
 }

@@ -316,7 +316,7 @@ def db_from_snapshot(snap, fmap):
         for excel, fid in acc_cols.items():
             if fid not in ('sources', 'data_flags', 'own_status'):
                 r[excel] = a['fields'].get(fid)
-        r['Status'] = a['ownStatus']  # PY's Status as loaded; finalize rolls the prospects up (812)
+        r['Status'] = a['status']  # PY's Status as loaded = the stored rollup; finalize raises it again (812)
         r['Account key'] = a['key']
         r['Key phụ (đã gộp)'] = '; '.join(aliases.get(a['id'], [])) or None
         r['Campaign / List'] = '; '.join(a['tags'])

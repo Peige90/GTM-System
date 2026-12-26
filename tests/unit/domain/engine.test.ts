@@ -345,6 +345,12 @@ describe("checkInvariants", () => {
     const bad = checkInvariants(snap({ accounts: [a, b], accountAliases: [{ aliasKey: "acme.com", accountId: b.id }] }));
     expect(bad.ok).toBe(false);
     expect(bad.counts.aliasOnLiveKey).toBe(1);
+    const c = acc({ company: "Gamma", website: "gamma.com", own_last_touch: "2026-01-01" }, { key: "gamma.com", ownStatus: "Outreach", status: "Outreach", lastTouch: "2026-01-01" });
+    const pc = pro(c, { full_name: "P", email: "p@gamma.com", last_touch: "2026-02-01" }, { key: "p@gamma.com", status: "Meeting" });
+    const stale = checkInvariants(snap({ accounts: [c], prospects: [pc] }));
+    expect(stale).toEqual({ ok: false, counts: expect.objectContaining({ rollupStatusMismatch: 1, rollupLastTouchMismatch: 1 }) });
+    const fixed = checkInvariants(snap({ accounts: [{ ...c, status: "Meeting", lastTouch: "2026-02-01" }], prospects: [pc] }));
+    expect(fixed.ok).toBe(true);
     const orphan = checkInvariants(snap({ accounts: [a], prospects: [pro(b, { full_name: "X" })] }));
     expect(orphan).toEqual({ ok: false, counts: expect.objectContaining({ orphanProspects: 1 }) });
   });
@@ -414,5 +420,21 @@ describe("PY boundary rules (each kills one engine mutant of parity:mutations)",
     expect(f.linkedin_company).toBe("https://linkedin.com/company/one-page");
     const loc = runEngine({ snapshot: snap({}), sourceLabel: "S", tables: [table(MAP, ["Company", "Country", "Location"], [["Two", "", "Hanoi"], ["Three", "Vietnam", "Hanoi"]])] });
     expect(loc.changeSet.accounts.create.map((x) => x.fields.notes ?? null)).toEqual([null, "[S] Location: Hanoi"]);
+  });
+});
+
+describe("Snapshot D5 order (write_workbook 1017-1019)", () => {
+  it("accounts by rolled-up status desc, company by code point, seq; prospects by account order, status desc, name", async () => {
+    const { compareAccountsD5, compareProspectsD5 } = await import("@/domain/snapshot");
+    const a = acc({ company: "beta" }, { seq: 1, ownStatus: "Target", status: "Meeting" });
+    const b = acc({ company: "Alpha" }, { seq: 2, status: "Meeting" });
+    const c = acc({ company: "Zed" }, { seq: 3, ownStatus: "Outreach", status: "Outreach" });
+    const d = acc({ company: "Ångström" }, { seq: 4, status: "Meeting" });
+    expect([c, d, a, b].sort(compareAccountsD5).map((x) => x.fields.company)).toEqual(["Alpha", "beta", "Ångström", "Zed"]);
+    const order = new Map([b, a].map((x, i) => [x.id, i]));
+    const p1 = pro(a, { full_name: "Lan" }, { status: "Target" });
+    const p2 = pro(b, { full_name: "Minh" }, { status: "Target" });
+    const p3 = pro(b, { full_name: "an" }, { status: "Meeting" });
+    expect([p1, p2, p3].sort(compareProspectsD5(order)).map((x) => x.fields.full_name)).toEqual(["an", "Minh", "Lan"]);
   });
 });

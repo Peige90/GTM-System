@@ -222,8 +222,8 @@ export class MergeDb {
       const f: Fields = {};
       for (const col of ACCOUNT_COLS) f[col] = null;
       for (const [col, fid] of ACCOUNT_FIELD_OF) if (fid !== "sources" && fid !== "data_flags") f[col] = (a.fields as Record<string, V | undefined>)[fid] ?? null;
-      // PY's Status column as loaded: the account's own status (finalize rolls the prospects up, PY 812).
-      f.Status = a.ownStatus;
+      // PY's Status column as loaded is the stored rollup (finalize raises it again from the prospects, PY 812).
+      f.Status = a.status;
       f["Account key"] = a.key;
       f[KEY_ALIAS_COL] = (aliasesOf.get(a.id) ?? []).join("; ") || null;
       f[TAGS_COL] = a.tags.join("; ") || null;

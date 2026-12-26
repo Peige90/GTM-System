@@ -14,6 +14,8 @@ export function acc(fields: Record<string, string | null>, extra: Partial<Snapsh
     seq: extra.seq ?? n,
     fields: { business_line: "GEM", account_type: "Direct client", outcome: "Not started", ...fields },
     ownStatus: (extra.ownStatus ?? "Target") as Status,
+    status: (extra.status ?? extra.ownStatus ?? "Target") as Status,
+    lastTouch: extra.lastTouch ?? fields.own_last_touch ?? null,
     sources: extra.sources ?? [],
     dataFlags: extra.dataFlags ?? [],
     lockedFields: extra.lockedFields ?? [],
