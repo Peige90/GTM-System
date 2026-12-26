@@ -131,20 +131,35 @@ export function mergeRecords(entity: "account" | "prospect", keepId: string, dro
   return runEngine({ snapshot: ctx.snapshot, sourceLabel: ctx.sourceLabel, merges: [{ entity, keepId, dropId, reviewId }] }).changeSet;
 }
 
-/** D13 result of step 1 when the edit would collide with another record's key. */
-export type KeyCollision = { kind: "key_collision"; withId: string; withLabel: string; dataVersion: number };
+/**
+ * D13 result of step 1 when the edit would collide with another record's key.
+ * `prospects`: prospect key collisions the edit causes (an account key change
+ * re-keys its name-keyed prospects; a merge of accounts brings prospects together):
+ * `id` would be merged into `withId` (the one already holding the key). They are
+ * never merged silently: step 2 lists them in `confirmProspectMerges`.
+ */
+export type KeyCollision = {
+  kind: "key_collision";
+  withId: string;
+  withLabel: string;
+  dataVersion: number;
+  prospects: { id: string; withId: string }[];
+};
 
 /**
  * updateFields step 1 / step 2 (D13): applies an intentional patch (locks the
- * fields) and runs finalize. Without `confirmMergeWith` a key collision returns
- * KeyCollision and nothing else; with it, the edited record is merged into
- * `confirmMergeWith` and the patch is re-applied to the kept record.
+ * fields), marks an edited account as touched (D2 recomputes its Segment and
+ * Region unless locked) and runs finalize. A collision with another record's key
+ * — or a prospect key collision the edit causes — returns KeyCollision and nothing
+ * else, unless step 2 confirms it: `confirmMergeWith` (the record the edited one
+ * collides with; the edited record is merged into it and the patch re-applied to
+ * the kept record) and `confirmProspectMerges` (ids of the prospects to merge away).
  */
 export function editFields(
   entity: "account" | "prospect",
   id: string,
   patch: Readonly<Record<string, string | null>>,
-  opts: { confirmMergeWith?: string },
+  opts: { confirmMergeWith?: string; confirmProspectMerges?: readonly string[] },
   ctx: EngineContext,
 ): ChangeSet | KeyCollision {
   const db = new MergeDb(ctx.snapshot);
@@ -161,29 +176,48 @@ export function editFields(
       } else rec.f[col] = value;
       rec.locked.add(fid);
     }
+    if (entity === "account") db.touched.add((rec as WAccount).id);
   };
+  const proKey = (p: WProspect) => prospectKey(p.f, accountKey(db.acc(p.acc).f));
   const collision = (rec: WAccount | WProspect): WAccount | WProspect | null => {
     if (entity === "account") {
       const k = accountKey(rec.f);
       for (const a of db.accounts.values()) if (a !== rec && accountKey(a.f) === k) return a;
       return null;
     }
-    const p = rec as WProspect;
-    const k = prospectKey(p.f, accountKey(db.acc(p.acc).f));
-    return db.prospects.find((x) => x !== p && prospectKey(x.f, accountKey(db.acc(x.acc).f)) === k) ?? null;
+    const k = proKey(rec as WProspect);
+    return db.prospects.find((x) => x !== rec && proKey(x) === k) ?? null;
   };
   const target = entity === "account" ? findAccount(db, id) : findProspect(db, id);
   apply(target);
   const other = collision(target);
   let keptRef = target.ref;
   if (other) {
-    const label = entity === "account" ? (other.f.Company ?? "") : (other.f["Full name"] ?? "");
-    if (opts.confirmMergeWith !== other.ref) return { kind: "key_collision", withId: other.ref, withLabel: label, dataVersion: ctx.snapshot.dataVersion };
+    // In memory only: the merge shows which prospects the edit brings together.
     if (entity === "account") db.mergeAccounts((other as WAccount).id, (target as WAccount).id, MERGE_EDIT_WHY, "edit_collision");
     else db.mergeProspects(other as WProspect, target as WProspect, MERGE_EDIT_WHY, "edit_collision");
     apply(other);
     keptRef = other.ref;
   }
+  // Cascaded prospect collisions (the snapshot has none: every one comes from this edit).
+  const pairs: [WProspect, WProspect][] = [];
+  if (entity === "account") {
+    const byKey = new Map<string, WProspect[]>();
+    for (const p of db.prospects) byKey.set(proKey(p), [...(byKey.get(proKey(p)) ?? []), p]);
+    for (const [k, group] of byKey) {
+      if (group.length < 2) continue;
+      const keep = group.find((p) => p.oldKey === k) ?? group[0]!;
+      for (const p of group) if (p !== keep) pairs.push([keep, p]);
+    }
+  }
+  const confirmed = new Set(opts.confirmProspectMerges ?? []);
+  const unconfirmedProspects = pairs.some(([, drop]) => !confirmed.has(drop.ref));
+  if ((other && opts.confirmMergeWith !== other.ref) || unconfirmedProspects) {
+    const first = other ?? pairs[0]![0];
+    const label = "Company" in first.f && entity === "account" && other ? (first.f.Company ?? "") : (first.f["Full name"] ?? "");
+    return { kind: "key_collision", withId: first.ref, withLabel: label, dataVersion: ctx.snapshot.dataVersion, prospects: pairs.map(([keep, drop]) => ({ id: drop.ref, withId: keep.ref })) };
+  }
+  for (const [keep, drop] of pairs) db.mergeProspects(keep, drop, MERGE_EDIT_WHY, "edit_collision");
   const pre = capturePreFinalize(db);
   const [merged, pmerged] = db.finalize();
   return emitChangeSet({ db, rows: [], merged, pmerged, pre, edited: { ref: keptRef, fields: new Set(Object.keys(patch)) } });

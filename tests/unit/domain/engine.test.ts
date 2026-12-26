@@ -327,7 +327,7 @@ describe("editFields (D13 step 1 / step 2, engine part)", () => {
   const b = acc({ company: "Beta", website: "beta.com" }, { key: "beta.com" });
   it("without confirmation a key collision returns KeyCollision and nothing else", () => {
     const r = editFields("account", b.id, { website: "acme.com" }, {}, ctx(snap({ accounts: [a, b] })));
-    expect(r).toEqual({ kind: "key_collision", withId: a.id, withLabel: "Acme", dataVersion: 7 });
+    expect(r).toEqual({ kind: "key_collision", withId: a.id, withLabel: "Acme", dataVersion: 7, prospects: [] });
   });
   it("with confirmation merges the edited record into the other and re-applies the patch, locked", () => {
     const r = editFields("account", b.id, { website: "acme.com", city: "Hue" }, { confirmMergeWith: a.id }, ctx(snap({ accounts: [a, b] })));
@@ -343,6 +343,48 @@ describe("editFields (D13 step 1 / step 2, engine part)", () => {
     if ("kind" in r) throw new Error("expected a ChangeSet");
     expect(r.accounts.update[0]).toMatchObject({ id: a.id, lockedFields: ["own_status"] });
     expect(r.events).toContainEqual(expect.objectContaining({ type: "status_changed", payload: expect.objectContaining({ to: "Meeting", locked: true }) }));
+  });
+});
+
+describe("editFields: touched account and cascaded prospect collisions (D13)", () => {
+  it("an edited account is touched: finalize recomputes its Region / Segment unless locked", () => {
+    const a = acc({ company: "Acme", website: "acme.vn", country: "Australia", region: "ANZ", segment: "Software AU", industry: "Software" }, { key: "acme.vn" });
+    const r = editFields("account", a.id, { country: "Vietnam" }, {}, ctx(snap({ accounts: [a] })));
+    if ("kind" in r) throw new Error("expected a ChangeSet");
+    expect(r.accounts.update[0]!.set).toMatchObject({ country: "Vietnam", region: "SEA" });
+    const locked = { ...a, lockedFields: ["region"] };
+    const r2 = editFields("account", a.id, { city: "Hue" }, {}, ctx(snap({ accounts: [locked] })));
+    if ("kind" in r2) throw new Error("expected a ChangeSet");
+    expect(r2.accounts.update[0]!.set.region).toBeUndefined();
+  });
+  it("an account key change that re-keys a prospect onto another's key returns KEY_COLLISION with the prospect ids", () => {
+    const a = acc({ company: "Acme", website: null, country: "Vietnam" }, { key: "acme|vn" });
+    const p = pro(a, { full_name: "Lan" }, { key: "lan@acme|vn" });
+    const c = acc({ company: "Other", website: "other.com" }, { key: "other.com" });
+    const q = pro(c, { full_name: "Lan Tran", email: "lan@acme.com" }, { key: "lan@acme.com" });
+    const s0 = snap({ accounts: [a, c], prospects: [p, q] });
+    const r = editFields("account", a.id, { website: "acme.com" }, {}, ctx(s0));
+    expect(r).toEqual({ kind: "key_collision", withId: q.id, withLabel: "Lan Tran", dataVersion: 7, prospects: [{ id: p.id, withId: q.id }] });
+    const ok = editFields("account", a.id, { website: "acme.com" }, { confirmProspectMerges: [p.id] }, ctx(s0));
+    if ("kind" in ok) throw new Error("expected a ChangeSet");
+    expect(ok.merges).toEqual([{ entity: "prospect", keep: q.id, drop: p.id, reason: "edit_collision", reviewId: null }]);
+  });
+  it("an account merge confirmed in step 2 still asks before merging the prospects it brings together", () => {
+    const corp = acc({ company: "Acme Corp", website: "acme.com" }, { key: "acme.com" });
+    const q = pro(corp, { full_name: "Lan" }, { key: "lan@acme.com" });
+    const a = acc({ company: "Acme", website: null, country: "Vietnam" }, { key: "acme|vn" });
+    const p = pro(a, { full_name: "Lan" }, { key: "lan@acme|vn" });
+    const s0 = snap({ accounts: [corp, a], prospects: [q, p] });
+    const step1 = editFields("account", a.id, { website: "acme.com" }, {}, ctx(s0));
+    expect(step1).toEqual({ kind: "key_collision", withId: corp.id, withLabel: "Acme Corp", dataVersion: 7, prospects: [{ id: p.id, withId: q.id }] });
+    expect(editFields("account", a.id, { website: "acme.com" }, { confirmMergeWith: corp.id }, ctx(s0))).toMatchObject({ kind: "key_collision" });
+    const step2 = editFields("account", a.id, { website: "acme.com" }, { confirmMergeWith: corp.id, confirmProspectMerges: [p.id] }, ctx(s0));
+    if ("kind" in step2) throw new Error("expected a ChangeSet");
+    expect(step2.merges).toEqual([
+      { entity: "account", keep: corp.id, drop: a.id, reason: "edit_collision", reviewId: null },
+      { entity: "prospect", keep: q.id, drop: p.id, reason: "edit_collision", reviewId: null },
+    ]);
+    expect(step2.summary.mergedProspects).toBe(0);
   });
 });
 
