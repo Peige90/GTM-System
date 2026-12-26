@@ -230,7 +230,7 @@ MUTATIONS.push(
   m(E, `return items.includes(v) ? null : [...items, v].join(sep);`, `return items.some((x) => x.toLowerCase() === v.toLowerCase()) ? null : [...items, v].join(sep);`),
   m(E, `set("Country", "country", countryNorm(a.f.Country) || a.f.Country);`, `set("Country", "country", countryNorm(a.f.Country));`),
   m(E, `if (this.touched.has(iid) || !s(a.f.Region))`, `if (!s(a.f.Region))`),
-  m(E, `if (cur.includes(line)) return;`, `if (cur.split("\n").includes(line)) return;`),
+  m(E, `if (cur.includes(line)) return;`, `if (cur.split("\\n").includes(line)) return;`),
   m(E, `const set = (col: string, fid: string, v: V) => {
         if (!a.locked.has(fid)) a.f[col] = v;
       };`, `const set = (col: string, fid: string, v: V) => {

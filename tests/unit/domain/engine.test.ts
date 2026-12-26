@@ -346,6 +346,18 @@ describe("editFields (D13 step 1 / step 2, engine part)", () => {
   });
 });
 
+describe("aliases already stored are never re-emitted", () => {
+  it("an account's own aliases and the aliases of a merged account are not in the ChangeSet (applyChangeSet re-points them)", () => {
+    const a = acc({ company: "Alpha", website: "alpha.com" }, { key: "alpha.com" });
+    const b = acc({ company: "Beta", website: "beta.com" }, { key: "beta.com" });
+    const s0 = snap({ accounts: [a, b], accountAliases: [{ aliasKey: "alphaold|vn", accountId: a.id }, { aliasKey: "betaold|vn", accountId: b.id }] });
+    expect(runEngine({ snapshot: s0, sourceLabel: "S" }).changeSet.aliases.account).toEqual([]);
+    const m = runEngine({ snapshot: s0, sourceLabel: "S", merges: [{ entity: "account", keepId: a.id, dropId: b.id, reviewId: null }] });
+    expect(m.db.accounts.values().next().value!.f["Key phụ (đã gộp)"]).toBe("alphaold|vn; beta.com; betaold|vn");
+    expect(m.changeSet.aliases.account).toEqual([{ aliasKey: "beta.com", accountRef: a.id, reason: "merge" }]);
+  });
+});
+
 describe("editFields: touched account and cascaded prospect collisions (D13)", () => {
   it("an edited account is touched: finalize recomputes its Region / Segment unless locked", () => {
     const a = acc({ company: "Acme", website: "acme.vn", country: "Australia", region: "ANZ", segment: "Software AU", industry: "Software" }, { key: "acme.vn" });
