@@ -1,6 +1,7 @@
 import { routeGuard } from "@/server/auth/guards";
 import { serviceCtxFor } from "@/server/services/app-ctx";
-import { MAX_UPLOAD_BYTES, stageUpload } from "@/server/services/ingest";
+import { stageUpload } from "@/server/services/ingest";
+import { uploadRequestProblem } from "@/server/upload-guard";
 import { isDomainError } from "@/domain/errors";
 
 // Vercel Hobby maximum (src/server/import-limits.ts); literal because Next.js reads it statically.
@@ -10,8 +11,8 @@ export const maxDuration = 300;
 export async function POST(request: Request): Promise<Response> {
   const actor = await routeGuard({ admin: true });
   if (actor instanceof Response) return actor;
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > MAX_UPLOAD_BYTES + 64 * 1024) return Response.json({ code: "IMPORT_TOO_LARGE" }, { status: 413 });
+  const problem = uploadRequestProblem(request.headers, process.env.BETTER_AUTH_URL);
+  if (problem) return Response.json({ code: problem.code }, { status: problem.status });
   let file: File | null = null;
   try {
     const form = await request.formData();

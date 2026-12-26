@@ -174,6 +174,19 @@ describe("G-PII in the app", () => {
   });
 });
 
+describe("staged imports per admin (G3 security review)", () => {
+  it("an admin holding MAX_STAGED_PER_ADMIN staged imports cannot stage another until one is committed", async () => {
+    const { MAX_STAGED_PER_ADMIN } = await import("@/server/import-limits");
+    const ids: string[] = [];
+    for (let i = 0; i < MAX_STAGED_PER_ADMIN; i++) ids.push((await stageUpload(admin, { name: `s${i}.csv`, bytes: csv(`Company\nS${i}\n`) })).batchId);
+    expect(isDomainError(await stageUpload(admin, { name: "x.csv", bytes: csv("Company\nX\n") }).catch((e: unknown) => e), "IMPORT_TOO_MANY_STAGED")).toBe(true);
+    await preview(admin, ids[0]!);
+    await commit(admin, ids[0]!);
+    expect((await stageUpload(admin, { name: "x.csv", bytes: csv("Company\nX\n") })).batchId).toBeTruthy();
+    await owner.query("DELETE FROM gtm.import_batches WHERE status = 'staged'");
+  });
+});
+
 describe("limits and failures", () => {
   it("too large, too many rows, no header, unknown mapping field; a commit that fails marks the batch failed with a code", async () => {
     const big = new Uint8Array(MAX_UPLOAD_BYTES + 1);

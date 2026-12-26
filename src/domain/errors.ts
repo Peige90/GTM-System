@@ -24,6 +24,8 @@ export const ERROR_CODES = {
   IMPORT_TOO_LARGE: "IMPORT_TOO_LARGE",
   /** Upload with more than 5,000 rows. */
   IMPORT_TOO_MANY_ROWS: "IMPORT_TOO_MANY_ROWS",
+  /** This admin already holds the maximum number of staged imports. */
+  IMPORT_TOO_MANY_STAGED: "IMPORT_TOO_MANY_STAGED",
   /** No header row with a company column (PY 879-881). */
   IMPORT_NO_HEADER: "IMPORT_NO_HEADER",
   IMPORT_UNREADABLE: "IMPORT_UNREADABLE",

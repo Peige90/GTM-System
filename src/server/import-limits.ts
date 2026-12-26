@@ -6,3 +6,9 @@
 // this value. The engine must stay under half of it (perf test).
 export const IMPORT_MAX_DURATION_S = 300;
 export const IMPORT_ENGINE_BUDGET_MS = (IMPORT_MAX_DURATION_S * 1000) / 2;
+
+/** PLAN M3b / §8: upload limits. */
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+export const MAX_IMPORT_ROWS = 5_000;
+/** Staged (not yet committed) imports one admin may hold at a time (G3 security review). */
+export const MAX_STAGED_PER_ADMIN = 5;

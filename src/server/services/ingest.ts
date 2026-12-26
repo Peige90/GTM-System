@@ -27,14 +27,13 @@ import { composeResearchBody, researchContentHash } from "../../domain/research"
 import type { Snapshot } from "../../domain/snapshot";
 import { SourceLabel, events as E, type TimelineEventInput, sourceLabels } from "../../domain/timeline";
 import { expireStaleImportBatches } from "../cron/daily";
+import { MAX_IMPORT_ROWS, MAX_STAGED_PER_ADMIN, MAX_UPLOAD_BYTES } from "../import-limits";
 import { log } from "../log";
 import { applyChangeSet, insertEvents } from "./apply";
 import { NoWrite, type ServiceCtx, type Tx, actorOf, assertAdmin, jsonParam, nowOf, readDataVersion, tzOf, withWriteLock } from "./context";
 import { loadSnapshot } from "./snapshot";
 
-/** PLAN M3b / §8: upload limits. */
-export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-export const MAX_IMPORT_ROWS = 5_000;
+export { MAX_IMPORT_ROWS, MAX_UPLOAD_BYTES } from "../import-limits";
 
 const MAPPABLE = new Set<string>(ALIASES.map(([f]) => f));
 const RESEARCH_FIELDS = { signal: "why_now_signal", angle: "outreach_angle", notes: "notes" } as const;
@@ -72,6 +71,8 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   await assertImportAllowed(ctx.db);
   const now = nowOf(ctx);
   await expireStaleImportBatches(ctx.db, now);
+  const { rows: held } = await ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.import_batches WHERE status = 'staged' AND created_by = ${ctx.actor.userId}`);
+  if (held[0]!.n >= MAX_STAGED_PER_ADMIN) throw new DomainError("IMPORT_TOO_MANY_STAGED", "Commit or wait for your staged imports before uploading more.", { staged: held[0]!.n });
   let tables;
   try {
     tables = await readTableRows(file.bytes, name);
