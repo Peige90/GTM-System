@@ -25,6 +25,7 @@ import {
   REVIEW_STATUS_MERGED_PREFIX,
   REVIEW_STATUS_PENDING,
   SOURCES_COLS,
+  WORKBOOK_SHEETS,
   type FieldDef,
 } from "../../src/domain/fields";
 import { accountKey, prospectKey } from "../../src/domain/keys";
@@ -40,6 +41,7 @@ import { recomputeRollup } from "../../src/server/services/rollup";
 import { loadSnapshot } from "../../src/server/services/snapshot";
 import { invariantReport } from "./invariants";
 import { businessRestorePlan } from "./restore-sql";
+import { BUSINESS_TABLES } from "../../src/server/db/table-groups";
 
 export const HISTORY_COL = "History (dữ liệu khác nhau)";
 export const KEY_ALIAS_COL = "Key phụ (đã gộp)";
@@ -49,7 +51,7 @@ export const MIGRATE_MARKER = "migrate-excel";
 export const NORMALIZATION_NOTE = "Migration normalization";
 
 export type SheetTable = { headers: string[]; rows: Record<string, Cell>[] };
-export type Workbook = { sheets: Map<string, SheetTable>; sourcesGrid: Cell[][]; formulaCells: number; formulaColumns: Map<string, number> };
+export type Workbook = { sheets: Map<string, SheetTable>; sourcesGrid: Cell[][]; formulaCells: number; formulaColumns: Map<string, number>; sheetNames: string[] };
 
 function cellOf(v: ExcelJS.CellValue, onFormula: () => void): Cell {
   if (v === null || v === undefined) return null;
@@ -105,7 +107,7 @@ export async function readWorkbook(buf: Uint8Array): Promise<Workbook> {
     }
     sheets.set(name, { headers: hdr.filter((h) => h), rows });
   }
-  return { sheets, sourcesGrid: grids.get("Sources") ?? [], formulaCells, formulaColumns };
+  return { sheets, sourcesGrid: grids.get("Sources") ?? [], formulaCells, formulaColumns, sheetNames: [...grids.keys()] };
 }
 
 const sheet = (wb: Workbook, name: string): SheetTable => wb.sheets.get(name) ?? { headers: [], rows: [] };
@@ -141,6 +143,8 @@ export function preflight(wb: Workbook): Preflight {
     }
     void sheetName;
   };
+  // All six sheets DB.__init__ reads must be there: a missing one would load 0 rows silently.
+  for (const name of WORKBOOK_SHEETS) if (!wb.sheetNames.includes(name)) add(`blocking_missing_sheet_${WORKBOOK_SHEETS.indexOf(name) + 1}`);
   const acc = sheet(wb, "Accounts").rows;
   const pro = sheet(wb, "Prospects").rows;
   const deals = sheet(wb, "Deals").rows;
@@ -211,8 +215,10 @@ export async function migrateWorkbook(client: PoolClient, wb: Workbook, opts: Mi
   try {
     await db.transaction(async (tx) => {
       if (opts.reset) await tx.execute(sql.raw(businessRestorePlan().truncate));
-      const { rows } = await tx.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.accounts`);
-      if (rows[0]!.n > 0) throw new Error("gtm.accounts is not empty (use --reset --confirm on a local database).");
+      // Every business table must be empty, except the goals seeded before the cutover (G7 bootstrap: seed-goals).
+      const tables = BUSINESS_TABLES.filter((x) => x !== "goals" && x !== "goal_audit");
+      const { rows } = await tx.execute<{ n: number }>(sql.raw(`SELECT (${tables.map((x) => `(SELECT count(*) FROM gtm.${x})`).join(" + ")})::int AS n`));
+      if (rows[0]!.n > 0) throw new Error("gtm.accounts is not empty: business tables already hold rows (use --reset --confirm on a local database).");
       result = await load(tx, wb, opts);
       if (!result.ok || opts.dryRun) throw new Rollback("rollback");
     });

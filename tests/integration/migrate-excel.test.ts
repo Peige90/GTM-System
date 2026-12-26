@@ -93,3 +93,27 @@ describe("migrate-excel on the synthetic workbook", () => {
     expect(r.stdout).toMatch(/^result ok=pass dryRun=yes committed=no$/m);
   }, 180_000);
 });
+
+describe("migrate-excel refusals (G3 review)", () => {
+  it("refuses when any business table already holds rows (goals excepted), and when a sheet is missing", async () => {
+    await emptyBusinessTables(owner);
+    await owner.query("INSERT INTO gtm.campaign_tags (name) VALUES ('Leftover')");
+    const c = await owner.connect();
+    try {
+      await expect(migrateWorkbook(c, await workbook(), { dryRun: true, at: new Date() })).rejects.toThrow(/business tables already hold rows/);
+      await owner.query("DELETE FROM gtm.campaign_tags");
+      await owner.query("INSERT INTO gtm.goals (period, metric, target) VALUES ('2027-03', 'calls', 10)");
+      const r = await migrateWorkbook(c, await workbook(), { dryRun: true, at: new Date() });
+      expect(r.ok).toBe(true);
+    } finally {
+      c.release();
+      await emptyBusinessTables(owner);
+    }
+    const wb = await workbook();
+    wb.sheets.delete("Deals");
+    wb.sheetNames = wb.sheetNames.filter((n) => n !== "Deals");
+    const p = preflight(wb);
+    expect(p.blocking_missing_sheet_3).toBe(1);
+    expect(blockingCount(p)).toBeGreaterThan(0);
+  }, 120_000);
+});
