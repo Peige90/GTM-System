@@ -198,6 +198,20 @@ describe("tags", () => {
     expect(found.rows.map((r) => r.id).sort()).toEqual([ps[0], ps[1], inTaggedAccount].sort());
     expect(await tags.removeTag(admin, "account", b, t)).toEqual({ changed: 1 });
   });
+
+  it("G4: bulk tag by name creates the tag in the same write; bulk untag removes it from the selection (one tag_removed each)", async () => {
+    const a = await account(owner, { company: "A" });
+    const b = await account(owner, { company: "B" });
+    const v0 = await dataVersion(owner);
+    expect(await tags.bulkTag(admin, "account", [a, b], { name: "Fresh list" })).toEqual({ changed: 2 });
+    expect(await dataVersion(owner)).toBe(v0 + 1);
+    const t = (await one<{ id: string }>(owner, "SELECT id FROM gtm.campaign_tags WHERE name = 'Fresh list'"))!.id;
+    expect(await tags.bulkTag(admin, "account", [a], { name: "Fresh list" })).toEqual({ changed: 0 });
+    expect(await tags.bulkUntag(admin, "account", [a, b], t)).toEqual({ changed: 2 });
+    expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.timeline_events WHERE type = 'tag_removed'")).toEqual({ n: 2 });
+    // Removing is by id only: a name never creates a tag to remove.
+    await expect(tags.bulkUntag(admin, "account", [a], { name: "Fresh list" } as unknown as string)).rejects.toThrow();
+  });
 });
 
 describe("notes", () => {

@@ -51,6 +51,8 @@ export type TimelineItem = {
   actorName: string;
   createdAt: Date;
   sources: TimelineSource[];
+  /** A note or research entry a person wrote by hand (not from an import or AI): admins may edit or delete it (services/notes). */
+  editable: boolean;
 };
 
 export type TimelinePage = { items: TimelineItem[]; total: number; page: number; pageSize: number };
@@ -81,14 +83,16 @@ export async function getAccount(ctx: ReadCtx, id: string): Promise<AccountDetai
   return { ...row, tags: tags.get(id) ?? [], statusSource };
 }
 
-export async function accountProspects(ctx: ReadCtx, accountId: string, query: Partial<DetailProspectsQueryT> = {}): Promise<{ rows: ProspectRow[]; byStatus: Record<string, number> }> {
+export type DetailProspect = ProspectRow & { lockedFields: string[] };
+
+export async function accountProspects(ctx: ReadCtx, accountId: string, query: Partial<DetailProspectsQueryT> = {}): Promise<{ rows: DetailProspect[]; byStatus: Record<string, number> }> {
   const q = DetailProspectsQuery.parse(query);
   const d = sql.raw(q.dir === "asc" ? "ASC" : "DESC");
   const sort: SQL = q.sort === "status" ? statusRank(sql`p.status`) : q.sort === "lastTouch" ? sql`p.last_touch` : sql`lower(p.full_name)`;
   const statusCond = q.status.length ? sql`AND p.status IN (${sql.join(q.status.map((s) => sql`${s}`), sql`, `)})` : sql``;
   const [{ rows }, counts] = await Promise.all([
-    ctx.db.execute<Omit<ProspectRow, "tags">>(sql`
-      SELECT ${prospectSelect(false)} FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id
+    ctx.db.execute<Omit<DetailProspect, "tags">>(sql`
+      SELECT ${prospectSelect(false)}, p.locked_fields AS "lockedFields" FROM gtm.prospects p JOIN gtm.accounts pa ON pa.id = p.account_id
       WHERE p.account_id = ${accountId} ${statusCond}
       ORDER BY ${sort} ${d} NULLS LAST, lower(p.full_name) ASC NULLS LAST, p.id`),
     ctx.db.execute<{ status: string; n: number }>(sql`SELECT status, count(*)::int AS n FROM gtm.prospects WHERE account_id = ${accountId} GROUP BY status`),
@@ -123,7 +127,8 @@ export async function timeline(ctx: ReadCtx, scope: { accountId: string; prospec
   const page = Math.max(1, Math.min(q.page, Math.ceil(total / TIMELINE_PAGE_SIZE)));
   const { rows } = await ctx.db.execute<Omit<TimelineItem, "actorName" | "sources"> & { userName: string | null }>(sql`
       SELECT e.id, e.type, e.prospect_id AS "prospectId", p.full_name AS "prospectName", e.payload, e.source_label AS "sourceLabel",
-        e.actor, e.created_at AS "createdAt", u.name AS "userName"
+        e.actor, e.created_at AS "createdAt", u.name AS "userName",
+        (e.type IN ('note', 'research') AND e.actor LIKE 'user:%' AND e.import_batch_id IS NULL) AS editable
       FROM gtm.timeline_events e
       LEFT JOIN gtm.prospects p ON p.id = e.prospect_id
       LEFT JOIN gtm.auth_user u ON e.actor LIKE 'user:%' AND u.id::text = substr(e.actor, 6)
@@ -153,3 +158,43 @@ export async function timelineTypeCounts(ctx: ReadCtx, accountId: string): Promi
   return Object.fromEntries(rows.map((r) => [r.type, r.n]));
 }
 
+
+/** D13 step 1 for the dialog: the record an edit collides with and the prospects it brings together, with display labels. */
+export type CollisionView = {
+  kind: "key_collision";
+  dataVersion: number;
+  /** The record the edited one would merge into (null when only prospects of the account collide). */
+  record: { entity: "account" | "prospect"; id: string; label: string } | null;
+  /** Prospects merged by the same edit: `id` merges into `withId` (KEY_COLLISION.prospects). */
+  prospects: { id: string; label: string; withId: string; withLabel: string }[];
+};
+
+export async function describeCollision(
+  ctx: ReadCtx,
+  entity: "account" | "prospect",
+  c: { withId: string; dataVersion: number; prospects: readonly { id: string; withId: string }[] },
+): Promise<CollisionView> {
+  const prospectIds = new Set(c.prospects.flatMap((p) => [p.id, p.withId]));
+  // For an account edit, withId is a prospect only when nothing but prospects collide (engine editFields).
+  const recordIsProspect = entity === "prospect";
+  const hasRecord = recordIsProspect || !prospectIds.has(c.withId);
+  if (recordIsProspect) prospectIds.add(c.withId);
+  const ids = [...prospectIds];
+  const [acc, pro] = await Promise.all([
+    hasRecord && !recordIsProspect
+      ? ctx.db.execute<{ id: string; label: string }>(sql`SELECT id, coalesce(company, account_key) AS label FROM gtm.accounts WHERE id = ${c.withId}`)
+      : Promise.resolve({ rows: [] as { id: string; label: string }[] }),
+    ids.length
+      ? ctx.db.execute<{ id: string; label: string }>(sql`
+          SELECT p.id, coalesce(p.full_name, p.prospect_key) || ' · ' || coalesce(a.company, a.account_key) AS label
+          FROM gtm.prospects p JOIN gtm.accounts a ON a.id = p.account_id WHERE p.id IN (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`)
+      : Promise.resolve({ rows: [] as { id: string; label: string }[] }),
+  ]);
+  const label = new Map([...acc.rows, ...pro.rows].map((r) => [r.id, r.label]));
+  return {
+    kind: "key_collision",
+    dataVersion: c.dataVersion,
+    record: hasRecord ? { entity: recordIsProspect ? "prospect" : "account", id: c.withId, label: label.get(c.withId) ?? "(no name)" } : null,
+    prospects: c.prospects.map((p) => ({ id: p.id, label: label.get(p.id) ?? "(no name)", withId: p.withId, withLabel: label.get(p.withId) ?? "(no name)" })),
+  };
+}

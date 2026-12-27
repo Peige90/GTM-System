@@ -39,11 +39,15 @@ async function targets(tx: DbOrTx, entity: TagEntity, ids: readonly string[]): P
   return rows.map((r) => ({ id: r.id, accountId: r.account_id }));
 }
 
-async function link(ctx: ServiceCtx, entityInput: unknown, idsInput: unknown, tagIdInput: unknown, add: boolean): Promise<{ changed: number }> {
+/** A tag by id, or (adding only) by name: created when missing, in the same transaction (G4 bulk tag with a new tag). */
+const TagRefInput = z.union([z.uuid(), z.strictObject({ name: TagName })]);
+
+async function link(ctx: ServiceCtx, entityInput: unknown, idsInput: unknown, tagInput: unknown, add: boolean): Promise<{ changed: number }> {
   const entity = Entity.parse(entityInput);
   const ids = Ids.parse(idsInput);
+  const tagRef = add ? TagRefInput.parse(tagInput) : z.uuid().parse(tagInput);
   return withWriteLock<{ changed: number }>(ctx, async (tx) => {
-    const tag = await tagById(tx, z.uuid().parse(tagIdInput));
+    const tag = typeof tagRef === "string" ? await tagById(tx, tagRef) : await ensureTag(tx, tagRef.name);
     const recs = await targets(tx, entity, ids);
     const table = sql.raw(entity === "account" ? "gtm.account_tags" : "gtm.prospect_tags");
     const col = sql.raw(entity === "account" ? "account_id" : "prospect_id");
@@ -62,7 +66,11 @@ async function link(ctx: ServiceCtx, entityInput: unknown, idsInput: unknown, ta
   });
 }
 
-export const addTag = (ctx: ServiceCtx, entity: TagEntity, id: string, tagId: string) => link(ctx, entity, [id], tagId, true);
+/** `tag`: a tag id, or `{ name }` to create the tag when it does not exist yet. */
+export type TagInput = string | { name: string };
+export const addTag = (ctx: ServiceCtx, entity: TagEntity, id: string, tag: TagInput) => link(ctx, entity, [id], tag, true);
 export const removeTag = (ctx: ServiceCtx, entity: TagEntity, id: string, tagId: string) => link(ctx, entity, [id], tagId, false);
 /** Bulk tag (AC-10, AC-15): one tag_added per record that did not carry the tag yet. */
-export const bulkTag = (ctx: ServiceCtx, entity: TagEntity, ids: readonly string[], tagId: string) => link(ctx, entity, ids, tagId, true);
+export const bulkTag = (ctx: ServiceCtx, entity: TagEntity, ids: readonly string[], tag: TagInput) => link(ctx, entity, ids, tag, true);
+/** Bulk untag (list selection "Remove tag"): one tag_removed per record that carried it. */
+export const bulkUntag = (ctx: ServiceCtx, entity: TagEntity, ids: readonly string[], tagId: string) => link(ctx, entity, ids, tagId, false);
