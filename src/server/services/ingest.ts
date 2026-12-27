@@ -23,15 +23,16 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { ALIASES, type AliasField, guessLlm } from "../../domain/aliases";
 import type { ChangeSet } from "../../domain/changeset";
-import { type EngineTable, ingestAppExport, ingestTables, isAppExport } from "../../domain/engine/index";
+import { APP_EXPORT_SHEETS, type EngineTable, ingestAppExport, ingestTables, isAppExport } from "../../domain/engine/index";
 import { DomainError, isDomainError } from "../../domain/errors";
 import { s, type Cell } from "../../domain/normalize";
+import { stripControl } from "../../domain/text";
 import { type ReaderCell, readTableRows } from "../../domain/reader";
 import { composeResearchBody, researchContentHash } from "../../domain/research";
 import type { Snapshot } from "../../domain/snapshot";
 import { SourceLabel, events as E, type TimelineEventInput, sourceLabels } from "../../domain/timeline";
 import { expireStaleImportBatches } from "../cron/daily";
-import { MAX_IMPORT_ROWS, MAX_STAGED_PER_ADMIN, MAX_UPLOAD_BYTES } from "../import-limits";
+import { MAX_APP_EXPORT_ROWS, MAX_IMPORT_ROWS, MAX_STAGED_PER_ADMIN, MAX_UPLOAD_BYTES } from "../import-limits";
 import { log } from "../log";
 import { applyChangeSet, insertEvents } from "./apply";
 import { NoWrite, type ServiceCtx, type Tx, actorOf, assertAdmin, jsonParam, nowOf, readDataVersion, tzOf, withWriteLock } from "./context";
@@ -53,7 +54,8 @@ export type ImportMode = "standard" | "app-export";
 export type TableMapping = [number, string][];
 export const IGNORE = "ignore";
 
-const encode = (c: ReaderCell): StoredCell => (c instanceof Date ? { d: c.toISOString() } : c);
+/** Stored cell; text loses the C0 controls an .xlsx cannot carry (src/domain/text.ts, gate G5 C7). */
+const encode = (c: ReaderCell): StoredCell => (c instanceof Date ? { d: c.toISOString() } : typeof c === "string" ? stripControl(c) : c);
 const decode = (c: StoredCell): Cell => (c !== null && typeof c === "object" ? new Date(c.d) : c);
 
 /** llm_source of the batch row migrate-excel writes (scripts/lib/migrate-excel-core.ts MIGRATE_MARKER). */
@@ -101,10 +103,15 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   }
   if (!tables.length) throw new DomainError("IMPORT_NO_HEADER", "No header row with a company column was found.");
   const rows = tables.reduce((n, t) => n + t.body.length, 0);
-  if (rows > MAX_IMPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The file has more than 5,000 rows.", { rows });
-  const stored: StoredTable[] = tables.map((t) => ({ sheet: t.sheet, headers: t.headers, body: t.body.map((r) => r.map(encode)) }));
   const mapping: TableMapping[] = tables.map((t) => [...t.mapping]);
-  const mode: ImportMode = isAppExport(engineTables(stored, mapping)) ? "app-export" : "standard";
+  // Mode from the headers alone (no rows needed), so the row cap can depend on it.
+  const mode: ImportMode = isAppExport(tables.map((t) => ({ sheet: t.sheet, headers: t.headers, mapping: t.mapping, body: [] }))) ? "app-export" : "standard";
+  if (mode === "app-export") {
+    // D9 reads only Accounts and Prospects (Deals and other sheets are skipped): those rows count, cap 20,000 (user, 27/12).
+    const counted = tables.filter((t) => t.sheet === APP_EXPORT_SHEETS.accounts || t.sheet === APP_EXPORT_SHEETS.prospects).reduce((n, t) => n + t.body.length, 0);
+    if (counted > MAX_APP_EXPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The exported file has more than 20,000 account and prospect rows.", { rows: counted });
+  } else if (rows > MAX_IMPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The file has more than 5,000 rows.", { rows });
+  const stored: StoredTable[] = tables.map((t) => ({ sheet: t.sheet, headers: t.headers, body: t.body.map((r) => r.map(encode)) }));
   let llm = guessLlm(name);
   if (!llm) for (const t of tables) for (const [i, f] of t.mapping) if (f === "source") for (const r of t.body) llm ||= guessLlm(r[i] ?? null);
   // Count and insert under one transaction-scoped lock (per admin), so parallel uploads cannot pass the cap.

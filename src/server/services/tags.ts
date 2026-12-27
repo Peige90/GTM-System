@@ -7,10 +7,11 @@ import { DomainError } from "../../domain/errors";
 import { events as E, type TimelineEventInput } from "../../domain/timeline";
 import { insertEvents } from "./apply";
 import { type DbOrTx, NoWrite, type ServiceCtx, actorOf, nowOf, sourceOf, uuidArray, withWriteLock } from "./context";
+import { stripControl } from "../../domain/text";
 
 export type TagEntity = "account" | "prospect";
 const Entity = z.enum(["account", "prospect"]);
-export const TagName = z.string().trim().min(1).max(200);
+export const TagName = z.string().transform(stripControl).pipe(z.string().trim().min(1).max(200));
 const Ids = z.array(z.uuid()).min(1).max(5_000);
 
 /** The tag named `name`, created when missing (no dates: a plain tag until campaigns.setDates). */

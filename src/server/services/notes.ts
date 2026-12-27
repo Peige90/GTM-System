@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { DomainError } from "../../domain/errors";
 import { researchContentHash } from "../../domain/research";
+import { stripControl } from "../../domain/text";
 import { HttpUrl, TEXT_MAX, TIMELINE_PAYLOADS, events as E } from "../../domain/timeline";
 import { insertEvents } from "./apply";
 import { type ServiceCtx, actorOf, nowOf, sourceOf, withWriteLock } from "./context";
@@ -16,13 +17,13 @@ const Entry = z.strictObject({
   kind: z.enum(["note", "research"]),
   accountId: z.uuid(),
   prospectId: z.uuid().nullable().default(null),
-  title: z.string().trim().max(300).nullable().default(null),
-  body: z.string().trim().min(1).max(TEXT_MAX),
+  title: z.string().transform(stripControl).pipe(z.string().trim().max(300)).nullable().default(null),
+  body: z.string().transform(stripControl).pipe(z.string().trim().min(1).max(TEXT_MAX)),
   link: HttpUrl.nullable().default(null),
 });
 const Patch = z.strictObject({
-  title: z.string().trim().max(300).nullable().optional(),
-  body: z.string().trim().min(1).max(TEXT_MAX).optional(),
+  title: z.string().transform(stripControl).pipe(z.string().trim().max(300)).nullable().optional(),
+  body: z.string().transform(stripControl).pipe(z.string().trim().min(1).max(TEXT_MAX)).optional(),
   link: HttpUrl.nullable().optional(),
 });
 
