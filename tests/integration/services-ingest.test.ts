@@ -46,6 +46,18 @@ async function importFile(name: string, bytes: Uint8Array, opts: Record<string, 
 const RESEARCH = "Company,Website,Country,Full name,Email,Why now,Notes\nAcme,acme.com,Vietnam,Lan,lan@acme.com,Raised a round,Hiring CTO\nNewco,newco.io,Singapore,,,Expanding,\n,,,,,,orphan\n";
 
 describe("stage → preview → commit", () => {
+  it("G4 wizard mapping: Ignore drops a column entirely; a column left unmapped goes to Notes (PY 905); a column mapped twice is refused", async () => {
+    const staged = await stageUpload(admin, { name: "map.csv", bytes: csv("Company,Website,Internal ID,Extra info\nAcme,acme.com,RX-1,met at expo\n") });
+    const m = staged.tables[0]!.mapping;
+    expect(m).toEqual([[0, "company"], [1, "website"]]);
+    expect(isDomainError(await preview(admin, staged.batchId, { mapping: [[[0, "company"], [0, "website"]]] }).catch((e: unknown) => e), "VALIDATION")).toBe(true);
+    await preview(admin, staged.batchId, { mapping: [[...m, [2, "ignore"]]] });
+    expect((await commit(admin, staged.batchId)).kind).toBe("committed");
+    const notes = (await one<{ notes: string | null }>(owner, "SELECT notes FROM gtm.accounts WHERE account_key = 'acme.com'"))!.notes ?? "";
+    expect(notes).toContain("Extra info: met at expo");
+    expect(notes).not.toContain("RX-1");
+  });
+
   it("writes the batch log, drops the staged rows, records skipped rows (D14) without a review, tags rows with the campaign tag", async () => {
     const t = await tag(owner, "Spring", { start: "2027-03-01" });
     const { staged, summary, done } = await importFile("leads.csv", csv(RESEARCH), { tagId: t });

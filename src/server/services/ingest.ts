@@ -41,8 +41,13 @@ const RESEARCH_FIELDS = { signal: "why_now_signal", angle: "outreach_angle", not
 type StoredCell = string | number | boolean | null | { d: string };
 type StoredTable = { sheet: string; headers: string[]; body: StoredCell[][] };
 export type ImportMode = "standard" | "app-export";
-/** Column index → canonical field, per table (in file order). */
+/**
+ * Column index → canonical field, per table (in file order). `ignore` (G4,
+ * the wizard's "Ignore") drops the column entirely; a column with no entry is
+ * unmapped and goes to Notes like PY (905, 945).
+ */
 export type TableMapping = [number, string][];
+export const IGNORE = "ignore";
 
 const encode = (c: ReaderCell): StoredCell => (c instanceof Date ? { d: c.toISOString() } : c);
 const decode = (c: StoredCell): Cell => (c !== null && typeof c === "object" ? new Date(c.d) : c);
@@ -112,8 +117,18 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   return { batchId: ins[0]!.id, mode, rows, tables: tables.map((t, i) => ({ sheet: t.sheet, headers: t.headers, mapping: mapping[i]! })) };
 }
 
+/** Ignored columns reach the engine with an empty header: ingest_file skips header-less columns (no Notes entry). */
 function engineTables(stored: readonly StoredTable[], mapping: readonly TableMapping[]): EngineTable[] {
-  return stored.map((t, i) => ({ sheet: t.sheet, headers: t.headers, mapping: new Map(mapping[i] ?? []), body: t.body.map((r) => r.map(decode)) }));
+  return stored.map((t, i) => {
+    const m = mapping[i] ?? [];
+    const ignored = new Set(m.filter(([, f]) => f === IGNORE).map(([c]) => c));
+    return {
+      sheet: t.sheet,
+      headers: t.headers.map((h, c) => (ignored.has(c) ? "" : h)),
+      mapping: new Map(m.filter(([, f]) => f !== IGNORE)),
+      body: t.body.map((r) => r.map(decode)),
+    };
+  });
 }
 
 type Batch = {
@@ -138,7 +153,7 @@ async function loadBatch(db: ServiceCtx["db"] | Tx, id: string, lock = false): P
 }
 
 export const PreviewOptions = z.strictObject({
-  /** Per table, column index → field (`ignore` drops a suggested one). Default: the stored suggestion. */
+  /** Per table, column index → field, or `ignore` (dropped, not even in Notes); a column left out goes to Notes. Default: the stored suggestion. */
   mapping: z.array(z.array(z.tuple([z.int().nonnegative().max(1_000), z.string()]))).optional(),
   sourceLabel: SourceLabel.optional(),
   /** Campaign tag put on every row's account (and prospect when the row has a person). */
@@ -210,9 +225,15 @@ function resolveMapping(b: Batch, override: z.infer<typeof PreviewOptions>["mapp
   return override.map((m, i) => {
     const seen = new Set<string>();
     const out: TableMapping = [];
+    const cols = new Set<number>();
     for (const [col, field] of m) {
       if (col >= tables[i]!.headers.length) throw new DomainError("VALIDATION", "Mapping points past the last column.");
-      if (field === "ignore") continue;
+      if (cols.has(col)) throw new DomainError("VALIDATION", "A column is mapped twice.", { col });
+      cols.add(col);
+      if (field === IGNORE) {
+        out.push([col, IGNORE]);
+        continue;
+      }
       if (!MAPPABLE.has(field)) throw new DomainError("VALIDATION", "Unknown field in the mapping.", { field });
       if (seen.has(field)) throw new DomainError("VALIDATION", "A field is mapped twice.", { field });
       seen.add(field);
