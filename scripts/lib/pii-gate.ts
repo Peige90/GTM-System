@@ -22,7 +22,13 @@ export const PRE_PII_MAX_AGE_MS = 60 * 60 * 1000;
 /** ACCEPT-RISK and SCOPED keep the leaked owner password: gtm_app and gtm_backup must have been rotated this recently (G6 security S2). */
 export const ROTATION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const ROTATED_ROLES = ["gtm_app", "gtm_backup"] as const;
-export type Rotations = Partial<Record<(typeof ROTATED_ROLES)[number], { at: string; host: string; database: string }>>;
+export type Rotation = { at: string; host: string; database: string; mac?: string };
+export type Rotations = Partial<Record<(typeof ROTATED_ROLES)[number], Rotation>>;
+
+/** HMAC of a rotation record with gtm-pre-pii-key (G6 re-review: like the PASS record, a hand-written entry does not count). */
+export function signRotation(role: string, r: Omit<Rotation, "mac">, key: string): string {
+  return createHmac("sha256", key).update(JSON.stringify(["gtm-rotation/1", role, r.at, r.host, r.database])).digest("hex");
+}
 
 /** ~/.config/gtm/rotations.json (mode 600), written by `pnpm setup:roles --rotate <role>` after a rotation succeeded. */
 export function rotationsPath(): string {
@@ -49,9 +55,10 @@ export function readRotations(file: string = rotationsPath()): Rotations {
   }
 }
 
-export function recordRotation(role: (typeof ROTATED_ROLES)[number], target: { host: string; database: string }, deps: { file?: string; now?: Date } = {}): Rotations {
+export function recordRotation(role: (typeof ROTATED_ROLES)[number], target: { host: string; database: string }, key: string, deps: { file?: string; now?: Date } = {}): Rotations {
   const file = deps.file ?? rotationsPath();
-  const next: Rotations = { ...readRotations(file), [role]: { at: (deps.now ?? new Date()).toISOString(), host: target.host, database: target.database } };
+  const entry = { at: (deps.now ?? new Date()).toISOString(), host: target.host, database: target.database };
+  const next: Rotations = { ...readRotations(file), [role]: { ...entry, mac: signRotation(role, entry, key) } };
   const dir = path.dirname(file);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = path.join(dir, `.rotations-${randomBytes(8).toString("hex")}.tmp`);
@@ -146,14 +153,27 @@ export function assertPiiGate(target: { host: string; database: string }, deps: 
   const d = deps.decisions ?? readDecisions(defaultDecisionsPath());
   if (!d.gPii) throw new Error("Refusing to write customer data to production: no G-PII decision recorded. Run pnpm setup:decide g-pii <RESET-DONE|SCOPED|ACCEPT-RISK> (build plan §3.4).");
   if (d.gPii.host !== target.host || d.gPii.database !== target.database) throw new Error("Refusing to write customer data to production: the G-PII decision was recorded for another database.");
+  const pass = readPass(deps.passFile ?? prePiiPassPath());
+  const now = (deps.now ?? new Date()).getTime();
+  if (!pass) throw new Error("Refusing to write customer data to production: no pnpm check:db --pre-pii PASS on record. Run it first, in this session.");
+  // One Keychain read for the PASS record and the rotation records.
+  const key = (deps.key ?? (() => readPrePiiKey()))();
+  if (!macMatches(pass, key)) throw new Error("Refusing to write customer data to production: the check:db --pre-pii PASS is not signed with gtm-pre-pii-key. Run pnpm check:db --target production --pre-pii again.");
+  const age = now - Date.parse(pass.at);
+  if (!(age >= 0 && age <= PRE_PII_MAX_AGE_MS)) throw new Error("Refusing to write customer data to production: the last check:db --pre-pii PASS is older than 60 minutes. Run it again.");
+  if (pass.host !== target.host || pass.database !== target.database) throw new Error("Refusing to write customer data to production: the check:db --pre-pii PASS was for another database.");
   if (d.gPii.value !== "RESET-DONE") {
     // The owner password stays leaked under ACCEPT-RISK / SCOPED: the app and backup roles must have fresh passwords.
     const rot = deps.rotations ?? readRotations();
     const t = (deps.now ?? new Date()).getTime();
+    const signedOk = (r: string, x: Rotation) => {
+      if (typeof x.mac !== "string" || !/^[0-9a-f]{64}$/.test(x.mac)) return false;
+      return timingSafeEqual(Buffer.from(signRotation(r, x, key), "hex"), Buffer.from(x.mac, "hex"));
+    };
     const stale = ROTATED_ROLES.filter((r) => {
       const x = rot[r];
       const age = x ? t - Date.parse(x.at) : NaN;
-      return !x || x.host !== target.host || x.database !== target.database || !(age >= 0 && age <= ROTATION_MAX_AGE_MS);
+      return !x || x.host !== target.host || x.database !== target.database || !(age >= 0 && age <= ROTATION_MAX_AGE_MS) || !signedOk(r, x);
     });
     if (stale.length) {
       throw new Error(
@@ -161,11 +181,4 @@ export function assertPiiGate(target: { host: string; database: string }, deps: 
       );
     }
   }
-  const pass = readPass(deps.passFile ?? prePiiPassPath());
-  const now = (deps.now ?? new Date()).getTime();
-  if (!pass) throw new Error("Refusing to write customer data to production: no pnpm check:db --pre-pii PASS on record. Run it first, in this session.");
-  if (!macMatches(pass, (deps.key ?? (() => readPrePiiKey()))())) throw new Error("Refusing to write customer data to production: the check:db --pre-pii PASS is not signed with gtm-pre-pii-key. Run pnpm check:db --target production --pre-pii again.");
-  const age = now - Date.parse(pass.at);
-  if (!(age >= 0 && age <= PRE_PII_MAX_AGE_MS)) throw new Error("Refusing to write customer data to production: the last check:db --pre-pii PASS is older than 60 minutes. Run it again.");
-  if (pass.host !== target.host || pass.database !== target.database) throw new Error("Refusing to write customer data to production: the check:db --pre-pii PASS was for another database.");
 }

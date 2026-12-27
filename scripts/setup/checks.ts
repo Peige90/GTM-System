@@ -36,17 +36,37 @@ export function checkVercelCli(output: string | null, pin: string): Row {
   return version === pin ? row(name, "PASS") : row(name, "FAIL", `got ${version ?? "unknown"}`, "Use pnpm vercel (pinned), not a global vercel.");
 }
 
-/** Contents of .vercel/project.json (null: missing). */
-export function checkVercelLinked(projectJson: string | null): Row {
-  const name = "Vercel project linked (.vercel/project.json)";
-  if (projectJson === null) return row(name, "TODO", "not linked", "pnpm vercel login, then pnpm vercel link (pick the GTM project).");
-  try {
-    const p = JSON.parse(projectJson) as { projectId?: unknown; orgId?: unknown };
-    if (typeof p.projectId === "string" && typeof p.orgId === "string") return row(name, "PASS");
-  } catch {
-    /* fall through */
+/**
+ * The Vercel link: `.vercel/project.json` (directory link), or `.vercel/repo.json` (git-repo link, which the CLI picks
+ * when the project is connected to the repo: `projects[{ id, name, directory, orgId }]`). In repo.json exactly one
+ * project must have this app's directory (".", the repo root). Contents are null when the file is missing.
+ */
+export function checkVercelLinked(projectJson: string | null, repoJson: string | null = null): Row {
+  const name = "Vercel project linked (.vercel/project.json or .vercel/repo.json)";
+  if (projectJson !== null) {
+    try {
+      const p = JSON.parse(projectJson) as { projectId?: unknown; orgId?: unknown };
+      if (typeof p.projectId === "string" && typeof p.orgId === "string") return row(name, "PASS", "project.json");
+    } catch {
+      /* fall through */
+    }
+    return row(name, "FAIL", "project.json unreadable", "Delete .vercel/ and run pnpm vercel link again.");
   }
-  return row(name, "FAIL", "project.json unreadable", "Run pnpm vercel link again.");
+  if (repoJson === null) return row(name, "TODO", "not linked", "pnpm vercel login, then pnpm vercel link (pick the GTM project).");
+  let projects: Array<{ id?: unknown; name?: unknown; directory?: unknown; orgId?: unknown }>;
+  try {
+    const r = JSON.parse(repoJson) as { projects?: unknown };
+    if (!Array.isArray(r.projects)) throw new Error("no projects");
+    projects = r.projects as typeof projects;
+  } catch {
+    return row(name, "FAIL", "repo.json unreadable", "Delete .vercel/ and run pnpm vercel link again.");
+  }
+  const here = (d: unknown) => typeof d === "string" && ["", ".", "./"].includes(d.trim());
+  const matches = projects.filter((p) => here(p.directory) && typeof p.id === "string" && typeof p.orgId === "string");
+  if (matches.length === 1) return row(name, "PASS", `repo.json: ${typeof matches[0]!.name === "string" ? matches[0]!.name : "project"} (directory .)`);
+  return matches.length === 0
+    ? row(name, "FAIL", "repo.json links no project to this app's directory (.)", "Run pnpm vercel link again and pick the GTM project for the repository root.")
+    : row(name, "FAIL", `repo.json links ${matches.length} projects to this app's directory (.): ambiguous`, "Delete .vercel/repo.json and run pnpm vercel link again, picking one project.");
 }
 
 export type VercelEnvEntry = { key: string; targets: string[] };
@@ -240,9 +260,11 @@ export function formatRows(rows: Row[]): string[] {
 export function checkBackupPins(
   keychain: { encryptionKeyId: string | null; cronSignerId: string | null; macSignerId: string | null },
   pinned: { encryptionKeyId: string | null; signerIds: string[] },
+  prodEnvReady = false,
 ): Row {
   const name = "Backup keys pinned in src/server/backup/trust.ts (encryption key id, cron and Mac signers)";
-  if (!pinned.encryptionKeyId || pinned.signerIds.length === 0) return row(name, "TODO", "nothing pinned yet", "pnpm setup:keychain --backup-key, then commit src/server/backup/trust.ts and deploy");
+  // Before prod.env exists this is a TODO; once production is being set up, unpinned keys mean no backup at all.
+  if (!pinned.encryptionKeyId || pinned.signerIds.length === 0) return row(name, prodEnvReady ? "FAIL" : "TODO", "nothing pinned yet: the cron writes no backup, restore refuses every file", "pnpm setup:keychain --backup-key, then commit src/server/backup/trust.ts, push main and redeploy");
   const bad: string[] = [];
   if (keychain.encryptionKeyId !== pinned.encryptionKeyId) bad.push(`encryption key id ${keychain.encryptionKeyId ?? "missing"} ≠ pinned ${pinned.encryptionKeyId}`);
   for (const [who, id] of [["cron", keychain.cronSignerId], ["mac", keychain.macSignerId]] as const) if (!id || !pinned.signerIds.includes(id)) bad.push(`${who} signer ${id ?? "missing"} not pinned`);
@@ -250,13 +272,13 @@ export function checkBackupPins(
 }
 
 /** Result of the last `pnpm backup:status` (G6 review S4/C1). */
-export function checkBackupStatus(s: { ok: boolean; count: number; newest: string | null; ageDays: number | null; checkedAt: string } | null, now: Date, recordMaxAgeDays: number): Row {
+export function checkBackupStatus(s: { ok: boolean; count: number; newest: string | null; ageDays: number | null; checkedAt: string; newestSignedAt?: string | null; problem?: string } | null, now: Date, recordMaxAgeDays: number): Row {
   const name = "Daily backups in the Blob store (last pnpm backup:status)";
   if (!s) return row(name, "TODO", "never checked", "pnpm backup:status (weekly)");
   const recordAge = (now.getTime() - Date.parse(s.checkedAt)) / 86_400_000;
-  if (!s.ok) return row(name, "FAIL", `${s.count} file(s), newest ${s.newest ?? "none"} (checked ${s.checkedAt.slice(0, 10)})`, "Vercel logs: cron_backup_failed; SETUP.md phase 5b");
+  if (!s.ok) return row(name, "FAIL", `${s.count} file(s), newest ${s.newest ?? "none"} (checked ${s.checkedAt.slice(0, 10)})${s.problem ? `: ${s.problem}` : ""}`, "Vercel logs: cron_backup_failed; SETUP.md phase 5b");
   if (recordAge > recordMaxAgeDays) return row(name, "WARN", `last check ${s.checkedAt.slice(0, 10)} is older than ${recordMaxAgeDays} days`, "pnpm backup:status");
-  return row(name, "PASS", `${s.count} file(s), newest ${s.newest}`);
+  return row(name, "PASS", `${s.count} file(s), newest ${s.newest}${s.newestSignedAt ? ` (signed ${s.newestSignedAt})` : ""}`);
 }
 
 /** Newest encrypted copy on this Mac (~/GTM-backups): a WARN only (the daily copies live in Blob). */

@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type TrustedSigner, decryptBackup } from "../../src/server/backup/envelope";
+import { type TrustedSigner, decryptBackup, readEnvelopeHeader, verifyEnvelope } from "../../src/server/backup/envelope";
 import { type Backup, MAX_BACKUP_FILE_BYTES, backupProblems, parseBackup } from "../../src/server/backup/logical";
 import { BACKUP_SIGNERS } from "../../src/server/backup/trust";
 
@@ -47,12 +47,38 @@ export function readBackupFile(file: string): Uint8Array {
   }
 }
 
-/** Verifies the signature against the pinned signers, decrypts (private key) and checks a backup file; throws with every problem named. */
-export function openBackupFile(file: string, privateKey: string, signers: readonly TrustedSigner[] = BACKUP_SIGNERS): Backup {
-  const backup = parseBackup(decryptBackup(readBackupFile(file), privateKey, signers).plain);
+export type SignerName = "cron" | "mac";
+
+/** UTC date in a backup file name: daily `gtm-YYYY-MM-DD.gtmbak`, or backup:now `gtm-YYYY-MM-DDTHH-MM-SS-mmmZ[-branch].gtmbak`. */
+export function nameDate(name: string): string | null {
+  return /^gtm-(\d{4}-\d{2}-\d{2})(T[0-9A-Z-]+)?(-branch)?\.gtmbak$/.exec(path.basename(name))?.[1] ?? null;
+}
+
+/**
+ * Signature (pinned signers, optionally only one of them), then the SIGNED time against the date in the name:
+ * an old genuine backup uploaded again under a newer name would otherwise be taken as the newest (rollback /
+ * replay, G6 re-review). Returns who signed and when.
+ */
+export function checkSignedName(name: string, bytes: Uint8Array, opts: { signers?: readonly TrustedSigner[]; signer?: SignerName } = {}): { signer: string; createdAt: string } {
+  const pinned = opts.signers ?? BACKUP_SIGNERS;
+  if (opts.signer && !pinned.some((s) => s.name === opts.signer)) throw new Error(`No pinned signer named ${opts.signer}.`);
+  const signer = verifyEnvelope(bytes, pinned);
+  if (opts.signer && signer !== opts.signer) throw new Error(`This backup was signed by ${signer}, not ${opts.signer}: refusing it (--signer ${opts.signer}).`);
+  const { createdAt } = readEnvelopeHeader(bytes);
+  const signedDate = new Date(createdAt).toISOString().slice(0, 10);
+  const named = nameDate(name);
+  if (named !== signedDate) throw new Error(`The file is named ${named ?? "without a date"} but was signed on ${signedDate}: an old backup under a new name (rollback). Refusing it.`);
+  return { signer, createdAt };
+}
+
+/** Signature, signed date vs name, then decryption (private key) and the per-table checks; throws with every problem named. */
+export function openBackupFile(file: string, privateKey: string, opts: { signers?: readonly TrustedSigner[]; signer?: SignerName } = {}): { backup: Backup; signer: string; createdAt: string } {
+  const bytes = readBackupFile(file);
+  const meta = checkSignedName(file, bytes, opts);
+  const backup = parseBackup(decryptBackup(bytes, privateKey, opts.signers ?? BACKUP_SIGNERS).plain);
   const problems = backupProblems(backup);
   if (problems.length) throw new Error(`The backup is not whole: ${problems.slice(0, 8).join("; ")}`);
-  return backup;
+  return { backup, ...meta };
 }
 
 /** Counts only: tables, rows, time, migration. */

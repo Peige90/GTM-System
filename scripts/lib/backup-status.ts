@@ -6,14 +6,26 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { TrustedSigner } from "../../src/server/backup/envelope";
 import { BACKUP_NAME_RE } from "../../src/server/backup/store";
+import { checkSignedName } from "./backup-files";
 
 export const MAX_BACKUP_AGE_DAYS = 2;
 /** The doctor asks for a new `backup:status` when the last record is older than this. */
 export const STATUS_RECORD_MAX_AGE_DAYS = 8;
 export const LOCAL_COPY_MAX_AGE_DAYS = 7;
 
-export type BackupStatus = { ok: boolean; count: number; newest: string | null; ageDays: number | null; checkedAt: string };
+export type BackupStatus = {
+  ok: boolean;
+  count: number;
+  newest: string | null;
+  ageDays: number | null;
+  checkedAt: string;
+  /** Signed time and signer of the newest file (its signature and its signed date vs its name are checked). */
+  newestSignedAt?: string | null;
+  signer?: string | null;
+  problem?: string;
+};
 
 const DAY = 86_400_000;
 
@@ -24,6 +36,18 @@ export function backupStatus(pathnames: readonly string[], now: Date): BackupSta
   const newest = dates.at(-1) ?? null;
   const ageDays = newest ? Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${newest}T00:00:00Z`)) / DAY) : null;
   return { ok: ageDays !== null && ageDays <= MAX_BACKUP_AGE_DAYS, count: dates.length, newest, ageDays, checkedAt: now.toISOString() };
+}
+
+/** The newest file itself: pinned signature, and its signed date must equal the date in its name (rollback check). */
+export function withNewestSignature(s: BackupStatus, newestPathname: string | null, bytes: Uint8Array | null, signers?: readonly TrustedSigner[]): BackupStatus {
+  if (!newestPathname) return { ...s, newestSignedAt: null, signer: null };
+  if (!bytes) return { ...s, ok: false, newestSignedAt: null, signer: null, problem: "the newest file could not be read" };
+  try {
+    const m = checkSignedName(newestPathname, bytes, { signers });
+    return { ...s, newestSignedAt: m.createdAt, signer: m.signer };
+  } catch (err) {
+    return { ...s, ok: false, newestSignedAt: null, signer: null, problem: err instanceof Error ? err.message : "signature check failed" };
+  }
 }
 
 export function statusRecordPath(): string {

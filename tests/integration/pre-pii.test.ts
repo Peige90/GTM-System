@@ -64,7 +64,9 @@ describe("check:db --pre-pii forensics", () => {
     ["roles", [`CREATE ROLE gtm_pp_intruder_${suffix} LOGIN`], [`DROP ROLE IF EXISTS gtm_pp_intruder_${suffix}`], /roles/, /unexpected: gtm_pp_intruder/],
     ["memberships", ["GRANT pg_read_all_data TO gtm_app"], ["REVOKE pg_read_all_data FROM gtm_app"], /memberships/, /gtm_app in pg_read_all_data/],
     ["role settings", ["ALTER ROLE gtm_app SET search_path = public"], ["ALTER ROLE gtm_app RESET ALL"], /role settings/, /gtm_app@\*: search_path=public/],
-    ["extensions", ["CREATE EXTENSION pg_trgm"], ["DROP EXTENSION IF EXISTS pg_trgm"], /extensions/, /pg_trgm in public/],
+    ["extensions", ["CREATE EXTENSION pg_trgm"], ["DROP EXTENSION IF EXISTS pg_trgm"], /extensions/, /pg_trgm [\d.]+ in public/],
+    ["roles (connection limit)", ["ALTER ROLE gtm_app CONNECTION LIMIT 3"], ["ALTER ROLE gtm_app CONNECTION LIMIT -1"], /roles/, /gtm_app \[LOGIN CONNECTION LIMIT 3\]/],
+    ["roles (valid until)", ["ALTER ROLE gtm_backup VALID UNTIL '2099-01-01T00:00:00Z'"], ["ALTER ROLE gtm_backup VALID UNTIL 'infinity'", "UPDATE pg_authid SET rolvaliduntil = NULL WHERE rolname = 'gtm_backup'"], /roles/, /gtm_backup \[LOGIN VALID UNTIL 2099/],
     [
       "event triggers",
       ["CREATE FUNCTION public.pp_evt() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$", "CREATE EVENT TRIGGER pp_evt ON ddl_command_start EXECUTE FUNCTION public.pp_evt()"],

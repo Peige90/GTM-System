@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { BACKUP_NAME_RE, BACKUP_PREFIX, blobStore } from "../src/server/backup/store";
-import { BACKUP_DIR, assertFileVault, describeBackup, openBackupFile, writeBackupFile } from "./lib/backup-files";
+import { BACKUP_DIR, assertFileVault, checkSignedName, describeBackup, openBackupFile, writeBackupFile } from "./lib/backup-files";
 import { KEYCHAIN, assertProductionPrefix, keychainPassword } from "./lib/keychain";
 
 async function main() {
@@ -22,10 +22,12 @@ async function main() {
   const bytes = await store.get(pick);
   if (!bytes) throw new Error("The backup could not be read from the store.");
   const name = path.basename(pick);
+  // Signature and signed date before the file is kept: an old backup re-uploaded under a newer name is refused.
+  checkSignedName(pick, bytes);
   const target = path.join(BACKUP_DIR, name);
   const file = existsSync(target) && Buffer.compare(readFileSync(target), Buffer.from(bytes)) === 0 ? target : writeBackupFile(name, bytes);
-  const backup = openBackupFile(file, keychainPassword(KEYCHAIN.backupPrivateKey));
-  console.log(`Fetched ${file} (${bytes.byteLength} bytes; ${names.length} backups in the store) — whole: ${describeBackup(backup)}`);
+  const { backup, signer, createdAt } = openBackupFile(file, keychainPassword(KEYCHAIN.backupPrivateKey));
+  console.log(`Fetched ${file} (${bytes.byteLength} bytes; ${names.length} backups in the store), signed by ${signer} at ${createdAt} — whole: ${describeBackup(backup)}`);
   console.log(`Restore test: pnpm restore ${file}`);
 }
 

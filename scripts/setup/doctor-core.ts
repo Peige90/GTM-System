@@ -43,6 +43,8 @@ export type DoctorProbes = {
   keychainDump: () => string | null;
   vercelVersion: () => string | null;
   vercelProjectJson: () => string | null;
+  /** Contents of .vercel/repo.json (git-repo link of the Vercel CLI); null when missing. */
+  vercelRepoJson?: () => string | null;
   /** `vercel env ls --json`; null when not logged in / not linked / failed. */
   vercelEnvJson: () => string | null;
   /** Names of env files in the app directory (see findEnvFiles); never their contents. */
@@ -55,13 +57,17 @@ export type DoctorProbes = {
   backupStatus?: () => BackupStatus | null;
   /** Age in days of the newest ~/GTM-backups/*.gtmbak (null: none). */
   localBackupAgeDays?: () => number | null;
+  /** What src/server/backup/trust.ts pins (default: the repo's file; tests inject). */
+  pinnedTrust?: () => { encryptionKeyId: string | null; signerIds: string[] };
 };
 
 export function runDoctor(probes: DoctorProbes, services: KeychainServices, google = googleKeychainServices()): Row[] {
   const rows: Row[] = [checkNode(probes.nodeVersion), checkFileVault(probes.fileVault())];
 
+  let prodEnvReady = false;
   try {
     const env = probes.prodEnv();
+    prodEnvReady = true;
     rows.push(checkProdEnv(null));
     const subs = checkGoogleAdminSubs(env.googleAdminSubsDropped);
     if (subs) rows.push(subs);
@@ -99,7 +105,8 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
   rows.push(
     checkBackupPins(
       { encryptionKeyId: encPub ? safely(() => keyIdOfPublicKey(encPub)) : null, cronSignerId: cronV ? safely(() => signerIdOf(cronV)) : null, macSignerId: macV ? safely(() => signerIdOf(macV)) : null },
-      { encryptionKeyId: BACKUP_ENCRYPTION_KEY_ID, signerIds: BACKUP_SIGNERS.map((x) => signerIdOf(x.publicKey)) },
+      (probes.pinnedTrust ?? (() => ({ encryptionKeyId: BACKUP_ENCRYPTION_KEY_ID, signerIds: BACKUP_SIGNERS.map((x) => signerIdOf(x.publicKey)) })))(),
+      prodEnvReady,
     ),
   );
   rows.push(checkBackupStatus((probes.backupStatus ?? (() => null))(), new Date(), STATUS_RECORD_MAX_AGE_DAYS));
@@ -121,7 +128,7 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
 
   rows.push(checkVercelCli(probes.vercelVersion(), VERCEL_CLI_VERSION));
   rows.push(checkEnvFiles(probes.envFiles()));
-  const linked = checkVercelLinked(probes.vercelProjectJson());
+  const linked = checkVercelLinked(probes.vercelProjectJson(), (probes.vercelRepoJson ?? (() => null))());
   rows.push(linked);
   if (linked.status === "PASS") {
     const json = probes.vercelEnvJson();
@@ -185,6 +192,10 @@ export function realProbes(opts: { repoDir: string; keychain?: string; prodEnvFi
     },
     vercelProjectJson: () => {
       const file = path.join(opts.repoDir, ".vercel", "project.json");
+      return existsSync(file) ? readFileSync(file, "utf8") : null;
+    },
+    vercelRepoJson: () => {
+      const file = path.join(opts.repoDir, ".vercel", "repo.json");
       return existsSync(file) ? readFileSync(file, "utf8") : null;
     },
     vercelEnvJson: () => out("pnpm", [...VERCEL_BASE, "env", "ls", "--json"], 120_000),

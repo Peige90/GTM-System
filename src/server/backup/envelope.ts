@@ -154,6 +154,9 @@ export function readEnvelopeHeader(bytes: Uint8Array): EnvelopeHeader {
     throw new Error("The backup header is damaged.");
   }
   if (header.format !== ENVELOPE_FORMAT || header.alg !== ALG || !/^[0-9a-f]{16}$/.test(header.keyId)) throw new Error("Unknown backup file format.");
+  // The signed header must name the same signer as the prefix the signature was checked with.
+  if (header.signerId !== buf.subarray(MAGIC.length, MAGIC.length + SIGNER_ID_BYTES).toString("hex")) throw new Error("The backup header names another signer than its signature.");
+  if (typeof header.createdAt !== "string" || Number.isNaN(Date.parse(header.createdAt))) throw new Error("The backup header has no valid time.");
   return header;
 }
 

@@ -15,6 +15,9 @@
 // (the app database + postgres, template0, template1). Both are fail-closed: an
 // unknown name FAILS and is reported, so a Neon object not listed here stops the
 // gate until someone looks at it.
+// Out of sight of any catalog query: Neon-level objects (branches, API keys, compute endpoints,
+// project members, IP allow rules). The G-PII decision records that they must be checked in the
+// Neon console (scripts/lib/decisions.ts NEON_CONSOLE_CHECK, SETUP "Còn lại cho G7").
 import type { CheckResult, Sql } from "./db-checks";
 
 /**
@@ -97,7 +100,9 @@ export async function fingerprint(sql: Sql, opts: { ignoreRoles?: readonly strin
   const roles = await sql<{ rolname: string; attrs: string }>(
     `SELECT rolname, concat_ws(' ', CASE WHEN rolsuper THEN 'SUPERUSER' END, CASE WHEN rolcreaterole THEN 'CREATEROLE' END,
             CASE WHEN rolcreatedb THEN 'CREATEDB' END, CASE WHEN rolcanlogin THEN 'LOGIN' END, CASE WHEN rolreplication THEN 'REPLICATION' END,
-            CASE WHEN rolbypassrls THEN 'BYPASSRLS' END, CASE WHEN NOT rolinherit THEN 'NOINHERIT' END) AS attrs
+            CASE WHEN rolbypassrls THEN 'BYPASSRLS' END, CASE WHEN NOT rolinherit THEN 'NOINHERIT' END,
+            CASE WHEN rolconnlimit <> -1 THEN 'CONNECTION LIMIT ' || rolconnlimit END,
+            CASE WHEN rolvaliduntil IS NOT NULL THEN 'VALID UNTIL ' || to_char(rolvaliduntil AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') END) AS attrs
        FROM pg_catalog.pg_roles WHERE oid >= ${USER_OBJECT}`,
   );
   fp.roles = roles.filter((r) => !skipRole(r.rolname)).map((r) => `${r.rolname} [${r.attrs}]`);
@@ -118,9 +123,9 @@ export async function fingerprint(sql: Sql, opts: { ignoreRoles?: readonly strin
     .filter((s) => (s.rolname === null || !skipRole(s.rolname)) && (s.datname === null || s.datname === ctx.db))
     .map((s) => `${s.rolname ?? "*"}@${s.datname === null ? "*" : "<db>"}: ${[...s.setconfig].sort().join("; ")}`);
 
-  fp.extensions = (await sql<{ extname: string; nsp: string }>(
-    "SELECT e.extname, n.nspname AS nsp FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace",
-  )).map((e) => `${e.extname} in ${e.nsp}`);
+  fp.extensions = (await sql<{ extname: string; extversion: string; nsp: string }>(
+    "SELECT e.extname, e.extversion, n.nspname AS nsp FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace",
+  )).map((e) => `${e.extname} ${e.extversion} in ${e.nsp}`);
 
   fp["event triggers"] = (await sql<{ evtname: string; evtevent: string; evtenabled: string }>(
     "SELECT evtname, evtevent, evtenabled FROM pg_catalog.pg_event_trigger",

@@ -44,6 +44,12 @@ Mọi lệnh `pnpm …` chạy trong `app/` trên Mac. Lệnh ghi vào productio
 5. **Redeploy** production để bản chạy dùng biến trỏ tới database mới (`APP_DATABASE_URL`, `GTM_BACKUP_DATABASE_URL` từ bước 1), rồi mới `pnpm vercel project resume`. Không resume trước khi `post-rebuild` và `check:db` đã PASS và bản deploy mới đã sẵn sàng.
 6. Smoke như M7.3 (`pnpm smoke:prod --target production --mode with-data --viewer <email>`); đăng nhập bằng admin được giữ, xem lại và mở khoá từng người trên trang Users.
 
+### 1.5 Sau sự cố Vercel hoặc Blob (tài khoản Vercel bị lộ, token Blob lộ, file lạ trong store)
+Khoá ký của cron nằm trên Vercel: ai chiếm được Vercel có thể ký một file backup giả hợp lệ. Vì vậy sau mọi sự cố như vậy:
+1. Coi mọi file trong Blob **từ thời điểm sự cố** là không tin được. Chỉ khôi phục từ **file do Mac ký** (`pnpm restore <file> --signer mac`, tức các file `backup:now`) hoặc **file đã tải về Mac trước sự cố** (`~/GTM-backups`, `backup:pull` cũ). `restore` in người ký và thời điểm ký trước khi làm gì; tên file phải khớp ngày đã ký (file cũ đặt tên mới bị từ chối).
+2. Thay khoá ký của cron: xoá `gtm-backup-cron-signing-key` và `gtm-backup-cron-verify-key` trong Keychain Access, `pnpm setup:keychain --backup-key` (tạo cặp mới, ghi lại `trust.ts`), commit + deploy, `pnpm setup:vercel-env --target production`, redeploy. Thay token Blob (Vercel → Storage → store → rotate token) rồi `setup:keychain --blob-token` lại.
+3. `pnpm backup:now` ngay sau khi xong (bản Mac ký, mới nhất).
+
 Đường dựng lại và đường branch con được **diễn tập thật một lần ở M7.3** (database tạm không nối project, branch con tạo rồi xoá). Diễn tập cục bộ (P-11, AC-19) chạy trong bộ test integration: `tests/integration/backup-drill.test.ts`.
 
 ## 2. Bị tấn công: Vercel Attack Mode

@@ -1,4 +1,4 @@
-// pnpm restore <file.gtmbak> [--scratch | --target local | --target production] [--business-only]
+// pnpm restore <file.gtmbak> [--scratch | --target local | --target production] [--business-only] [--signer mac|cron]
 // Decrypts with the Keychain private key (macOS asks), checks the backup whole, restores into
 // an EMPTY database (scripts/lib/backup-restore.ts: same migrations, FK order, one transaction,
 // every table re-checked against the manifest before COMMIT), then check-invariants and P-6.
@@ -10,6 +10,9 @@
 //   --business-only        (with --target) the running database: only the business tables are
 //                          emptied and reloaded, users/sessions/audit stay (operations.md §1.1–1.3;
 //                          pause the project first), data_version raised.
+//   --signer mac|cron      accept only files signed by that writer (after a Vercel/Blob incident:
+//                          --signer mac, or files pulled before the incident; docs/operations.md §1.5).
+// The signer and the signed time are printed before anything is written or confirmed.
 // Output: counts and check names only.
 import { Pool } from "pg";
 import { catalogChecks, failed, formatResults } from "./lib/db-checks";
@@ -37,7 +40,11 @@ async function main(): Promise<number> {
   const file = process.argv[2];
   if (!file || !file.endsWith(".gtmbak")) throw new Error("Usage: pnpm restore <file.gtmbak> [--scratch | --target local | --target production]");
   const argv = process.argv.slice(3);
-  const backup = openBackupFile(file, keychainPassword(KEYCHAIN.backupPrivateKey));
+  const si = argv.indexOf("--signer");
+  const signerArg = si === -1 ? undefined : argv[si + 1];
+  if (signerArg !== undefined && signerArg !== "mac" && signerArg !== "cron") throw new Error("--signer needs mac or cron.");
+  const { backup, signer, createdAt } = openBackupFile(file, keychainPassword(KEYCHAIN.backupPrivateKey), { signer: signerArg });
+  console.log(`Signed by ${signer} at ${createdAt}.`);
   console.log(`Backup is whole: ${describeBackup(backup)}`);
 
   if (!argv.includes("--target")) {

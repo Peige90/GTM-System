@@ -16,7 +16,7 @@ export type GPiiChoice = (typeof G_PII_CHOICES)[number];
 export type Decisions = {
   integrationScope?: { value: IntegrationScope; decidedAt: string };
   /** Key `g-pii` in the file; tied to the production database it was made for. */
-  gPii?: { value: GPiiChoice; decidedAt: string; host: string; database: string };
+  gPii?: { value: GPiiChoice; decidedAt: string; host: string; database: string; note?: string };
 };
 
 function defaultDir(): string {
@@ -72,10 +72,14 @@ export function recordIntegrationScope(value: string, file: string = decisionsPa
   return writeDecisions({ ...readDecisions(file), integrationScope: { value: value as IntegrationScope, decidedAt: now.toISOString() } }, file);
 }
 
+/** What check:db --pre-pii cannot see: written into every G-PII record and printed by setup:decide (G6 re-review). */
+export const NEON_CONSOLE_CHECK =
+  "Neon-level objects are out of the catalog's sight: check in the Neon console that there is no unknown branch, API key, compute endpoint, project member or IP rule.";
+
 /** G-PII (build plan §3.4): records the user's choice under the key `g-pii`, for one production database. */
 export function recordGPii(value: string, target: { host: string; database: string }, file: string = decisionsPath(), now = new Date()): Decisions {
   if (!(G_PII_CHOICES as readonly string[]).includes(value)) throw new Error(`g-pii must be one of: ${G_PII_CHOICES.join(", ")}.`);
-  return writeDecisions({ ...readDecisions(file), gPii: { value: value as GPiiChoice, decidedAt: now.toISOString(), host: target.host, database: target.database } }, file);
+  return writeDecisions({ ...readDecisions(file), gPii: { value: value as GPiiChoice, decidedAt: now.toISOString(), host: target.host, database: target.database, note: NEON_CONSOLE_CHECK } }, file);
 }
 
 function writeDecisions(next: Decisions, file: string): Decisions {

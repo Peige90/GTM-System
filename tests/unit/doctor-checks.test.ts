@@ -19,6 +19,7 @@ import {
 } from "../../scripts/setup/checks";
 import { type DoctorProbes, runDoctor } from "../../scripts/setup/doctor-core";
 import { googleKeychainServices, keychainServices } from "../../scripts/lib/keychain";
+import { generateBackupKeyPair, generateSigningKeyPair } from "../../src/server/backup/envelope";
 import { PRODUCTION_VAR_NAMES, VERCEL_CLI_VERSION } from "../../scripts/setup/vercel-env-core";
 
 const ALL_PROD = PRODUCTION_VAR_NAMES.map((key) => ({ key, targets: ["production"] }));
@@ -43,6 +44,20 @@ describe("doctor checks", () => {
     expect(checkVercelLinked('{"projectId":"prj_1","orgId":"team_1"}').status).toBe("PASS");
     expect(checkVercelLinked(null).status).toBe("TODO");
     expect(checkVercelLinked("{").status).toBe("FAIL");
+  });
+
+  it("vercel link: a git-repo link (.vercel/repo.json) counts when exactly one project has the app directory", () => {
+    const repo = (projects: unknown[]) => JSON.stringify({ remoteName: "origin", projects });
+    const gtm = { id: "prj_1", name: "gtm-database", directory: ".", orgId: "team_1" };
+    expect(checkVercelLinked(null, repo([gtm]))).toMatchObject({ status: "PASS", detail: "repo.json: gtm-database (directory .)" });
+    expect(checkVercelLinked(null, repo([{ ...gtm, directory: "apps/other" }, gtm]))).toMatchObject({ status: "PASS" });
+    expect(checkVercelLinked(null, repo([{ ...gtm, directory: "apps/web" }]))).toMatchObject({ status: "FAIL", detail: expect.stringMatching(/links no project to this app's directory/) });
+    expect(checkVercelLinked(null, repo([]))).toMatchObject({ status: "FAIL" });
+    expect(checkVercelLinked(null, repo([gtm, { ...gtm, id: "prj_2", name: "second" }]))).toMatchObject({ status: "FAIL", detail: expect.stringMatching(/2 projects .*ambiguous/) });
+    expect(checkVercelLinked(null, "{")).toMatchObject({ status: "FAIL", detail: "repo.json unreadable" });
+    expect(checkVercelLinked(null, null).status).toBe("TODO");
+    // A directory link wins when both exist.
+    expect(checkVercelLinked('{"projectId":"prj_1","orgId":"team_1"}', repo([]))).toMatchObject({ status: "PASS", detail: "project.json" });
   });
 
   const MIXED = JSON.stringify({
@@ -190,9 +205,19 @@ ${decryptApps}
   });
 });
 
+// Backup keys of a finished setup: Keychain public values that match what trust.ts pins.
+const enc = generateBackupKeyPair();
+const cronK = generateSigningKeyPair();
+const macK = generateSigningKeyPair();
+const backupKeys: Pick<DoctorProbes, "keychainPublic" | "pinnedTrust"> = {
+  keychainPublic: (s) => (s.endsWith("backup-public-key") ? enc.publicKey : s.endsWith("backup-cron-verify-key") ? cronK.verifyKey : s.endsWith("backup-mac-verify-key") ? macK.verifyKey : null),
+  pinnedTrust: () => ({ encryptionKeyId: enc.keyId, signerIds: [cronK.signerId, macK.signerId] }),
+};
+
 describe("runDoctor over fake probes", () => {
   const services = keychainServices("gtm-");
   const base: DoctorProbes = {
+    ...backupKeys,
     nodeVersion: "v22.23.4",
     fileVault: () => "FileVault is On.",
     prodEnv: () => ({ file: "/x", poolerHost: "a-pooler.b.c", directHost: "a.b.c", database: "neondb", ownerRole: "neondb_owner", url: "https://g.example.com", pgMajor: 17 }),
@@ -282,6 +307,7 @@ describe("Google sign-in rows (optional, user decision 27/12)", () => {
   it("the doctor reports both Google rows and still has no FAIL without them", () => {
     const services = keychainServices("gtm-");
     const base: DoctorProbes = {
+      ...backupKeys,
       nodeVersion: "v22.23.4",
       fileVault: () => "FileVault is On.",
       prodEnv: () => ({ file: "/x", poolerHost: "a-pooler.b.c", directHost: "a.b.c", database: "neondb", ownerRole: "neondb_owner", url: "https://g.example.com", pgMajor: 17 }),
@@ -323,5 +349,15 @@ describe("GTM_GOOGLE_ADMIN_SUBS entries (security re-check 27/12)", () => {
       keychainServices("gtm-"),
     );
     expect(rows.find((r) => r.check.includes("GTM_GOOGLE_ADMIN_SUBS"))).toMatchObject({ status: "WARN" });
+  });
+});
+
+describe("backup keys pinned (doctor)", () => {
+  it("nothing pinned: TODO before prod.env exists, FAIL once it does; PASS when Keychain and trust.ts agree", async () => {
+    const { checkBackupPins } = await import("../../scripts/setup/checks");
+    const none = { encryptionKeyId: null, cronSignerId: null, macSignerId: null };
+    expect(checkBackupPins(none, { encryptionKeyId: null, signerIds: [] }, false).status).toBe("TODO");
+    expect(checkBackupPins(none, { encryptionKeyId: null, signerIds: [] }, true).status).toBe("FAIL");
+    expect(checkBackupPins({ encryptionKeyId: enc.keyId, cronSignerId: cronK.signerId, macSignerId: macK.signerId }, { encryptionKeyId: enc.keyId, signerIds: [cronK.signerId, macK.signerId] }, true).status).toBe("PASS");
   });
 });

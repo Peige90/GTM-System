@@ -6,7 +6,7 @@
 //                       (doctor WARNs, citing this decision)
 // pnpm setup:decide g-pii <RESET-DONE|SCOPED|ACCEPT-RISK>   (G-PII, build plan §3.4; before M7.4)
 //                     recorded for the production database of ~/.config/gtm/prod.env (direct host + name)
-import { G_PII_CHOICES, INTEGRATION_SCOPES, decisionsPath, defaultDecisionsPath, recordGPii, recordIntegrationScope } from "../lib/decisions";
+import { G_PII_CHOICES, INTEGRATION_SCOPES, NEON_CONSOLE_CHECK, decisionsPath, defaultDecisionsPath, recordGPii, recordIntegrationScope } from "../lib/decisions";
 import { loadProdEnv } from "../lib/prod-env";
 
 function main() {
@@ -17,6 +17,8 @@ function main() {
     const env = loadProdEnv();
     const d = recordGPii(value, { host: env.directHost, database: env.database }, file);
     console.log(`Recorded g-pii = ${d.gPii!.value} at ${d.gPii!.decidedAt} for database ${d.gPii!.database} in ${file}`);
+    console.log(NEON_CONSOLE_CHECK);
+    if (d.gPii!.value !== "RESET-DONE") console.log("Under this choice migrate-excel needs gtm_app and gtm_backup rotated within 7 days (pnpm setup:roles --target production --rotate <role>).");
     return;
   }
   if (topic !== "integration-scope" || !value) {
