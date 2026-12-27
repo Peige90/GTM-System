@@ -24,6 +24,8 @@ export function keychainServices(prefix: string = keychainPrefix()) {
     /** BETTER_AUTH_SECRET (also the HMAC key of auth_failures). ACL: asks on every read. */
     authSecret: `${prefix}auth-secret`,
     cronSecret: `${prefix}cron-secret`,
+    /** HMAC key of the check:db --pre-pii PASS record (G6; scripts/lib/pre-pii.ts). Mac only, never on Vercel. ACL: asks on every read. */
+    prePiiKey: `${prefix}pre-pii-key`,
   } as const;
 }
 

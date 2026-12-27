@@ -20,13 +20,14 @@ export type KeychainSetupResult = { created: string[]; existing: string[] };
 /** Neon role passwords (e.g. npg_…): anything else in the clipboard is not stored. */
 export const OWNER_PASSWORD_RE = /^[A-Za-z0-9_]{12,128}$/;
 
-/** Generated items. auth-secret asks on every read (rare, user-run commands only). */
+/** Generated items. auth-secret and pre-pii-key ask on every read (rare, user-run commands only). */
 function generatedItems(s: KeychainServices) {
   return [
     { service: s.app, length: 32, askOnRead: false },
     { service: s.backup, length: 32, askOnRead: false },
     { service: s.cronSecret, length: 48, askOnRead: false },
     { service: s.authSecret, length: 48, askOnRead: true },
+    { service: s.prePiiKey, length: 48, askOnRead: true },
   ];
 }
 

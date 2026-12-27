@@ -54,11 +54,11 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row
   }
   rows.push(checkPgDump(probes.pgDumpVersion(), env?.pgMajor ?? null));
 
-  const all = [services.admin, services.app, services.backup, services.authSecret, services.cronSecret];
+  const all = [services.admin, services.app, services.backup, services.authSecret, services.cronSecret, services.prePiiKey];
   const present = Object.fromEntries(all.map((s) => [s, probes.keychainHas(s)]));
   const leftovers = [services.app, services.backup].map((s) => `${s}.next`).filter((s) => probes.keychainHas(s));
   rows.push(...checkKeychainItems(present, leftovers));
-  rows.push(checkKeychainAcl(probes.keychainDump(), [services.admin, services.authSecret], [services.app, services.backup, services.cronSecret]));
+  rows.push(checkKeychainAcl(probes.keychainDump(), [services.admin, services.authSecret, services.prePiiKey], [services.app, services.backup, services.cronSecret]));
 
   let decisions: Decisions = {};
   try {

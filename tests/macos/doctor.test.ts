@@ -25,7 +25,7 @@ describe("setup:doctor (S-1)", () => {
     for (const [key, service] of Object.entries(services)) {
       const value = `MARK${randomBytes(12).toString("hex")}`;
       markers.push(value);
-      await addGenericPassword({ service, value, keychain: kc.file, askOnRead: key === "admin" || key === "authSecret" });
+      await addGenericPassword({ service, value, keychain: kc.file, askOnRead: key === "admin" || key === "authSecret" || key === "prePiiKey" });
     }
     const prodEnv = path.join(dir, "prod.env");
     writeFileSync(
@@ -46,8 +46,8 @@ describe("setup:doctor (S-1)", () => {
     const rows = runDoctor(probes, services);
     const text = formatRows(rows).join("\n");
     for (const m of markers) expect(text).not.toContain(m);
-    expect(rows.filter((r) => r.check.startsWith("Keychain item")).map((r) => r.status)).toEqual(Array(5).fill("PASS"));
-    expect(rows.find((r) => r.check.startsWith("Keychain ACLs"))).toMatchObject({ status: "PASS", detail: "5 item(s) checked" });
+    expect(rows.filter((r) => r.check.startsWith("Keychain item")).map((r) => r.status)).toEqual(Array(6).fill("PASS"));
+    expect(rows.find((r) => r.check.startsWith("Keychain ACLs"))).toMatchObject({ status: "PASS", detail: "6 item(s) checked" });
     expect(rows.find((r) => r.check.startsWith("prod.env"))!.status).toBe("PASS");
     expect(rows.find((r) => r.check.startsWith("Vercel project linked"))!.status).toBe("TODO");
     expect(["PASS", "FAIL"]).toContain(rows.find((r) => r.check.startsWith("FileVault"))!.status);

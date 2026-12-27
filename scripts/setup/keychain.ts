@@ -1,6 +1,6 @@
 // pnpm setup:keychain (setup plan §3.2 phase 4): create the missing random
 // secrets directly in Keychain (gtm-app, gtm-backup, gtm-cron-secret,
-// gtm-auth-secret) and store the neondb_owner password (copied from the Vercel
+// gtm-auth-secret, gtm-pre-pii-key) and store the neondb_owner password (copied from the Vercel
 // integration variable PGPASSWORD, decision 17/12) from the clipboard
 // as gtm-admin, then clear the clipboard. Existing items are never overwritten.
 import { spawn, execFileSync } from "node:child_process";

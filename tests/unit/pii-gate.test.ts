@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { assertPiiGate } from "../../scripts/lib/pii-gate";
+import { assertPiiGate, readPrePiiKey, removePrePiiPass, signPass, writePrePiiPass } from "../../scripts/lib/pii-gate";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gtm-pii-gate-"));
 const pass = (v: object, mode = 0o600) => {
@@ -15,18 +15,59 @@ const pass = (v: object, mode = 0o600) => {
 const now = new Date("2027-05-01T10:00:00Z");
 const target = { host: "ep-x.us-east-2.aws.neon.tech", database: "neondb" };
 const decided = { gPii: { value: "ACCEPT-RISK" as const, decidedAt: "2027-05-01T09:00:00Z", ...target } };
-const ok = { result: "PASS", at: "2027-05-01T09:30:00Z", ...target };
+const KEY = "k".repeat(48);
+const key = () => KEY;
+/** A record signed like check:db --pre-pii signs it (fields other than mac can be overridden before signing). */
+const signed = (v: { result?: string; at?: string; host?: string; database?: string } = {}) => {
+  const u = { result: "PASS" as const, at: "2027-05-01T09:30:00Z", ...target, ...v } as { result: "PASS"; at: string; host: string; database: string };
+  return { ...u, mac: signPass(u, KEY) };
+};
+const ok = signed();
 
 describe("assertPiiGate", () => {
   it("passes only with the decision and a PASS younger than 60 minutes for this database", () => {
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok), now })).not.toThrow();
-    expect(() => assertPiiGate(target, { decisions: {}, passFile: pass(ok), now })).toThrow(/G-PII/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: path.join(dir, "missing.json"), now })).toThrow(/pre-pii/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass({ ...ok, at: "2027-05-01T08:00:00Z" }), now })).toThrow(/older/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass({ ...ok, database: "other" }), now })).toThrow(/another database/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass({ ...ok, result: "FAIL" }), now })).toThrow(/pre-pii/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok, 0o644), now })).toThrow(/pre-pii/);
-    expect(() => assertPiiGate(target, { decisions: { gPii: { ...decided.gPii, database: "other" } }, passFile: pass(ok), now })).toThrow(/decision was recorded for another database/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok), now, key })).not.toThrow();
+    expect(() => assertPiiGate(target, { decisions: {}, passFile: pass(ok), now, key })).toThrow(/G-PII/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: path.join(dir, "missing.json"), now, key })).toThrow(/pre-pii/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(signed({ at: "2027-05-01T08:00:00Z" })), now, key })).toThrow(/older/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(signed({ database: "other" })), now, key })).toThrow(/another database/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(signed({ result: "FAIL" })), now, key })).toThrow(/pre-pii/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok, 0o644), now, key })).toThrow(/pre-pii/);
+    expect(() => assertPiiGate(target, { decisions: { gPii: { ...decided.gPii, database: "other" } }, passFile: pass(ok), now, key })).toThrow(/decision was recorded for another database/);
+  });
+
+  it("refuses a PASS that is unsigned, signed with another key, or edited after signing (G6 HMAC)", () => {
+    const { mac: _mac, ...unsigned } = ok;
+    void _mac;
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(unsigned), now, key })).toThrow(/no pnpm check:db --pre-pii PASS/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass({ ...ok, mac: "0".repeat(64) }), now, key })).toThrow(/not signed/);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok), now, key: () => "o".repeat(48) })).toThrow(/not signed/);
+    // Moving the time forward (to dodge the 60-minute rule) or renaming the host breaks the signature.
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass({ ...ok, at: "2027-05-01T09:59:00Z" }), now, key })).toThrow(/not signed/);
+    expect(() => assertPiiGate({ ...target, host: "ep-y.us-east-2.aws.neon.tech" }, { decisions: { gPii: { ...decided.gPii, host: "ep-y.us-east-2.aws.neon.tech" } }, passFile: pass({ ...ok, host: "ep-y.us-east-2.aws.neon.tech" }), now, key })).toThrow(/not signed/);
+    // The key is not read when there is no well-formed PASS at all (no Keychain dialog for nothing).
+    let reads = 0;
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: path.join(dir, "missing.json"), now, key: () => (reads++, KEY) })).toThrow(/no pnpm check:db/);
+    expect(reads).toBe(0);
+  });
+
+  it("writePrePiiPass writes a signed record (mode 600) the gate accepts; removePrePiiPass closes it again", async () => {
+    const { statSync, readFileSync } = await import("node:fs");
+    const f = path.join(mkdtempSync(path.join(tmpdir(), "gtm-pass-")), "cfg", "pre-pii-pass.json");
+    const written = writePrePiiPass(target, KEY, { file: f, now: new Date("2027-05-01T09:45:00Z") });
+    expect(statSync(f).mode & 0o777).toBe(0o600);
+    expect(statSync(path.dirname(f)).mode & 0o777).toBe(0o700);
+    expect(JSON.parse(readFileSync(f, "utf8"))).toEqual(written);
+    expect(written).toMatchObject({ result: "PASS", host: target.host, database: target.database });
+    expect(readFileSync(f, "utf8")).not.toContain(KEY);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: f, now, key })).not.toThrow();
+    removePrePiiPass(f);
+    expect(() => assertPiiGate(target, { decisions: decided, passFile: f, now, key })).toThrow(/no pnpm check:db --pre-pii PASS/);
+  });
+
+  it("readPrePiiKey reads Keychain gtm-pre-pii-key and refuses a short or missing one", () => {
+    expect(readPrePiiKey((s) => (s === "gtm-pre-pii-key" ? KEY : ""))).toBe(KEY);
+    expect(() => readPrePiiKey(() => "short")).toThrow(/gtm-pre-pii-key/);
   });
   it("ignores GTM_DECISIONS_FILE / GTM_PRE_PII_FILE: only the fixed paths count", () => {
     const f = path.join(dir, "decisions.json");

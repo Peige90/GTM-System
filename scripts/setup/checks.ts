@@ -200,9 +200,9 @@ export function parseDecryptAcl(dump: string, services: string[]): Record<string
   return out;
 }
 
-/** gtm-admin and gtm-auth-secret: no trusted app (ask on read). Others: readable by /usr/bin/security without a dialog. */
+/** gtm-admin, gtm-auth-secret and gtm-pre-pii-key: no trusted app (ask on read). Others: readable by /usr/bin/security without a dialog. */
 export function checkKeychainAcl(dump: string | null, askOnRead: string[], silent: string[]): Row {
-  const name = "Keychain ACLs (admin/auth-secret ask; app/backup/cron readable by security)";
+  const name = "Keychain ACLs (admin/auth-secret/pre-pii-key ask; app/backup/cron readable by security)";
   if (dump === null) return row(name, "TODO", "ACLs not checked (dump-keychain unavailable)", "Do not click Always Allow in Keychain dialogs.");
   const acl = parseDecryptAcl(dump, [...askOnRead, ...silent]);
   const bad: string[] = [];

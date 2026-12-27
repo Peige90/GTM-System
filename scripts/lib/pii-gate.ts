@@ -4,15 +4,19 @@
 // `pnpm setup:decide g-pii …`) AND
 // `pnpm check:db --pre-pii` passed against the same production database in the
 // same working session. check:db --pre-pii (gate G6) records its PASS in
-// ~/.config/gtm/pre-pii-pass.json (mode 600): { result, at, host, database }.
+// ~/.config/gtm/pre-pii-pass.json (mode 600): { result, at, host, database, mac },
+// `host` in exactly the form of prod.env GTM_PROD_DIRECT_HOST (target.env.directHost)
+// and `mac` = HMAC-SHA256 over the other fields with the Keychain item
+// gtm-pre-pii-key (G6), so a hand-written or edited file does not open the gate.
 // "Same session" = that PASS is younger than PRE_PII_MAX_AGE_MS and names the
-// target's host and database (G3 reading of "cùng phiên"). Until G6 writes the
-// record, every production write path refuses. Both files are read from their
-// fixed paths: no environment variable can point the gate at another file.
-import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+// target's host and database (G3 reading of "cùng phiên"). Both files are read
+// from their fixed paths: no environment variable can point the gate at another file.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { type Decisions, defaultDecisionsPath, readDecisions } from "./decisions";
+import { KEYCHAIN, keychainPassword } from "./keychain";
 
 export const PRE_PII_MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -20,7 +24,51 @@ export function prePiiPassPath(): string {
   return path.join(homedir(), ".config", "gtm", "pre-pii-pass.json");
 }
 
-export type PrePiiPass = { result: "PASS"; at: string; host: string; database: string };
+export type PrePiiPass = { result: "PASS"; at: string; host: string; database: string; mac: string };
+type Unsigned = Omit<PrePiiPass, "mac">;
+
+/** The signing key: Keychain gtm-pre-pii-key (macOS asks on each read). Fails closed when missing or short. */
+export function readPrePiiKey(secret: (service: string) => string = keychainPassword): string {
+  const key = secret(KEYCHAIN.prePiiKey);
+  if (!key || key.length < 32) throw new Error("Keychain item gtm-pre-pii-key is missing or shorter than 32 characters. Run pnpm setup:keychain (SETUP.md phase 4).");
+  return key;
+}
+
+/** HMAC-SHA256 (hex) over a fixed, versioned field order. */
+export function signPass(p: Unsigned, key: string): string {
+  return createHmac("sha256", key).update(JSON.stringify(["gtm-pre-pii-pass/1", p.result, p.at, p.host, p.database])).digest("hex");
+}
+
+function macMatches(p: PrePiiPass, key: string): boolean {
+  const want = Buffer.from(signPass(p, key), "hex");
+  const got = Buffer.from(p.mac, "hex");
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+/** Writes the signed PASS (mode 600, atomic rename, directory 700). `host` must be target.env.directHost. */
+export function writePrePiiPass(target: { host: string; database: string }, key: string, deps: { file?: string; now?: Date } = {}): PrePiiPass {
+  const file = deps.file ?? prePiiPassPath();
+  const unsigned: Unsigned = { result: "PASS", at: (deps.now ?? new Date()).toISOString(), host: target.host, database: target.database };
+  const pass: PrePiiPass = { ...unsigned, mac: signPass(unsigned, key) };
+  const dir = path.dirname(file);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const tmp = path.join(dir, `.pre-pii-${randomBytes(8).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, JSON.stringify(pass, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+  return pass;
+}
+
+/** A failed check:db --pre-pii removes any earlier PASS, so it cannot be used afterwards. */
+export function removePrePiiPass(file: string = prePiiPassPath()): void {
+  rmSync(file, { force: true });
+}
 
 function readPass(file: string): PrePiiPass | null {
   let fd: number;
@@ -34,7 +82,9 @@ function readPass(file: string): PrePiiPass | null {
     const uid = process.getuid?.();
     if ((uid !== undefined && st.uid !== uid) || (st.mode & 0o777) !== 0o600) return null;
     const v = JSON.parse(readFileSync(fd, "utf8")) as Partial<PrePiiPass>;
-    return v.result === "PASS" && typeof v.at === "string" && typeof v.host === "string" && typeof v.database === "string" ? (v as PrePiiPass) : null;
+    return v.result === "PASS" && typeof v.at === "string" && typeof v.host === "string" && typeof v.database === "string" && typeof v.mac === "string" && /^[0-9a-f]{64}$/.test(v.mac)
+      ? (v as PrePiiPass)
+      : null;
   } catch {
     return null;
   } finally {
@@ -42,14 +92,18 @@ function readPass(file: string): PrePiiPass | null {
   }
 }
 
-/** Throws (with what is missing, never a value) unless G-PII is recorded and a fresh pre-pii PASS names this database. */
-export function assertPiiGate(target: { host: string; database: string }, deps: { decisions?: Decisions; passFile?: string; now?: Date } = {}): void {
+/**
+ * Throws (with what is missing, never a value) unless G-PII is recorded and a fresh, correctly signed
+ * pre-pii PASS names this database. The key is read (Keychain dialog) only when a well-formed PASS exists.
+ */
+export function assertPiiGate(target: { host: string; database: string }, deps: { decisions?: Decisions; passFile?: string; now?: Date; key?: () => string } = {}): void {
   const d = deps.decisions ?? readDecisions(defaultDecisionsPath());
   if (!d.gPii) throw new Error("Refusing to write customer data to production: no G-PII decision recorded. Run pnpm setup:decide g-pii <RESET-DONE|SCOPED|ACCEPT-RISK> (build plan §3.4).");
   if (d.gPii.host !== target.host || d.gPii.database !== target.database) throw new Error("Refusing to write customer data to production: the G-PII decision was recorded for another database.");
   const pass = readPass(deps.passFile ?? prePiiPassPath());
   const now = (deps.now ?? new Date()).getTime();
   if (!pass) throw new Error("Refusing to write customer data to production: no pnpm check:db --pre-pii PASS on record. Run it first, in this session.");
+  if (!macMatches(pass, (deps.key ?? (() => readPrePiiKey()))())) throw new Error("Refusing to write customer data to production: the check:db --pre-pii PASS is not signed with gtm-pre-pii-key. Run pnpm check:db --target production --pre-pii again.");
   const age = now - Date.parse(pass.at);
   if (!(age >= 0 && age <= PRE_PII_MAX_AGE_MS)) throw new Error("Refusing to write customer data to production: the last check:db --pre-pii PASS is older than 60 minutes. Run it again.");
   if (pass.host !== target.host || pass.database !== target.database) throw new Error("Refusing to write customer data to production: the check:db --pre-pii PASS was for another database.");

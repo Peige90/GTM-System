@@ -37,7 +37,7 @@ function deps(services: ReturnType<typeof keychainServices>, clipboard: string, 
 }
 
 describe("setup:keychain", () => {
-  it("creates the four secrets and stores the owner password from the clipboard, then clears it", async () => {
+  it("creates the five secrets and stores the owner password from the clipboard, then clears it", async () => {
     const services = keychainServices(`gtm-test-${randomBytes(3).toString("hex")}-`);
     const owner = `npg_MARKowner${randomBytes(10).toString("hex")}`;
     const { d, log, calls } = deps(services, `${owner}\n`);
@@ -49,8 +49,8 @@ describe("setup:keychain", () => {
     expect(meetsPolicy(keychainPassword(services.backup, { keychain: kc.file }))).toBe(true);
     expect(meetsPolicy(keychainPassword(services.cronSecret, { keychain: kc.file }), 48)).toBe(true);
     // admin and auth-secret ask on every read: check the ACL, do not read them (that opens a dialog).
-    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.admin, services.authSecret, services.app]);
-    expect(acl).toEqual({ [services.admin]: [], [services.authSecret]: [], [services.app]: ["/usr/bin/security"] });
+    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.admin, services.authSecret, services.prePiiKey, services.app]);
+    expect(acl).toEqual({ [services.admin]: [], [services.authSecret]: [], [services.prePiiKey]: [], [services.app]: ["/usr/bin/security"] });
     expect(log.join("\n")).not.toContain(owner);
 
     // Re-run: nothing overwritten, clipboard untouched.
