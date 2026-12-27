@@ -1,7 +1,7 @@
 // Forest sidebar (PLAN M5.2, Pen frame "Sidebar"): Dashboard, Accounts,
-// Campaigns for everyone; the Administration group only for admins. Import,
-// Review & data and Export arrive with the write milestone (G4): they are shown
-// as inactive entries, not links, so no page 404s.
+// Campaigns for everyone; the Administration group only for admins. Export
+// arrives with M6 (G5): it is shown as an inactive entry, not a link, so no
+// page 404s.
 import Link from "next/link";
 import { Suspense } from "react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
@@ -28,7 +28,7 @@ function Inactive({ icon, label, badge }: { icon: IconName; label: string; badge
     <span
       aria-disabled="true"
       aria-label={`${label}${badge ? ` (${badge} pending)` : ""}, soon`}
-      title="Soon: arrives with the write milestone"
+      title="Soon: arrives with the export milestone"
       className="flex cursor-default items-center gap-2 rounded-xl px-3 py-2 text-ui text-white/70"
     >
       <Item icon={icon} label={label} badge={badge} />
@@ -56,8 +56,12 @@ async function SidebarNav() {
       {counts && (
         <nav aria-label="Administration" data-testid="admin-nav" className="mt-4 space-y-1 border-t border-white/10 pt-3">
           <p className="eyebrow px-3 pb-1 text-white/70">Administration</p>
-          <Inactive icon="import" label="Import" />
-          <Inactive icon="review" label="Review & data" badge={counts.pendingReviews} />
+          <NavLink href="/import">
+            <Item icon="import" label="Import" />
+          </NavLink>
+          <NavLink href="/review">
+            <Item icon="review" label="Review & data" badge={counts.pendingReviews} />
+          </NavLink>
           <NavLink href="/goals">
             <Item icon="goals" label="Goals" />
           </NavLink>

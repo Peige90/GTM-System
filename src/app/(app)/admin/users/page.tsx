@@ -1,8 +1,9 @@
-// Users (SPEC §3.1, PLAN M5.10, Pen frame "Users"), admin only. Read-only in
-// this lane: tabs Pending / All / Log. Approve, reject, disable, role change
-// and temporary passwords arrive with the write milestone (G4).
+// Users (SPEC §3.1, PLAN M5.10, Pen frame "Users"), admin only: tabs Pending
+// (approve / reject, reject all) / All (temporary password, role, disable /
+// enable) / Log. Every action is one services/users transaction.
 import { MultiSelect } from "@/components/filters/multi-select";
 import { withParams } from "@/components/links";
+import { PendingUserActions, RejectAllWaiting, UserRowActions } from "@/components/admin/user-actions";
 import { formatInstant } from "@/components/ui/format";
 import { ariaSort, Badge, Card, PageHeader, Segmented, SortHeader, nextSort } from "@/components/ui/primitives";
 import { UsersQuery } from "@/domain/filters";
@@ -33,13 +34,16 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
   return (
     <div className="space-y-5" data-testid="users">
       <PageHeader title="Users">People register themselves and wait for approval. Viewers can read everything but cannot import, export or edit.</PageHeader>
-      <Segmented
-        items={[
-          { label: <>Waiting <Badge tone="amber">{pending.length}</Badge></>, href: href({ tab: undefined }), active: tab === "pending", testId: "tab-pending" },
-          { label: "All users", href: href({ tab: "all" }), active: tab === "all", testId: "tab-all" },
-          { label: "Audit log", href: href({ tab: "log" }), active: tab === "log", testId: "tab-log" },
-        ]}
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Segmented
+          items={[
+            { label: <>Waiting <Badge tone="amber">{pending.length}</Badge></>, href: href({ tab: undefined }), active: tab === "pending", testId: "tab-pending" },
+            { label: "All users", href: href({ tab: "all" }), active: tab === "all", testId: "tab-all" },
+            { label: "Audit log", href: href({ tab: "log" }), active: tab === "log", testId: "tab-log" },
+          ]}
+        />
+        {tab === "pending" && <RejectAllWaiting ids={pending.map((u) => u.id)} />}
+      </div>
       {tab === "pending" && (
         <Card className="divide-y divide-line">
           {pending.map((u) => (
@@ -50,7 +54,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
                   {u.email} · registered {formatInstant(u.createdAt, ctx.tz, { time: true })}
                 </p>
               </div>
-              <Badge tone="amber">pending</Badge>
+              <PendingUserActions userId={u.id} name={u.name} />
             </div>
           ))}
           {pending.length === 0 && <p className="px-5 py-6 text-center text-meta text-cool-gray">Nobody is waiting for approval.</p>}
@@ -77,14 +81,17 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
                     <SortHeader label={label} href={href({ sort: k, dir: nextSort(q, k, k === "lastSignIn").dir })} active={q.sort === k} dir={q.dir} />
                   </th>
                 ))}
+                <th scope="col" className="px-3 py-2">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               {users.map((u) => (
-                <tr key={u.id} className="border-t border-line">
+                <tr key={u.id} className="border-t border-line" data-testid="user-row">
                   <td className="px-3 py-2">
                     <p className="font-medium text-forest">{u.name}</p>
-                    <p className="text-2xs text-cool-gray">{u.email}</p>
+                    <p className="text-2xs text-cool-gray">{u.id === actor.userId ? "you" : u.email}</p>
                   </td>
                   <td className="px-3 py-2 capitalize">{u.role}</td>
                   <td className="px-3 py-2">
@@ -92,6 +99,9 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
                     {u.mustChangePassword && <span className="ml-2 text-2xs text-amber">temporary password</span>}
                   </td>
                   <td className="px-3 py-2 text-cool-gray">{u.lastSignIn ? formatInstant(u.lastSignIn, ctx.tz, { time: true }) : "—"}</td>
+                  <td className="px-3 py-2 text-right">
+                    <UserRowActions user={u} isSelf={u.id === actor.userId} />
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -17,6 +17,10 @@ export const PAGES = {
   "/campaigns": "user",
   "/goals": "admin",
   "/admin/users": "admin",
+  // G4 (write UI).
+  "/import": "admin",
+  "/import/[batchId]": "admin",
+  "/review": "admin",
 } as const satisfies Record<string, Access>;
 
 /** Server Actions, by `<module>#<export>` under src/server/actions. Sign-in, sign-up and sign-out post to /api/auth/* from the browser so the IP rate limit applies. */
@@ -77,9 +81,6 @@ export const ROUTES = {
  */
 export const PLANNED = {
   pages: {
-    "/import": "admin",
-    "/import/[batchId]": "admin",
-    "/review": "admin",
     // G5 with M6 (changelog 27/12, G4).
     "/export": "admin",
   },

@@ -1,6 +1,7 @@
-// Goals (SPEC §3.8, PLAN M5.9, Pen frame "Goals"), admin only, read-only here:
-// editing targets / actuals and "Mark as final" arrive with the write milestone (G4).
+// Goals (SPEC §3.8, PLAN M5.9, Pen frame "Goals"), admin only: click a target or
+// an actual to edit it, "Mark as final" ends the draft (services/goals, goal_audit).
 import Link from "next/link";
+import { GoalValue, MarkFinal } from "@/components/admin/goal-editor";
 import { formatInstant, formatInt, formatUsdShort, shortMonth } from "@/components/ui/format";
 import { Badge, Card, Eyebrow, Notice, PageHeader } from "@/components/ui/primitives";
 import { requireAdmin } from "@/server/auth/guards";
@@ -9,13 +10,17 @@ import { GOAL_YEARS, goalTable, isGoalYear, type GoalCell } from "@/server/queri
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[v.length - 1] : v);
 
-function Pair({ cell, money }: { cell: GoalCell; money?: boolean }) {
+type Metric = "calls" | "qualified_leads" | "revenue";
+
+function Pair({ cell, money, period, metric, label }: { cell: GoalCell; money?: boolean; period: string; metric: Metric; label: string }) {
   const f = money ? formatUsdShort : formatInt;
   return (
     <>
-      <td className="px-3 py-2 text-right tabular-nums text-cool-gray">{cell.target === null ? "—" : f(cell.target)}</td>
+      <td className="px-3 py-2 text-right tabular-nums text-cool-gray">
+        <GoalValue goal={{ period, metric }} field="target" value={cell.target} display={cell.target === null ? "—" : f(cell.target)} label={`${label} target, ${shortMonth(period)}`} />
+      </td>
       <td className="px-3 py-2 text-right tabular-nums text-forest">
-        {cell.actual === null ? "—" : f(cell.actual)}
+        <GoalValue goal={{ period, metric }} field="actual" value={cell.overridden || money ? cell.actual : null} display={cell.actual === null ? "—" : f(cell.actual)} label={`${label} actual, ${shortMonth(period)}`} />
         {cell.overridden && !money && <span className="ml-1 text-2xs text-amber" title={`Counted: ${cell.auto ?? "—"}`}>edited</span>}
       </td>
     </>
@@ -30,10 +35,34 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
   const year = y && isGoalYear(y) ? y : ctx.today.slice(0, 4);
   const t = await goalTable(ctx, year);
   const draft = t.months.some((m) => m.calls.isDraft || m.qualifiedLeads.isDraft || m.revenue.isDraft) || t.pipeline.isDraft;
+  const draftKeys = [
+    ...t.months.flatMap((m) =>
+      (
+        [
+          ["calls", m.calls],
+          ["qualified_leads", m.qualifiedLeads],
+          ["revenue", m.revenue],
+        ] as const
+      )
+        .filter(([, c]) => c.isDraft && c.target !== null)
+        .map(([metric]) => ({ period: m.month, metric })),
+    ),
+    ...(t.pipeline.isDraft && t.pipeline.target !== null ? [{ period: year, metric: "pipeline" as const }] : []),
+  ];
 
   return (
     <div className="space-y-5" data-testid="goals">
-      <PageHeader title={`Goals · ${year}`} aside={draft ? <Badge tone="amber">draft targets</Badge> : undefined}>
+      <PageHeader
+        title={`Goals · ${year}`}
+        aside={
+          draft ? (
+            <span className="flex items-center gap-3">
+              <Badge tone="amber">draft targets</Badge>
+              <MarkFinal keys={draftKeys} />
+            </span>
+          ) : undefined
+        }
+      >
         Calls and qualified leads are counted from the timeline (first Meeting / first Qualified Lead of a prospect, not migration, not imports). Revenue and pipeline are entered by an admin.
         <span className="ml-2">
           {Number(year) > GOAL_YEARS.min && (
@@ -64,9 +93,9 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
             {t.months.map((m) => (
               <tr key={m.month} className="border-t border-line">
                 <td className="px-3 py-2 font-medium text-forest">{shortMonth(m.month)}</td>
-                <Pair cell={m.calls} />
-                <Pair cell={m.qualifiedLeads} />
-                <Pair cell={m.revenue} money />
+                <Pair cell={m.calls} period={m.month} metric="calls" label="Calls" />
+                <Pair cell={m.qualifiedLeads} period={m.month} metric="qualified_leads" label="Qualified leads" />
+                <Pair cell={m.revenue} period={m.month} metric="revenue" label="Revenue" money />
               </tr>
             ))}
             <tr className="border-t border-line bg-admin-bg font-semibold text-forest">
@@ -84,10 +113,11 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
       <Card className="flex items-center justify-between p-5" data-testid="goals-pipeline">
         <div>
           <p className="font-semibold text-forest">Pipeline target</p>
-          <p className="text-2xs text-cool-gray">Entered by an admin until HubSpot is synced.</p>
+          <p className="text-2xs text-cool-gray">Entered by an admin until HubSpot is synced. Click a value to change it.</p>
         </div>
         <p className="font-serif text-heading text-forest">
-          {formatUsdShort(t.pipeline.actual)} / {formatUsdShort(t.pipeline.target)}
+          <GoalValue goal={{ period: year, metric: "pipeline" }} field="actual" value={t.pipeline.actual} display={formatUsdShort(t.pipeline.actual)} label="Pipeline, entered value" /> /{" "}
+          <GoalValue goal={{ period: year, metric: "pipeline" }} field="target" value={t.pipeline.target} display={formatUsdShort(t.pipeline.target)} label="Pipeline target" />
         </p>
       </Card>
       {t.unlinkedQl.length > 0 && (
