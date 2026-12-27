@@ -64,7 +64,7 @@ test("AC-14: auth pages use the CV tokens", async ({ browser }) => {
   const title = page.getByRole("heading", { name: "Sign in" });
   await expect(title).toHaveCSS("font-family", /Source Serif 4/);
   await expect(title).toHaveCSS("color", "rgb(0, 30, 43)");
-  const button = page.getByRole("button", { name: "Sign in" });
+  const button = page.getByRole("button", { name: "Sign in", exact: true });
   await expect(button).toHaveCSS("background-color", "rgb(61, 186, 126)");
   // Forest on neon (review design 1): white was 2.5:1.
   await expect(button).toHaveCSS("color", "rgb(0, 30, 43)");

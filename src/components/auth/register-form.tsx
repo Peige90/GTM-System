@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { AuthMessage, AuthTitle, Field, PrimaryButton, type AuthNotice } from "./ui";
-import { postAuth, type AuthCallResult } from "./post-auth";
+import { AuthMessage, AuthTitle, Field, GoogleButton, OrDivider, PrimaryButton, type AuthNotice } from "./ui";
+import { postAuth, startGoogleSignIn, type AuthCallResult } from "./post-auth";
 
 const MIN = 12;
 const MAX = 128;
@@ -20,7 +20,7 @@ function noticeFor(r: Exclude<AuthCallResult, { ok: true }>): AuthNotice {
   return { tone: "danger", title: r.message };
 }
 
-export function RegisterForm() {
+export function RegisterForm({ google }: { google: boolean }) {
   const router = useRouter();
   const [notice, setNotice] = useState<AuthNotice | null>(null);
   const [pending, setPending] = useState(false);
@@ -48,10 +48,26 @@ export function RegisterForm() {
     setNotice(noticeFor(result));
   }
 
+  // A new Google account is pending too: the callback lands on /login with the waiting-for-approval message.
+  async function onGoogle() {
+    setPending(true);
+    setNotice(null);
+    const result = await startGoogleSignIn(true);
+    if (result.ok) return;
+    setPending(false);
+    setNotice(noticeFor(result));
+  }
+
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <AuthTitle title="Request access">Fill in your details to request access. An admin approves every account before you can sign in.</AuthTitle>
       <AuthMessage notice={notice} />
+      {google && (
+        <>
+          <GoogleButton label="Sign up with Google" pending={pending} onClick={onGoogle} />
+          <OrDivider />
+        </>
+      )}
       <Field label="Full name" name="name" autoComplete="name" required maxLength={100} />
       <Field label="Email" name="email" type="email" autoComplete="email" required />
       <Field label="Password" name="password" type="password" autoComplete="new-password" required minLength={MIN} maxLength={MAX} hint={`At least ${MIN} characters`} />
