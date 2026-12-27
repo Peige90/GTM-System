@@ -196,6 +196,29 @@ describe("AC-12 (D9 round trip) on the real-size synthetic dataset", () => {
   }, 120_000);
 });
 
+describe("app-export staging keeps only what D9 reads (security review)", () => {
+  it("Deals and an extra large sheet are neither counted nor stored in staged_rows", async () => {
+    const tag = await one<{ id: string }>(owner, "SELECT id FROM gtm.campaign_tags WHERE name = 'G5 Export Campaign'");
+    const file = await exportData(admin, { type: "filter", query: `tags=${tag!.id}` });
+    const wb = await loadXlsx(file.bytes);
+    const extra = wb.addWorksheet("Extra research");
+    extra.addRow(["Company", "Country", "Notes"]);
+    for (let i = 0; i < 6_000; i++) extra.addRow([`Extra Co ${i}`, "Vietnam", "x".repeat(200)]);
+    const staged = await stageUpload(admin, { name: "with-extra.xlsx", bytes: new Uint8Array(await wb.xlsx.writeBuffer()) });
+    expect(staged.mode).toBe("app-export");
+    expect(staged.tables.map((x) => x.sheet)).toEqual(["Accounts", "Prospects"]);
+    expect(staged.rows).toBe(file.counts.accounts + file.counts.prospects);
+    const row = await one<{ sheets: string[]; rows: number; bytes: number }>(
+      owner,
+      "SELECT ARRAY(SELECT t->>'sheet' FROM jsonb_array_elements(staged_rows->'tables') t) AS sheets, rows_read AS rows, octet_length(staged_rows::text) AS bytes FROM gtm.import_batches WHERE id = $1",
+      [staged.batchId],
+    );
+    expect(row).toMatchObject({ sheets: ["Accounts", "Prospects"], rows: file.counts.accounts + file.counts.prospects });
+    expect(row!.bytes).toBeLessThan(200_000);
+    await owner.query("DELETE FROM gtm.import_batches WHERE id = $1", [staged.batchId]);
+  }, 120_000);
+});
+
 describe("export scopes and audit", () => {
   it("filter (with search text, in the body) and selected ids match the list's counts; prospects mode exports their accounts", async () => {
     const list = ctxOf(dbOf(app), "admin");

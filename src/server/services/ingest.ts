@@ -94,23 +94,24 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   await expireStaleImportBatches(ctx.db, now);
   // Cheap early refusal before parsing; the authoritative count runs again under the lock below.
   await assertStagedRoom(ctx.db, ctx.actor.userId);
-  let tables;
+  let read;
   try {
-    tables = await readTableRows(file.bytes, name);
+    read = await readTableRows(file.bytes, name);
   } catch (e) {
     if (isDomainError(e)) throw e;
     throw new DomainError("IMPORT_UNREADABLE", "The file could not be read.");
   }
-  if (!tables.length) throw new DomainError("IMPORT_NO_HEADER", "No header row with a company column was found.");
+  if (!read.length) throw new DomainError("IMPORT_NO_HEADER", "No header row with a company column was found.");
+  // Mode from the headers alone (no rows needed), so the row cap can depend on it.
+  const mode: ImportMode = isAppExport(read.map((t) => ({ sheet: t.sheet, headers: t.headers, mapping: t.mapping, body: [] }))) ? "app-export" : "standard";
+  // App export: only the Accounts and Prospects sheets D9 reads are kept — Deals and any other sheet are neither
+  // counted nor stored in staged_rows (they hold customer data D9 never uses; G5 security review).
+  const tables = mode === "app-export" ? read.filter((t) => t.sheet === APP_EXPORT_SHEETS.accounts || t.sheet === APP_EXPORT_SHEETS.prospects) : read;
   const rows = tables.reduce((n, t) => n + t.body.length, 0);
   const mapping: TableMapping[] = tables.map((t) => [...t.mapping]);
-  // Mode from the headers alone (no rows needed), so the row cap can depend on it.
-  const mode: ImportMode = isAppExport(tables.map((t) => ({ sheet: t.sheet, headers: t.headers, mapping: t.mapping, body: [] }))) ? "app-export" : "standard";
-  if (mode === "app-export") {
-    // D9 reads only Accounts and Prospects (Deals and other sheets are skipped): those rows count, cap 20,000 (user, 27/12).
-    const counted = tables.filter((t) => t.sheet === APP_EXPORT_SHEETS.accounts || t.sheet === APP_EXPORT_SHEETS.prospects).reduce((n, t) => n + t.body.length, 0);
-    if (counted > MAX_APP_EXPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The exported file has more than 20,000 account and prospect rows.", { rows: counted });
-  } else if (rows > MAX_IMPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The file has more than 5,000 rows.", { rows });
+  // Caps: an app export 20,000 Accounts + Prospects rows (user, 27/12); a research file 5,000 rows.
+  if (mode === "app-export" && rows > MAX_APP_EXPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The exported file has more than 20,000 account and prospect rows.", { rows });
+  if (mode === "standard" && rows > MAX_IMPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The file has more than 5,000 rows.", { rows });
   const stored: StoredTable[] = tables.map((t) => ({ sheet: t.sheet, headers: t.headers, body: t.body.map((r) => r.map(encode)) }));
   let llm = guessLlm(name);
   if (!llm) for (const t of tables) for (const [i, f] of t.mapping) if (f === "source") for (const r of t.body) llm ||= guessLlm(r[i] ?? null);

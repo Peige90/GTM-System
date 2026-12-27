@@ -19,7 +19,7 @@ import { EXCLUDED_COLS, EXCLUDED_TITLE, LOG_COLS, REVIEW_COLS, REVIEW_STATUS_KEP
 import { dateInZone } from "../../domain/time";
 import { log } from "../log";
 import type { ServiceCtx } from "../services/context";
-import { type ExportModel, loadExportModel, recordExport, withExportLock } from "../services/export-model";
+import { type ExportModel, readExportModel, recordExport, withExportLock } from "../services/export-model";
 import { type DataSheets, type ExportFile, countsOf, dataSheetSpecs, dataSheets } from "./export";
 import { type SheetSpec, type XCell, countLongCells, dateCell, workbookBytes } from "./xlsx";
 
@@ -76,15 +76,15 @@ export const recoveryFileName = (today: string) => `gtm-recovery-${today}.xlsx`;
 
 /** Builds the recovery file of the whole database (admin), records the audit row, logs counts only. */
 export async function exportRecovery(ctx: ServiceCtx): Promise<ExportFile> {
-  return withExportLock(ctx, async () => {
+  return withExportLock(ctx, async (tx) => {
     const t0 = performance.now();
-    const model = await loadExportModel(ctx, { type: "all" }, { recovery: true });
+    const model = await readExportModel(tx, ctx, { type: "all" }, { recovery: true });
     const sheets = recoverySheets(model);
     const specs = recoverySheetSpecs(sheets);
     const bytes = await workbookBytes(specs, new Date());
     const counts = countsOf(sheets);
     const longCells = countLongCells(specs);
-    await recordExport(ctx, "recovery", "all", counts);
+    await recordExport(ctx, "recovery", "all", counts, tx);
     log.info("export_recovery", { ...counts, longCells, reviews: model.reviews.length, batches: model.batches.length, bytes: bytes.byteLength, ms: Math.round(performance.now() - t0) });
     return { bytes, fileName: recoveryFileName(model.today), counts, longCells };
   });

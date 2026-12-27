@@ -129,119 +129,125 @@ async function scopeIds(tx: Tx, ctx: ServiceCtx, scope: ExportScope): Promise<{ 
 export async function loadExportModel(ctx: ServiceCtx, scope: ExportScope, opts: { recovery?: boolean } = {}): Promise<ExportModel> {
   assertAdmin(ctx);
   const parsed = ExportScope.parse(scope);
-  return ctx.db.transaction(
-    async (tx) => {
-      const snapshot = await loadSnapshot(tx);
-      const { accounts, prospects } = await scopeIds(tx, ctx, parsed);
-      const [dealRows, conflicts, reviews, batches, sources] = await inSequence([
-        () => tx.execute<Row>(sql`SELECT d.account_id, d.seq::int AS seq, ${fieldSelect(DEAL_DEFS, "d")} FROM gtm.deals d`),
-        () =>
-          tx.execute<{ account_id: string; prospect_id: string | null; payload: Record<string, string> }>(sql`
-            SELECT account_id, prospect_id, payload FROM gtm.timeline_events WHERE type = 'field_conflict' ORDER BY created_at, id`),
-        () =>
-          opts.recovery
-            ? tx.execute<Row>(sql`
-                SELECT r.kind, r.decision, r.reason, (extract(epoch from r.detected_at) * 1000)::float8 AS detected_at, (extract(epoch from r.decided_at) * 1000)::float8 AS decided_at, r.a_label, r.b_label,
-                  coalesce(aa.account_key, ap.prospect_key, r.a_key) AS key_a, coalesce(ba.account_key, bp.prospect_key, r.b_key) AS key_b
-                FROM gtm.merge_reviews r
-                LEFT JOIN gtm.accounts aa ON aa.id = r.a_account_id LEFT JOIN gtm.accounts ba ON ba.id = r.b_account_id
-                LEFT JOIN gtm.prospects ap ON ap.id = r.a_prospect_id LEFT JOIN gtm.prospects bp ON bp.id = r.b_prospect_id
-                WHERE r.decision <> 'superseded'
-                ORDER BY (r.decision = 'pending') DESC, r.detected_at, r.id`)
-            : Promise.resolve({ rows: [] as Row[] }),
-        () =>
-          opts.recovery
-            ? tx.execute<Row>(sql`
-                SELECT (extract(epoch from run_at) * 1000)::float8 AS run_at, (extract(epoch from created_at) * 1000)::float8 AS created_at, file_name, llm_source, rows_read, accounts_new, accounts_matched, prospects_new, prospects_matched, review_pairs, rows_skipped, note
-                FROM gtm.import_batches WHERE status = 'committed' AND llm_source IS DISTINCT FROM ${MIGRATE_MARKER}
-                ORDER BY coalesce(run_at, created_at), created_at, id`)
-            : Promise.resolve({ rows: [] as Row[] }),
-        () => (opts.recovery ? tx.execute<Row>(sql`SELECT kind, name, type, rows_used, trust, link, note, reason FROM gtm.sources ORDER BY kind DESC, seq, id`) : Promise.resolve({ rows: [] as Row[] })),
-      ]);
-      const history = new Map<string, string[]>();
-      for (const c of conflicts.rows) {
-        const k = c.prospect_id ? `p:${c.prospect_id}` : c.account_id;
-        const p = c.payload;
-        history.set(k, [...(history.get(k) ?? []), formatHistoryLine("raw" in p ? { raw: p.raw! } : { field: p.field!, current: p.current!, incoming: p.incoming!, source: p.source! })]);
-      }
-      const deals = dealRows.rows
-        .filter((r) => accounts === null || accounts.has(String(r.account_id)))
-        .map((r) => ({ accountId: String(r.account_id), seq: Number(r.seq), fields: Object.fromEntries(DEAL_DEFS.map((f) => [f.id, text(r[f.id])])) }));
-      const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-      return {
-        snapshot,
-        accountIds: accounts,
-        prospectIds: prospects,
-        deals,
-        history,
-        reviews: reviews.rows.map((r) => ({
-          entity: r.kind as "account" | "prospect",
-          decision: r.decision as ReviewRow["decision"],
-          reason: text(r.reason),
-          keyA: String(r.key_a),
-          keyB: String(r.key_b),
-          labelA: String(r.a_label),
-          labelB: String(r.b_label),
-          detectedAt: instant(r.detected_at)!,
-          decidedAt: instant(r.decided_at),
-        })),
-        batches: batches.rows.map((r) => ({
-          runAt: instant(r.run_at) ?? instant(r.created_at),
-          fileName: text(r.file_name),
-          llmSource: text(r.llm_source),
-          rowsRead: num(r.rows_read),
-          accountsNew: num(r.accounts_new),
-          accountsMatched: num(r.accounts_matched),
-          prospectsNew: num(r.prospects_new),
-          prospectsMatched: num(r.prospects_matched),
-          reviewPairs: num(r.review_pairs),
-          rowsSkipped: num(r.rows_skipped),
-          note: text(r.note),
-        })),
-        sources: sources.rows.map((r) => ({
-          kind: r.kind as "source" | "excluded",
-          name: String(r.name),
-          type: text(r.type),
-          rowsUsed: text(r.rows_used),
-          trust: text(r.trust),
-          link: text(r.link),
-          note: text(r.note),
-          reason: text(r.reason),
-        })),
-        today: todayOf(ctx),
-        tz: tzOf(ctx),
-      };
-    },
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
+  return ctx.db.transaction((tx) => readExportModel(tx, ctx, parsed, opts), { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+/** The model read inside `tx` (REPEATABLE READ: every sheet shows the same moment). */
+export async function readExportModel(tx: Tx, ctx: ServiceCtx, scope: ExportScope, opts: { recovery?: boolean } = {}): Promise<ExportModel> {
+  assertAdmin(ctx);
+  const parsed = ExportScope.parse(scope);
+  const snapshot = await loadSnapshot(tx);
+  const { accounts, prospects } = await scopeIds(tx, ctx, parsed);
+  const [dealRows, conflicts, reviews, batches, sources] = await inSequence([
+    () => tx.execute<Row>(sql`SELECT d.account_id, d.seq::int AS seq, ${fieldSelect(DEAL_DEFS, "d")} FROM gtm.deals d`),
+    () =>
+      tx.execute<{ account_id: string; prospect_id: string | null; payload: Record<string, string> }>(sql`
+        SELECT account_id, prospect_id, payload FROM gtm.timeline_events WHERE type = 'field_conflict' ORDER BY created_at, id`),
+    () =>
+      opts.recovery
+        ? tx.execute<Row>(sql`
+            SELECT r.kind, r.decision, r.reason, (extract(epoch from r.detected_at) * 1000)::float8 AS detected_at, (extract(epoch from r.decided_at) * 1000)::float8 AS decided_at, r.a_label, r.b_label,
+              coalesce(aa.account_key, ap.prospect_key, r.a_key) AS key_a, coalesce(ba.account_key, bp.prospect_key, r.b_key) AS key_b
+            FROM gtm.merge_reviews r
+            LEFT JOIN gtm.accounts aa ON aa.id = r.a_account_id LEFT JOIN gtm.accounts ba ON ba.id = r.b_account_id
+            LEFT JOIN gtm.prospects ap ON ap.id = r.a_prospect_id LEFT JOIN gtm.prospects bp ON bp.id = r.b_prospect_id
+            WHERE r.decision <> 'superseded'
+            ORDER BY (r.decision = 'pending') DESC, r.detected_at, r.id`)
+        : Promise.resolve({ rows: [] as Row[] }),
+    () =>
+      opts.recovery
+        ? tx.execute<Row>(sql`
+            SELECT (extract(epoch from run_at) * 1000)::float8 AS run_at, (extract(epoch from created_at) * 1000)::float8 AS created_at, file_name, llm_source, rows_read, accounts_new, accounts_matched, prospects_new, prospects_matched, review_pairs, rows_skipped, note
+            FROM gtm.import_batches WHERE status = 'committed' AND llm_source IS DISTINCT FROM ${MIGRATE_MARKER}
+            ORDER BY coalesce(run_at, created_at), created_at, id`)
+        : Promise.resolve({ rows: [] as Row[] }),
+    () => (opts.recovery ? tx.execute<Row>(sql`SELECT kind, name, type, rows_used, trust, link, note, reason FROM gtm.sources ORDER BY kind DESC, seq, id`) : Promise.resolve({ rows: [] as Row[] })),
+  ]);
+  const history = new Map<string, string[]>();
+  for (const c of conflicts.rows) {
+    const k = c.prospect_id ? `p:${c.prospect_id}` : c.account_id;
+    const p = c.payload;
+    history.set(k, [...(history.get(k) ?? []), formatHistoryLine("raw" in p ? { raw: p.raw! } : { field: p.field!, current: p.current!, incoming: p.incoming!, source: p.source! })]);
+  }
+  const deals = dealRows.rows
+    .filter((r) => accounts === null || accounts.has(String(r.account_id)))
+    .map((r) => ({ accountId: String(r.account_id), seq: Number(r.seq), fields: Object.fromEntries(DEAL_DEFS.map((f) => [f.id, text(r[f.id])])) }));
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  return {
+    snapshot,
+    accountIds: accounts,
+    prospectIds: prospects,
+    deals,
+    history,
+    reviews: reviews.rows.map((r) => ({
+      entity: r.kind as "account" | "prospect",
+      decision: r.decision as ReviewRow["decision"],
+      reason: text(r.reason),
+      keyA: String(r.key_a),
+      keyB: String(r.key_b),
+      labelA: String(r.a_label),
+      labelB: String(r.b_label),
+      detectedAt: instant(r.detected_at)!,
+      decidedAt: instant(r.decided_at),
+    })),
+    batches: batches.rows.map((r) => ({
+      runAt: instant(r.run_at) ?? instant(r.created_at),
+      fileName: text(r.file_name),
+      llmSource: text(r.llm_source),
+      rowsRead: num(r.rows_read),
+      accountsNew: num(r.accounts_new),
+      accountsMatched: num(r.accounts_matched),
+      prospectsNew: num(r.prospects_new),
+      prospectsMatched: num(r.prospects_matched),
+      reviewPairs: num(r.review_pairs),
+      rowsSkipped: num(r.rows_skipped),
+      note: text(r.note),
+    })),
+    sources: sources.rows.map((r) => ({
+      kind: r.kind as "source" | "excluded",
+      name: String(r.name),
+      type: text(r.type),
+      rowsUsed: text(r.rows_used),
+      trust: text(r.trust),
+      link: text(r.link),
+      note: text(r.note),
+      reason: text(r.reason),
+    })),
+    today: todayOf(ctx),
+    tz: tzOf(ctx),
+  };
 }
 
 /** Advisory lock class of the per-user export lock (two-key form: class, hash of the user id). */
 const EXPORT_LOCK = 0x67746d03;
 
 /**
- * Runs one export of this user at a time (gate G5 security S1): a transaction holds
- * pg_try_advisory_xact_lock(class, hashtext(user id)) while `fn` builds the file on
- * other connections; a second export of the same user meanwhile gets BUSY (429).
+ * Runs one export of this user at a time (gate G5 security S1) in ONE transaction on
+ * one pool connection: pg_try_advisory_xact_lock(class, hashtext(user id)) first —
+ * taken already: BUSY (429) — then `fn` reads the model and writes the audit row in
+ * the same REPEATABLE READ transaction (security review: not a second connection).
  * Transaction scope, so it is safe behind the transaction-mode pooler.
  */
-export async function withExportLock<T>(ctx: ServiceCtx, fn: () => Promise<T>): Promise<T> {
+export async function withExportLock<T>(ctx: ServiceCtx, fn: (tx: Tx) => Promise<T>): Promise<T> {
   assertAdmin(ctx);
-  return ctx.db.transaction(async (tx) => {
-    const { rows } = await tx.execute<{ ok: boolean }>(sql`SELECT pg_try_advisory_xact_lock(${EXPORT_LOCK}, hashtext(${ctx.actor.userId})) AS ok`);
-    if (!rows[0]!.ok) throw new DomainError("BUSY", "An export of yours is still being prepared. Try again when it has finished.");
-    return fn();
-  });
+  return ctx.db.transaction(
+    async (tx) => {
+      const { rows } = await tx.execute<{ ok: boolean }>(sql`SELECT pg_try_advisory_xact_lock(${EXPORT_LOCK}, hashtext(${ctx.actor.userId})) AS ok`);
+      if (!rows[0]!.ok) throw new DomainError("BUSY", "An export of yours is still being prepared. Try again when it has finished.");
+      return fn(tx);
+    },
+    { isolationLevel: "repeatable read" },
+  );
 }
 
 export type ExportKind = "data" | "recovery";
 
 /** Audit row of one export (user_audit is append-only for gtm_app): counts and the scope type, never a value. */
-export async function recordExport(ctx: ServiceCtx, kind: ExportKind, scope: ExportScope["type"], counts: ExportCounts): Promise<void> {
+export async function recordExport(ctx: ServiceCtx, kind: ExportKind, scope: ExportScope["type"], counts: ExportCounts, db: Tx | ServiceCtx["db"] = ctx.db): Promise<void> {
   assertAdmin(ctx);
   const scopeLabel = kind === "recovery" ? "whole database" : scope === "all" ? "everything" : scope === "filter" ? "current filter" : "selected rows";
   const label = `${scopeLabel} · ${counts.accounts} accounts · ${counts.prospects} prospects · ${counts.deals} deals`;
-  await ctx.db.execute(sql`
+  await db.execute(sql`
     INSERT INTO gtm.user_audit (actor_kind, actor_user_id, action, target_user_id, target_label, detail, created_at)
     VALUES ('user', ${ctx.actor.userId}, ${kind === "data" ? "export_data" : "export_recovery"}, NULL, ${label}, ${JSON.stringify({ scope, ...counts })}::jsonb, ${nowOf(ctx)})`);
 }

@@ -17,7 +17,7 @@ import { ACC_COLS, ACCOUNT_FIELDS, DEAL_COLS, DEAL_FIELDS, PRO_COLS, PROSPECT_FI
 import type { SnapshotAccount, SnapshotProspect } from "../../domain/snapshot";
 import { log } from "../log";
 import type { ServiceCtx } from "../services/context";
-import { type ExportCounts, type ExportModel, ExportScope, loadExportModel, recordExport, withExportLock } from "../services/export-model";
+import { type ExportCounts, type ExportModel, ExportScope, readExportModel, recordExport, withExportLock } from "../services/export-model";
 import { type SheetSpec, type XCell, countLongCells, dateCell, workbookBytes } from "./xlsx";
 
 export { ExportScope } from "../services/export-model";
@@ -147,15 +147,15 @@ export const dataFileName = (today: string) => `gtm-export-${today}.xlsx`;
 
 /** Builds the data export of `scope` (admin), records the audit row, logs counts only. */
 export async function exportData(ctx: ServiceCtx, scope: ExportScope): Promise<ExportFile> {
-  return withExportLock(ctx, async () => {
+  return withExportLock(ctx, async (tx) => {
     const t0 = performance.now();
-    const model = await loadExportModel(ctx, scope);
+    const model = await readExportModel(tx, ctx, scope);
     const sheets = dataSheets(model);
     const specs = dataSheetSpecs(sheets);
     const bytes = await workbookBytes(specs, new Date());
     const counts = countsOf(sheets);
     const longCells = countLongCells(specs);
-    await recordExport(ctx, "data", scope.type, counts);
+    await recordExport(ctx, "data", scope.type, counts, tx);
     log.info("export_data", { scope: scope.type, ...counts, longCells, bytes: bytes.byteLength, ms: Math.round(performance.now() - t0) });
     return { bytes, fileName: dataFileName(model.today), counts, longCells };
   });
