@@ -22,7 +22,7 @@ describe("D9 app export import", () => {
   });
 
   it("an unedited export gives an empty ChangeSet (AC-12): rolled-up status above own, own locked, Deals ignored, D6 numbers", () => {
-    const cs = run(exportTables(s0(), { numbersAsNumbers: true }));
+    const cs = run(exportTables(s0()));
     expect(isEmptyChangeSet(cs)).toBe(true);
     expect(cs.summary).toMatchObject({ rows: 4, accountsMatched: 2, prospectsMatched: 2, accountsNew: 0, prospectsNew: 0, skipped: 0 });
   });
