@@ -134,7 +134,11 @@ export const auth_account = gtm.table(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (t) => [index("auth_account_userId_idx").on(t.userId)],
+  (t) => [
+    index("auth_account_userId_idx").on(t.userId),
+    // One user per provider identity (a Google `sub` can never sit on two users).
+    uniqueIndex("auth_account_provider_account_unique").on(t.providerId, t.accountId),
+  ],
 );
 
 export const auth_verification = gtm.table(

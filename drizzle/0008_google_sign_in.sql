@@ -1,4 +1,9 @@
--- Security review 27/12 (Google sign-in): a Google link into a user whose email
+-- Google sign-in (user decision 27/12, security review 27/12).
+-- 1. One user per provider identity: a (provider_id, account_id) pair, e.g. a
+--    Google `sub`, can only be stored once.
+CREATE UNIQUE INDEX "auth_account_provider_account_unique" ON "gtm"."auth_account" USING btree ("provider_id","account_id");
+--> statement-breakpoint
+-- 2. Security review 27/12 (Google sign-in): a Google link into a user whose email
 -- was never verified removes that user's password and sessions. Admins made by
 -- `create-admin` (run on the Mac with the owner role, who typed their own
 -- email) count as verified, as create-admin now writes for new ones. Only rows

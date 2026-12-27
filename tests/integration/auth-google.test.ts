@@ -237,6 +237,64 @@ describe("Google sign-in: linking", () => {
     // The allowlist harness signs cookies with its own secret.
     expect(((await call(allow.auth, "GET", "/get-session", { cookie: ok.sessionPair })).body?.user as { role?: string } | undefined)?.role).toBe("admin");
     expect((await accounts(userId)).map((a) => a.provider_id)).toEqual(["credential", "google"]);
+
+    // The sub taken off the list (a server without it): the linked admin gets no Google session; the password still works.
+    const removed = await googleSignIn({ ...profile(email), sub: ALLOWED_ADMIN_SUB });
+    expect(removed.error).toBe("GOOGLE_ADMIN_LINK_REFUSED");
+    expect(removed.session).toBeNull();
+    expect((await audits(userId)).map((a) => a.action)).toContain("google_admin_sign_in_refused");
+    expect((await signIn(h, email, password)).status).toBe(200);
+  });
+
+  it("a Workspace viewer who linked Google and is then promoted to admin gets no Google session; a @gmail.com admin still does", async () => {
+    const { email } = await registeredApprovedUser(h, "g-promoted");
+    const p = profile(email);
+    expect((await googleSignIn(p)).cb.location).toBe("/");
+    await h.ownerPool.query("UPDATE gtm.auth_user SET role = 'admin' WHERE email = $1", [email]);
+    const refused = await googleSignIn(p);
+    expect(refused.error).toBe("GOOGLE_ADMIN_LINK_REFUSED");
+    expect(refused.session).toBeNull();
+    const id = String((await userRow(h, email))!.id);
+    expect((await audits(id)).map((a) => [a.action, a.actor_kind])).toContainEqual(["google_admin_sign_in_refused", "system"]);
+
+    const gmail = `g-promoted-${randomBytes(4).toString("hex")}@gmail.com`;
+    await createAdmin(h.ownerPool, { email: gmail, name: "Gmail Admin", password: strongPassword() }, h.secret);
+    const g = profile(gmail);
+    for (let i = 0; i < 2; i++) {
+      const ok = await googleSignIn(g);
+      expect(ok.cb.location).toBe("/");
+      expect((await sessionUser(ok.sessionPair))?.role).toBe("admin");
+    }
+  });
+
+  it("a password sign-in whose password row vanished after the check (a Google link in between) gets no session", async () => {
+    const { email, password } = await registeredApprovedUser(h, "g-race");
+    const ctx = await h.auth.$context;
+    const verify = ctx.password.verify;
+    const spy = vi.spyOn(ctx.password, "verify").mockImplementation(async (args) => {
+      const ok = await verify(args);
+      await h.ownerPool.query("DELETE FROM gtm.auth_account a USING gtm.auth_user u WHERE u.id = a.user_id AND u.email = $1 AND a.provider_id = 'credential'", [email]);
+      return ok;
+    });
+    try {
+      const res = await signIn(h, email, password);
+      expect(spy).toHaveBeenCalled();
+      expect(res.status).toBe(401);
+      expect(res.cookie).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a provider identity can be stored only once (unique provider_id, account_id)", async () => {
+    const a = await registeredApprovedUser(h, "uniq-a");
+    const b = await registeredApprovedUser(h, "uniq-b");
+    const ids = await Promise.all([a, b].map(async (u) => String((await userRow(h, u.email))!.id)));
+    const sub = `9${Date.now()}`;
+    const insert = (userId: string) =>
+      h.ownerPool.query("INSERT INTO gtm.auth_account (account_id, provider_id, user_id, created_at, updated_at) VALUES ($1, 'google', $2, now(), now())", [sub, userId]);
+    await insert(ids[0]!);
+    await expect(insert(ids[1]!)).rejects.toThrow(/auth_account_provider_account_unique/);
   });
 
   it("a failure inside the link step links nothing and removes nothing (one transaction, before the insert)", async () => {
@@ -281,8 +339,8 @@ describe("Google sign-in: linking", () => {
     expect((await signIn(h, email, password)).status).toBe(401);
   });
 
-  it("migration 0008 marks only admins made by create-admin as verified", async () => {
-    const sql = readFileSync(path.resolve(import.meta.dirname, "../../drizzle/0008_script_admins_email_verified.sql"), "utf8").split("--> statement-breakpoint")[0]!;
+  it("migration 0008 marks only admins made by create-admin as verified (step 2)", async () => {
+    const sql = readFileSync(path.resolve(import.meta.dirname, "../../drizzle/0008_google_sign_in.sql"), "utf8").split("--> statement-breakpoint")[1]!;
     const scriptAdmin = `m-script-${randomBytes(4).toString("hex")}@example.test`;
     const { userId } = await createAdmin(h.ownerPool, { email: scriptAdmin, name: "Old Script Admin", password: strongPassword() }, h.secret);
     await h.ownerPool.query("UPDATE gtm.auth_user SET email_verified = false WHERE id = $1", [userId]);

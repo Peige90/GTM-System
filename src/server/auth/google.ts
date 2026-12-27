@@ -4,7 +4,7 @@ import { APIError } from "better-auth/api";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { auth_account, auth_session, auth_user, userAudit } from "../db/schema";
-import { ERROR_CODES, MESSAGES, mayLinkGoogleToAdmin } from "./policy";
+import { ERROR_CODES, GOOGLE_PROVIDER_ID, MESSAGES, mayLinkGoogleToAdmin } from "./policy";
 
 /**
  * Runs BEFORE Better Auth inserts a Google account row (account.create.before),
@@ -71,4 +71,38 @@ export async function recordGoogleSignUp(db: Db, user: { id: string; email: stri
     targetLabel: user.email,
     detail: { provider: "google" },
   });
+}
+
+/**
+ * session.create.before on the Google callback (security re-check 27/12): the
+ * admin rule holds on every Google sign-in, not only at the first link. A user
+ * promoted to admin after linking a non-@gmail.com Google account, or whose
+ * `sub` was taken off GOOGLE_ADMIN_SUBS, gets no session (audited); the
+ * password sign-in is unaffected.
+ */
+export async function assertGoogleAdminSession(db: Db, user: { id: string; email: string; role: string | null }, adminSubs: readonly string[]): Promise<void> {
+  if (user.role !== "admin") return;
+  const linked = await db
+    .select({ accountId: auth_account.accountId })
+    .from(auth_account)
+    .where(and(eq(auth_account.userId, user.id), eq(auth_account.providerId, GOOGLE_PROVIDER_ID)));
+  if (linked.every((a) => mayLinkGoogleToAdmin(user.email, a.accountId, adminSubs))) return;
+  await db.insert(userAudit).values({
+    actorKind: "system",
+    actorUserId: null,
+    action: "google_admin_sign_in_refused",
+    targetUserId: user.id,
+    targetLabel: user.email,
+    detail: { provider: "google" },
+  });
+  throw new APIError("FORBIDDEN", { message: MESSAGES.googleAdminLinkRefused, code: ERROR_CODES.googleAdminLinkRefused });
+}
+
+/** session.create.before on /sign-in/email: the password row can vanish between the password check and the session (a Google link removed it). */
+export async function hasPasswordSignIn(db: Db, userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: auth_account.id })
+    .from(auth_account)
+    .where(and(eq(auth_account.userId, userId), eq(auth_account.providerId, "credential")));
+  return !!row;
 }

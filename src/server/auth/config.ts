@@ -9,7 +9,7 @@ import { count, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { authSchema, auth_user } from "../db/schema";
 import { isEmailLocked, recordFailure, recordSuccessfulSignIn } from "./failures";
-import { prepareGoogleLink, recordGoogleSignUp } from "./google";
+import { assertGoogleAdminSession, hasPasswordSignIn, prepareGoogleLink, recordGoogleSignUp } from "./google";
 import {
   DONT_REMEMBER_SESSION_S,
   ERROR_CODES,
@@ -294,6 +294,10 @@ export function createAuth(db: Db, env: AuthEnv) {
           before: async (session, ctx) => {
             const [user] = await db.select().from(auth_user).where(eq(auth_user.id, session.userId));
             if (!user) throw new APIError("UNAUTHORIZED", { message: MESSAGES.invalidCredentials });
+            // A Google link may have removed the password after Better Auth checked it.
+            if (ctx?.path === "/sign-in/email" && !(await hasPasswordSignIn(db, user.id))) {
+              throw new APIError("UNAUTHORIZED", { message: MESSAGES.invalidCredentials });
+            }
             const problem = accessProblem(user, new Date());
             if (problem === "not_active") {
               throw new APIError("FORBIDDEN", { message: MESSAGES.notActive, code: ERROR_CODES.notActive });
@@ -304,6 +308,7 @@ export function createAuth(db: Db, env: AuthEnv) {
                 code: ERROR_CODES.tempPasswordExpired,
               });
             }
+            if (ctx?.path === "/callback/:id") await assertGoogleAdminSession(db, user, google?.adminSubs ?? []);
             // Google sign-in with Remember me unticked: a 1-day row, like an email sign-in with rememberMe false.
             if (ctx?.path === "/callback/:id" && (await ctx.getSignedCookie(ctx.context.authCookies.dontRememberToken.name, ctx.context.secret))) {
               return { data: { ...session, expiresAt: new Date(Date.now() + DONT_REMEMBER_SESSION_S * 1000) } };
