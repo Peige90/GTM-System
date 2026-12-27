@@ -8,6 +8,7 @@ import { KEYCHAIN } from "../lib/keychain";
 import { confirmDatabase, requireTty } from "../lib/prompt";
 import { openTarget, productionPoolConfig, readTargetFlag } from "../lib/target-db";
 import { keychainStore } from "./keychain-write";
+import { recordRotation } from "../lib/pii-gate";
 import { type AppRole, type RolesDeps, ensureRoles, rotateRole, scrubStatementStats } from "./roles-core";
 
 async function main() {
@@ -45,8 +46,13 @@ async function main() {
     };
     if (rotate) {
       await rotateRole(deps, deps.roles.find((x) => x.role === rotate)!, { resume });
+      // G-PII (ACCEPT-RISK / SCOPED) needs a fresh rotation of both roles (scripts/lib/pii-gate.ts).
+      recordRotation(rotate, { host: env.directHost, database: env.database });
       if (rotate === "gtm_app") {
         console.log("The app cannot sign in until you run: pnpm setup:vercel-env --target production, then redeploy production (SETUP.md phase 5 and 7).");
+      }
+      if (rotate === "gtm_backup") {
+        console.log("The daily backup cannot sign in until you run: pnpm setup:vercel-env --target production, then redeploy production (GTM_BACKUP_DATABASE_URL).");
       }
     } else {
       await ensureRoles(deps);

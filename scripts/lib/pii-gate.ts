@@ -19,6 +19,52 @@ import { type Decisions, defaultDecisionsPath, readDecisions } from "./decisions
 import { KEYCHAIN, keychainPassword } from "./keychain";
 
 export const PRE_PII_MAX_AGE_MS = 60 * 60 * 1000;
+/** ACCEPT-RISK and SCOPED keep the leaked owner password: gtm_app and gtm_backup must have been rotated this recently (G6 security S2). */
+export const ROTATION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const ROTATED_ROLES = ["gtm_app", "gtm_backup"] as const;
+export type Rotations = Partial<Record<(typeof ROTATED_ROLES)[number], { at: string; host: string; database: string }>>;
+
+/** ~/.config/gtm/rotations.json (mode 600), written by `pnpm setup:roles --rotate <role>` after a rotation succeeded. */
+export function rotationsPath(): string {
+  return path.join(homedir(), ".config", "gtm", "rotations.json");
+}
+
+export function readRotations(file: string = rotationsPath()): Rotations {
+  let fd: number;
+  try {
+    fd = openSync(file, "r");
+  } catch {
+    return {};
+  }
+  try {
+    const st = fstatSync(fd);
+    const uid = process.getuid?.();
+    if ((uid !== undefined && st.uid !== uid) || (st.mode & 0o777) !== 0o600) return {};
+    const v = JSON.parse(readFileSync(fd, "utf8")) as Rotations;
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function recordRotation(role: (typeof ROTATED_ROLES)[number], target: { host: string; database: string }, deps: { file?: string; now?: Date } = {}): Rotations {
+  const file = deps.file ?? rotationsPath();
+  const next: Rotations = { ...readRotations(file), [role]: { at: (deps.now ?? new Date()).toISOString(), host: target.host, database: target.database } };
+  const dir = path.dirname(file);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = path.join(dir, `.rotations-${randomBytes(8).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+  return next;
+}
 
 export function prePiiPassPath(): string {
   return path.join(homedir(), ".config", "gtm", "pre-pii-pass.json");
@@ -96,10 +142,25 @@ function readPass(file: string): PrePiiPass | null {
  * Throws (with what is missing, never a value) unless G-PII is recorded and a fresh, correctly signed
  * pre-pii PASS names this database. The key is read (Keychain dialog) only when a well-formed PASS exists.
  */
-export function assertPiiGate(target: { host: string; database: string }, deps: { decisions?: Decisions; passFile?: string; now?: Date; key?: () => string } = {}): void {
+export function assertPiiGate(target: { host: string; database: string }, deps: { decisions?: Decisions; passFile?: string; now?: Date; key?: () => string; rotations?: Rotations } = {}): void {
   const d = deps.decisions ?? readDecisions(defaultDecisionsPath());
   if (!d.gPii) throw new Error("Refusing to write customer data to production: no G-PII decision recorded. Run pnpm setup:decide g-pii <RESET-DONE|SCOPED|ACCEPT-RISK> (build plan §3.4).");
   if (d.gPii.host !== target.host || d.gPii.database !== target.database) throw new Error("Refusing to write customer data to production: the G-PII decision was recorded for another database.");
+  if (d.gPii.value !== "RESET-DONE") {
+    // The owner password stays leaked under ACCEPT-RISK / SCOPED: the app and backup roles must have fresh passwords.
+    const rot = deps.rotations ?? readRotations();
+    const t = (deps.now ?? new Date()).getTime();
+    const stale = ROTATED_ROLES.filter((r) => {
+      const x = rot[r];
+      const age = x ? t - Date.parse(x.at) : NaN;
+      return !x || x.host !== target.host || x.database !== target.database || !(age >= 0 && age <= ROTATION_MAX_AGE_MS);
+    });
+    if (stale.length) {
+      throw new Error(
+        `Refusing to write customer data to production: under ${d.gPii.value} the passwords of ${stale.join(" and ")} must be rotated first (within 7 days): pnpm setup:roles --target production --rotate <role>, then pnpm setup:vercel-env --target production and redeploy.`,
+      );
+    }
+  }
   const pass = readPass(deps.passFile ?? prePiiPassPath());
   const now = (deps.now ?? new Date()).getTime();
   if (!pass) throw new Error("Refusing to write customer data to production: no pnpm check:db --pre-pii PASS on record. Run it first, in this session.");

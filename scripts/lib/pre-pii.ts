@@ -38,6 +38,10 @@ export const CATEGORIES = [
   "event triggers",
   "schemas",
   "relations",
+  "columns",
+  "constraints",
+  "indexes",
+  "types",
   "view definitions",
   "functions",
   "triggers",
@@ -48,6 +52,8 @@ export const CATEGORIES = [
   "publications",
   "subscriptions",
   "foreign data",
+  "large objects",
+  "replication slots",
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -138,6 +144,44 @@ export async function fingerprint(sql: Sql, opts: { ignoreRoles?: readonly strin
   fp["row security"] = rels.filter((r) => r.rls || r.force).map((r) => `${r.rel} rls=${r.rls} force=${r.force}`);
   fp.grants = rels.map((r) => `${r.rel} ${normalizeAcl(r.acl, ctx)}`);
 
+  // Columns: type, NOT NULL, default (digest), generated/identity, column grants (G6 security S2).
+  fp.columns = (await sql<{ col: string; type: string; notnull: boolean; def: string | null; gen: string; ident: string; acl: string | null }>(
+    `SELECT n.nspname || '.' || c.relname || '.' || a.attname AS col, pg_catalog.format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull AS notnull,
+            md5(pg_catalog.pg_get_expr(d.adbin, d.adrelid)) AS def, a.attgenerated::text AS gen, a.attidentity::text AS ident, a.attacl::text AS acl
+       FROM pg_catalog.pg_attribute a
+       JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+       LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+      WHERE a.attnum > 0 AND NOT a.attisdropped AND c.oid >= ${USER_OBJECT} AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ${userSchemaFilter}
+        AND ${notExtension("pg_catalog.pg_class", "c.oid")}`,
+  )).map((x) => `${x.col} ${x.type}${x.notnull ? " NOT NULL" : ""} default=${x.def ?? "-"} gen=${x.gen || "-"} ident=${x.ident || "-"} acl=${normalizeAcl(x.acl, ctx)}`);
+
+  // Constraints of tables and domains (CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, EXCLUDE), by definition digest.
+  fp.constraints = (await sql<{ owner: string; conname: string; contype: string; def: string; deferrable: boolean; deferred: boolean; validated: boolean }>(
+    `SELECT coalesce(k.conrelid::regclass::text, k.contypid::regtype::text) AS owner, k.conname, k.contype::text AS contype,
+            md5(pg_catalog.pg_get_constraintdef(k.oid)) AS def, k.condeferrable AS deferrable, k.condeferred AS deferred, k.convalidated AS validated
+       FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_namespace n ON n.oid = k.connamespace
+      WHERE k.oid >= ${USER_OBJECT} AND ${userSchemaFilter} AND ${notExtension("pg_catalog.pg_constraint", "k.oid")}`,
+  )).map((x) => `${x.owner}.${x.conname} ${x.contype} md5=${x.def}${x.deferrable ? " DEFERRABLE" : ""}${x.deferred ? " DEFERRED" : ""}${x.validated ? "" : " NOT VALID"}`);
+
+  fp.indexes = (await sql<{ idx: string; def: string; valid: boolean }>(
+    `SELECT n.nspname || '.' || ci.relname AS idx, md5(pg_catalog.pg_get_indexdef(i.indexrelid)) AS def, i.indisvalid AS valid
+       FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class ci ON ci.oid = i.indexrelid JOIN pg_catalog.pg_namespace n ON n.oid = ci.relnamespace
+      WHERE ci.oid >= ${USER_OBJECT} AND ${userSchemaFilter} AND ${notExtension("pg_catalog.pg_class", "ci.oid")}`,
+  )).map((x) => `${x.idx} md5=${x.def}${x.valid ? "" : " INVALID"}`);
+
+  // User-defined types: domains, enums, ranges, multiranges, base and stand-alone composite types (not row types of tables, not arrays).
+  fp.types = (await sql<{ t: string; kind: string; owner: string; def: string }>(
+    `SELECT n.nspname || '.' || t.typname AS t, t.typtype::text AS kind, pg_catalog.pg_get_userbyid(t.typowner) AS owner,
+            md5(concat_ws('|', pg_catalog.format_type(t.typbasetype, t.typtypmod), t.typnotnull::text, t.typdefault,
+                (SELECT string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder) FROM pg_catalog.pg_enum e WHERE e.enumtypid = t.oid),
+                (SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+                   FROM pg_catalog.pg_attribute a WHERE a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped))) AS def
+       FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.oid >= ${USER_OBJECT} AND ${userSchemaFilter} AND ${notExtension("pg_catalog.pg_type", "t.oid")}
+        AND NOT (t.typcategory = 'A' AND t.typelem <> 0)
+        AND (t.typrelid = 0 OR (SELECT c.relkind FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid) = 'c')`,
+  )).map((x) => `${x.t} kind=${x.kind} owner=${role(ctx, x.owner)} md5=${x.def}`);
+
   const fns = await sql<{ sig: string; kind: string; secdef: boolean; owner: string; body: string; acl: string | null; config: string[] | null }>(
     `SELECT p.oid::regprocedure::text AS sig, p.prokind AS kind, p.prosecdef AS secdef, pg_catalog.pg_get_userbyid(p.proowner) AS owner,
             md5(coalesce(p.prosrc, '') || '|' || coalesce(p.probin, '')) AS body, p.proacl::text AS acl, p.proconfig AS config
@@ -181,6 +225,12 @@ export async function fingerprint(sql: Sql, opts: { ignoreRoles?: readonly strin
     ...(await sql<{ n: string; u: string }>("SELECT srvname AS n, usename AS u FROM pg_catalog.pg_user_mappings")).map((r) => `user mapping ${r.u}@${r.n}`),
   ];
 
+  const [lo] = await sql<{ n: number }>("SELECT count(*)::int AS n FROM pg_catalog.pg_largeobject_metadata");
+  fp["large objects"] = lo!.n ? [`${lo!.n} large object(s)`] : [];
+  fp["replication slots"] = (await sql<{ slot_name: string; slot_type: string; database: string | null }>(
+    "SELECT slot_name, slot_type, database FROM pg_catalog.pg_replication_slots",
+  )).map((x) => `${x.slot_name} ${x.slot_type}${x.database ? ` on ${x.database === ctx.db ? "<db>" : x.database}` : ""}`);
+
   for (const c of CATEGORIES) fp[c] = [...new Set(fp[c])].sort();
   return fp;
 }
@@ -210,4 +260,10 @@ export function forensicChecks(target: Fingerprint, baseline: Fingerprint, dbs: 
     ? { name: "pre-pii: no database outside the allowlist", ok: false, detail: listed(strange) }
     : { name: "pre-pii: no database outside the allowlist", ok: true, detail: dbs.present.join(", ") });
   return results;
+}
+
+/** wal_level, reported (not compared): `logical` would let a replication slot stream every change out. */
+export async function walLevelReport(sql: Sql): Promise<CheckResult> {
+  const [w] = await sql<{ v: string }>("SELECT current_setting('wal_level') AS v");
+  return { name: "pre-pii: wal_level (reported)", ok: true, detail: w!.v };
 }

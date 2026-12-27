@@ -52,7 +52,7 @@ describe("check:db --pre-pii on the Mac", () => {
     const file = path.join(mkdtempSync(path.join(tmpdir(), "gtm-pp-")), "pre-pii-pass.json");
     writePrePiiPass(target, key, { file });
     expect(readFileSync(file, "utf8")).not.toContain(value);
-    const decisions = { gPii: { value: "ACCEPT-RISK" as const, decidedAt: new Date().toISOString(), ...target } };
+    const decisions = { gPii: { value: "RESET-DONE" as const, decidedAt: new Date().toISOString(), ...target } };
     expect(() => assertPiiGate(target, { decisions, passFile: file, key: () => readPrePiiKey((s) => keychainPassword(s, { keychain: kc.file })) })).not.toThrow();
     expect(() => assertPiiGate(target, { decisions, passFile: file, key: () => randomBytes(24).toString("hex") })).toThrow(/not signed/);
   });

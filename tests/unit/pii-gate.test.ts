@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { assertPiiGate, readPrePiiKey, removePrePiiPass, signPass, writePrePiiPass } from "../../scripts/lib/pii-gate";
+import { assertPiiGate, readPrePiiKey, readRotations, recordRotation, removePrePiiPass, signPass, writePrePiiPass } from "../../scripts/lib/pii-gate";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gtm-pii-gate-"));
 const pass = (v: object, mode = 0o600) => {
@@ -14,6 +14,7 @@ const pass = (v: object, mode = 0o600) => {
 };
 const now = new Date("2027-05-01T10:00:00Z");
 const target = { host: "ep-x.us-east-2.aws.neon.tech", database: "neondb" };
+const rotations = { gtm_app: { at: "2027-04-30T10:00:00Z", ...target }, gtm_backup: { at: "2027-05-01T09:10:00Z", ...target } };
 const decided = { gPii: { value: "ACCEPT-RISK" as const, decidedAt: "2027-05-01T09:00:00Z", ...target } };
 const KEY = "k".repeat(48);
 const key = () => KEY;
@@ -26,28 +27,28 @@ const ok = signed();
 
 describe("assertPiiGate", () => {
   it("passes only with the decision and a PASS younger than 60 minutes for this database", () => {
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok), now, key })).not.toThrow();
-    expect(() => assertPiiGate(target, { decisions: {}, passFile: pass(ok), now, key })).toThrow(/G-PII/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: path.join(dir, "missing.json"), now, key })).toThrow(/pre-pii/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(signed({ at: "2027-05-01T08:00:00Z" })), now, key })).toThrow(/older/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(signed({ database: "other" })), now, key })).toThrow(/another database/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(signed({ result: "FAIL" })), now, key })).toThrow(/pre-pii/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok, 0o644), now, key })).toThrow(/pre-pii/);
-    expect(() => assertPiiGate(target, { decisions: { gPii: { ...decided.gPii, database: "other" } }, passFile: pass(ok), now, key })).toThrow(/decision was recorded for another database/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass(ok), now, key })).not.toThrow();
+    expect(() => assertPiiGate(target, { rotations, decisions: {}, passFile: pass(ok), now, key })).toThrow(/G-PII/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: path.join(dir, "missing.json"), now, key })).toThrow(/pre-pii/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass(signed({ at: "2027-05-01T08:00:00Z" })), now, key })).toThrow(/older/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass(signed({ database: "other" })), now, key })).toThrow(/another database/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass(signed({ result: "FAIL" })), now, key })).toThrow(/pre-pii/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass(ok, 0o644), now, key })).toThrow(/pre-pii/);
+    expect(() => assertPiiGate(target, { rotations, decisions: { gPii: { ...decided.gPii, database: "other" } }, passFile: pass(ok), now, key })).toThrow(/decision was recorded for another database/);
   });
 
   it("refuses a PASS that is unsigned, signed with another key, or edited after signing (G6 HMAC)", () => {
     const { mac: _mac, ...unsigned } = ok;
     void _mac;
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(unsigned), now, key })).toThrow(/no pnpm check:db --pre-pii PASS/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass({ ...ok, mac: "0".repeat(64) }), now, key })).toThrow(/not signed/);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass(ok), now, key: () => "o".repeat(48) })).toThrow(/not signed/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass(unsigned), now, key })).toThrow(/no pnpm check:db --pre-pii PASS/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass({ ...ok, mac: "0".repeat(64) }), now, key })).toThrow(/not signed/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass(ok), now, key: () => "o".repeat(48) })).toThrow(/not signed/);
     // Moving the time forward (to dodge the 60-minute rule) or renaming the host breaks the signature.
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: pass({ ...ok, at: "2027-05-01T09:59:00Z" }), now, key })).toThrow(/not signed/);
-    expect(() => assertPiiGate({ ...target, host: "ep-y.us-east-2.aws.neon.tech" }, { decisions: { gPii: { ...decided.gPii, host: "ep-y.us-east-2.aws.neon.tech" } }, passFile: pass({ ...ok, host: "ep-y.us-east-2.aws.neon.tech" }), now, key })).toThrow(/not signed/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: pass({ ...ok, at: "2027-05-01T09:59:00Z" }), now, key })).toThrow(/not signed/);
+    expect(() => assertPiiGate({ ...target, host: "ep-y.us-east-2.aws.neon.tech" }, { rotations: { gtm_app: { ...rotations.gtm_app, host: "ep-y.us-east-2.aws.neon.tech" }, gtm_backup: { ...rotations.gtm_backup, host: "ep-y.us-east-2.aws.neon.tech" } }, decisions: { gPii: { ...decided.gPii, host: "ep-y.us-east-2.aws.neon.tech" } }, passFile: pass({ ...ok, host: "ep-y.us-east-2.aws.neon.tech" }), now, key })).toThrow(/not signed/);
     // The key is not read when there is no well-formed PASS at all (no Keychain dialog for nothing).
     let reads = 0;
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: path.join(dir, "missing.json"), now, key: () => (reads++, KEY) })).toThrow(/no pnpm check:db/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: path.join(dir, "missing.json"), now, key: () => (reads++, KEY) })).toThrow(/no pnpm check:db/);
     expect(reads).toBe(0);
   });
 
@@ -60,9 +61,9 @@ describe("assertPiiGate", () => {
     expect(JSON.parse(readFileSync(f, "utf8"))).toEqual(written);
     expect(written).toMatchObject({ result: "PASS", host: target.host, database: target.database });
     expect(readFileSync(f, "utf8")).not.toContain(KEY);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: f, now, key })).not.toThrow();
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: f, now, key })).not.toThrow();
     removePrePiiPass(f);
-    expect(() => assertPiiGate(target, { decisions: decided, passFile: f, now, key })).toThrow(/no pnpm check:db --pre-pii PASS/);
+    expect(() => assertPiiGate(target, { rotations, decisions: decided, passFile: f, now, key })).toThrow(/no pnpm check:db --pre-pii PASS/);
   });
 
   it("readPrePiiKey reads Keychain gtm-pre-pii-key and refuses a short or missing one", () => {
@@ -94,5 +95,28 @@ describe("recordGPii", () => {
     recordGPii("SCOPED", target, f, now);
     expect(readDecisions(f).gPii).toEqual({ value: "SCOPED", decidedAt: now.toISOString(), ...target });
     expect(() => recordGPii("MAYBE", target, f, now)).toThrow(/g-pii must be one of/);
+  });
+});
+
+describe("G-PII ACCEPT-RISK / SCOPED need fresh rotations of gtm_app and gtm_backup (G6 security S2)", () => {
+  const base = { decisions: decided, passFile: pass(ok), now, key };
+  it("refuses without, with a stale, or with another database's rotation; RESET-DONE needs none", () => {
+    expect(() => assertPiiGate(target, { ...base, rotations: {} })).toThrow(/gtm_app and gtm_backup must be rotated first/);
+    expect(() => assertPiiGate(target, { ...base, rotations: { gtm_app: rotations.gtm_app } })).toThrow(/gtm_backup must be rotated first/);
+    expect(() => assertPiiGate(target, { ...base, rotations: { ...rotations, gtm_app: { ...rotations.gtm_app, at: "2027-04-20T10:00:00Z" } } })).toThrow(/gtm_app must be rotated/);
+    expect(() => assertPiiGate(target, { ...base, rotations: { ...rotations, gtm_backup: { ...rotations.gtm_backup, database: "other" } } })).toThrow(/gtm_backup must be rotated/);
+    expect(() => assertPiiGate(target, { ...base, decisions: { gPii: { ...decided.gPii, value: "SCOPED" } }, rotations: {} })).toThrow(/under SCOPED/);
+    expect(() => assertPiiGate(target, { ...base, rotations })).not.toThrow();
+    expect(() => assertPiiGate(target, { ...base, decisions: { gPii: { ...decided.gPii, value: "RESET-DONE" } }, rotations: {} })).not.toThrow();
+  });
+  it("recordRotation writes ~/.config/gtm/rotations.json style records (mode 600) that readRotations accepts", async () => {
+    const { statSync } = await import("node:fs");
+    const f = path.join(mkdtempSync(path.join(tmpdir(), "gtm-rot-")), "rotations.json");
+    recordRotation("gtm_app", target, { file: f, now: new Date("2027-05-01T09:00:00Z") });
+    recordRotation("gtm_backup", target, { file: f, now: new Date("2027-05-01T09:05:00Z") });
+    expect(statSync(f).mode & 0o777).toBe(0o600);
+    const r = readRotations(f);
+    expect(r).toEqual({ gtm_app: { at: "2027-05-01T09:00:00.000Z", ...target }, gtm_backup: { at: "2027-05-01T09:05:00.000Z", ...target } });
+    expect(() => assertPiiGate(target, { ...base, rotations: r })).not.toThrow();
   });
 });

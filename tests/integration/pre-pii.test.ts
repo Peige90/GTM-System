@@ -115,6 +115,47 @@ describe("check:db --pre-pii forensics", () => {
     expect(await failures()).toEqual([]);
   });
 
+  const more: Array<[string, string[], string[], RegExp, RegExp]> = [
+    ["columns (default)", ["ALTER TABLE gtm.auth_user ALTER COLUMN role SET DEFAULT 'admin'"], ["ALTER TABLE gtm.auth_user ALTER COLUMN role SET DEFAULT 'viewer'"], /columns/, /gtm\.auth_user\.role text NOT NULL default=/],
+    ["columns (grant)", ["GRANT UPDATE (role) ON gtm.auth_user TO gtm_backup"], ["REVOKE UPDATE (role) ON gtm.auth_user FROM gtm_backup"], /columns/, /gtm\.auth_user\.role .*acl=gtm_backup=w\/<owner>/],
+    ["columns (NOT NULL dropped)", ["ALTER TABLE gtm.auth_user ALTER COLUMN banned DROP NOT NULL"], ["ALTER TABLE gtm.auth_user ALTER COLUMN banned SET NOT NULL"], /columns/, /gtm\.auth_user\.banned boolean default/],
+    ["types", ["CREATE TYPE public.pp_enum AS ENUM ('a', 'b')"], ["DROP TYPE IF EXISTS public.pp_enum"], /types/, /public\.pp_enum kind=e owner=<owner>/],
+    ["large objects", ["SELECT lo_create(0)"], ["SELECT lo_unlink(oid) FROM pg_largeobject_metadata"], /large objects/, /1 large object/],
+    ["replication slots", ["SELECT pg_create_physical_replication_slot('pp_slot')"], ["SELECT pg_drop_replication_slot('pp_slot')"], /replication slots/, /pp_slot physical/],
+  ];
+
+  it.each(more)("a planted change in %s fails that category by name", async (_label, plant, repair, name, detail) => {
+    try {
+      for (const q of plant) await target.query(q);
+      const bad = await failures();
+      expect(bad.filter((b) => name.test(b.name) && detail.test(b.detail ?? "")), JSON.stringify(bad)).toHaveLength(1);
+    } finally {
+      for (const q of repair) await target.query(q).catch(() => {});
+    }
+    expect(await failures()).toEqual([]);
+  });
+
+  it("a dropped unique index or CHECK constraint shows as missing by name", async () => {
+    const [idx] = (await target.query<{ def: string }>("SELECT pg_get_indexdef('gtm.auth_account_provider_account_unique'::regclass) AS def")).rows;
+    const [chk] = (await target.query<{ def: string }>("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'campaign_tags_name_nonempty'")).rows;
+    try {
+      await target.query("DROP INDEX gtm.auth_account_provider_account_unique");
+      await target.query("ALTER TABLE gtm.campaign_tags DROP CONSTRAINT campaign_tags_name_nonempty");
+      const bad = await failures();
+      expect(bad.find((b) => /indexes/.test(b.name))?.detail).toMatch(/missing: gtm\.auth_account_provider_account_unique md5=/);
+      expect(bad.find((b) => /constraints/.test(b.name))?.detail).toMatch(/missing: gtm\.campaign_tags\.campaign_tags_name_nonempty c md5=/);
+    } finally {
+      await target.query(idx!.def).catch(() => {});
+      await target.query(`ALTER TABLE gtm.campaign_tags ADD CONSTRAINT campaign_tags_name_nonempty ${chk!.def}`).catch(() => {});
+    }
+    expect(await failures()).toEqual([]);
+  });
+
+  it("wal_level is reported, not compared", async () => {
+    const { walLevelReport } = await import("../../scripts/lib/pre-pii");
+    expect(await walLevelReport(sqlOf(target))).toMatchObject({ ok: true, detail: expect.stringMatching(/^(minimal|replica|logical)$/) });
+  });
+
   it("a database outside the allowlist fails (production allowlist: app database + postgres, template0, template1)", async () => {
     const extra = `gtm_pp_extra_${suffix}`;
     try {
