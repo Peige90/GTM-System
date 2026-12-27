@@ -17,7 +17,7 @@ import {
   type Access,
 } from "@/server/auth/registry";
 import * as schema from "@/server/db/schema";
-import { discoverActions, sourceFiles, findUseServer } from "../support/server-entry";
+import { discoverActions, findUseServer, findUseServerIn, sourceFiles } from "../support/server-entry";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const appDir = path.join(root, "src/app");
@@ -101,7 +101,7 @@ describe("entry-point registry (P-4)", () => {
     for (const { file, src } of actionSources()) {
       expect(src.startsWith('"use server";'), file).toBe(true);
       // One directive, at the top: no inline Server Action inside an action module either.
-      expect(findUseServer(src), file).toEqual([0]);
+      expect(findUseServer(src, file), file).toEqual([{ offset: 0, head: true }]);
       for (const m of src.matchAll(/^export\s+(?:const|async function|function)\s+(\w+)(.*)$/gm)) expect(m[2], `${file}#${m[1]}`).toMatch(/=\s*(userAction|adminAction)\(/);
       // Exports the line check above cannot see (default, re-exports, `export { x }`) are refused.
       expect(src, file).not.toMatch(/^export\s+(default|\{|\*|let|var|class)/m);
@@ -110,34 +110,65 @@ describe("entry-point registry (P-4)", () => {
     expect(await actionIds()).toEqual(Object.keys(ACTIONS).sort());
   });
 
-  it("no \"use server\" directive anywhere in src outside the head of an action module", () => {
+  it("no \"use server\" directive anywhere in src outside the head of an action module (decoded, every JS/TS file type)", () => {
     const stray: string[] = [];
+    const actionsPrefix = path.join("src", "server", "actions") + path.sep;
     for (const file of sourceFiles(path.join(root, "src"))) {
       const rel = path.relative(root, file);
-      const hits = findUseServer(readFileSync(file, "utf8"));
-      const allowed = rel.startsWith(path.join("src", "server", "actions") + path.sep) && path.basename(rel) !== "wrap.ts" ? [0] : [];
-      if (JSON.stringify(hits) !== JSON.stringify(allowed)) stray.push(`${rel}: ${hits.join(",")}`);
+      const hits = findUseServerIn(file);
+      const isAction = rel.startsWith(actionsPrefix) && path.basename(rel) !== "wrap.ts";
+      const ok = isAction ? hits.length === 1 && hits[0]!.head : hits.length === 0;
+      if (!ok) stray.push(`${rel}: ${JSON.stringify(hits)}`);
     }
     expect(stray).toEqual([]);
   });
 
   it("the checks above catch each bypass (fixtures under tests/fixtures/use-server, never in src)", async () => {
     const fixtures = path.join(root, "tests/fixtures/use-server");
+    const fx = (f: string) => path.join(fixtures, f);
     // Discovery finds exports the old regex missed.
     expect(await discoverActions(path.join(fixtures, "actions-dir"))).toEqual(["sneaky#default", "sneaky#renamed"]);
-    // The scanner sees single- and double-quoted directives, module-level and inline.
-    for (const f of ["module-level.ts", "inline-arrow.ts", "inline-function-expression.ts", "inline-method.ts"]) {
-      expect(findUseServer(readFileSync(path.join(fixtures, f), "utf8")).length, f).toBe(1);
+    // Every file type is scanned.
+    expect(sourceFiles(fixtures).map((f) => path.basename(f))).toContain("actions.jsx");
+    // The scanner decodes the literal: quotes, unicode and hex escapes, module-level and inline.
+    const expected: Record<string, boolean> = {
+      "module-level.ts": true,
+      "escaped-unicode.ts": true,
+      "escaped-hex.ts": true,
+      "actions.jsx": true,
+      "inline-arrow.ts": false,
+      "inline-function-expression.ts": false,
+      "inline-method.ts": false,
+      "escaped-inline.ts": false,
+    };
+    for (const [f, head] of Object.entries(expected)) expect(findUseServerIn(fx(f)), f).toEqual([{ offset: expect.any(Number), head }]);
+    // Next.js 16's own compiler (SWC server-actions transform) turns each module-level fixture into a Server Action:
+    // these are real bypasses, not look-alikes.
+    const swc = await import("next/dist/build/swc/index.js");
+    await swc.loadBindings();
+    for (const f of ["module-level.ts", "escaped-unicode.ts", "escaped-hex.ts", "actions.jsx"]) {
+      const out = await swc.transform(readFileSync(fx(f), "utf8"), {
+        filename: fx(f),
+        jsc: { parser: f.endsWith(".jsx") ? { syntax: "ecmascript", jsx: true } : { syntax: "typescript" }, experimental: { plugins: [] } },
+        serverActions: { isReactServerLayer: true, isDevelopment: false, useCacheEnabled: false, hashSalt: "", cacheKinds: ["default"] },
+      } as never);
+      expect(out.code, f).toMatch(/registerServerReference/);
     }
     // ESLint refuses each fixture when it sits in src (outside or inside src/server/actions for the inline ones).
     const eslint = new ESLint({ cwd: root });
     const errors = async (fixture: string, as: string) => {
-      const [r] = await eslint.lintText(readFileSync(path.join(fixtures, fixture), "utf8"), { filePath: path.join(root, as) });
-      return r!.messages.filter((m) => m.ruleId === "no-restricted-syntax").map((m) => m.message);
+      const [r] = await eslint.lintText(readFileSync(fx(fixture), "utf8"), { filePath: path.join(root, as) });
+      return r!.messages.filter((m) => m.ruleId === "no-restricted-syntax" || m.fatal).map((m) => m.message);
     };
-    expect(await errors("module-level.ts", "src/server/services/zz-fixture.ts")).toEqual([expect.stringMatching(/src\/server\/actions/)]);
-    expect(await errors("module-level.ts", "src/server/actions/zz-fixture.ts")).toEqual([]);
-    for (const f of ["inline-arrow.ts", "inline-function-expression.ts", "inline-method.ts"]) {
+    for (const f of ["module-level.ts", "escaped-unicode.ts", "escaped-hex.ts"]) {
+      for (const as of ["src/server/services/zz-fixture.ts", "src/app/zz-fixture.mts", "src/app/zz-fixture.cts", "src/app/zz-fixture.mjs"]) {
+        expect(await errors(f, as), `${f} as ${as}`).toEqual([expect.stringMatching(/src\/server\/actions/)]);
+      }
+      expect(await errors(f, "src/server/actions/zz-fixture.ts"), f).toEqual([]);
+    }
+    expect(await errors("actions.jsx", "src/app/zz-fixture.jsx")).toEqual([expect.stringMatching(/src\/server\/actions/)]);
+    expect(await errors("actions.jsx", "src/app/zz-fixture.cjs")).toEqual([expect.stringMatching(/src\/server\/actions/)]);
+    for (const f of ["inline-arrow.ts", "inline-function-expression.ts", "inline-method.ts", "escaped-inline.ts"]) {
       for (const as of ["src/server/services/zz-fixture.ts", "src/components/zz-fixture.tsx", "src/server/actions/zz-fixture.ts"]) {
         expect(await errors(f, as), `${f} as ${as}`).toEqual([expect.stringMatching(/Inline Server Actions/)]);
       }
