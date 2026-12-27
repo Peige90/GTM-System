@@ -46,7 +46,6 @@ describe("table groups", () => {
     const plan = businessRestorePlan(["accounts", "prospects", "deals"]);
     expect(plan.truncate).toBe("TRUNCATE gtm.accounts, gtm.prospects, gtm.deals RESTRICT;");
     expect(plan.truncate).not.toMatch(/CASCADE/i);
-    expect(plan.pgRestoreTableArgs).toEqual(["--table=accounts", "--table=prospects", "--table=deals"]);
     for (const t of [...ACCESS_TABLES, META_TABLE]) expect(() => businessRestorePlan(["accounts", t])).toThrow(/not a business table/);
     expect(() => businessRestorePlan(["accounts; DROP"])).toThrow(/invalid/);
   });

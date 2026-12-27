@@ -4,6 +4,8 @@
 // read-only gtm_backup role (direct host, TLS verify-full, channel binding), encrypted with
 // the public key from Keychain (gtm-backup-public-key), written to ~/GTM-backups
 // (FileVault on, mode 600). Before the first migration (no schema gtm) it skips and exits 0.
+//   --host <direct host>   read a Neon CHILD BRANCH instead (docs/operations.md §1.2: the branch
+//                          made at a point in time before an error; roles and passwords are copied)
 import { Client } from "pg";
 import { encryptBackup } from "../src/server/backup/envelope";
 import { backupDatabase, serializeBackup } from "../src/server/backup/logical";
@@ -17,18 +19,21 @@ async function main() {
   assertProductionPrefix();
   assertFileVault();
   const env = loadProdEnv();
+  const i = process.argv.indexOf("--host");
+  const host = i === -1 ? env.directHost : process.argv[i + 1];
+  if (!host || !/^[a-z0-9-]+(\.[a-z0-9-]+)+\.neon\.tech$/.test(host) || host.includes("-pooler")) throw new Error("--host must be the DIRECT host of a Neon branch (…neon.tech, no -pooler).");
   const publicKey = keychainPassword(KEYCHAIN.backupPublicKey);
-  const client = new Client(productionPoolConfig(env, "gtm_backup", keychainPassword(KEYCHAIN.backup)));
+  const client = new Client(productionPoolConfig(env, "gtm_backup", keychainPassword(KEYCHAIN.backup), host));
   await client.connect();
   try {
     const now = new Date();
-    const backup = await backupDatabase(client, { now, host: env.directHost });
+    const backup = await backupDatabase(client, { now, host });
     if (!backup) {
       console.log("Schema gtm does not exist yet (before the first migration): nothing to back up, skipping.");
       appendEvidence("backup", "skipped: schema gtm does not exist yet");
       return;
     }
-    const name = `gtm-${now.toISOString().replace(/[:.]/g, "-")}.gtmbak`;
+    const name = `gtm-${now.toISOString().replace(/[:.]/g, "-")}${host === env.directHost ? "" : "-branch"}.gtmbak`;
     const file = writeBackupFile(name, encryptBackup(serializeBackup(backup), publicKey, now));
     appendEvidence("backup", `ok ${name} ${describeBackup(backup)}`);
     console.log(`Backup written: ${file} — ${describeBackup(backup)}`);

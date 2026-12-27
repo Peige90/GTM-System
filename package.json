@@ -33,7 +33,6 @@
     "backup:now": "tsx scripts/backup-now.ts",
     "backup:pull": "tsx scripts/backup-pull.ts",
     "restore": "tsx scripts/restore.ts",
-    "restore:business-sql": "tsx scripts/restore-business-sql.ts",
     "setup:doctor": "tsx scripts/setup/doctor.ts",
     "setup:keychain": "tsx scripts/setup/keychain.ts",
     "setup:roles": "tsx scripts/setup/roles.ts",

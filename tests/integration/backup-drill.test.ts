@@ -214,6 +214,34 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
     }
   }, 300_000);
 
+  it("business-only restore (operations §1.1–1.3): business tables back to the backup, access tables untouched, data_version raised", async () => {
+    const target = await freshTarget();
+    const pool = new Pool({ connectionString: target.url, max: 2 });
+    try {
+      await restoreBackup(pool, backup, { environment: "test" });
+      // After the backup: a lock (access table) and damage to business data.
+      await pool.query("UPDATE gtm.auth_user SET status = 'disabled', banned = true WHERE email = $1", [`drill-viewer-${suffix}@example.test`]);
+      await pool.query("DELETE FROM gtm.timeline_events WHERE type = 'note'");
+      await pool.query("UPDATE gtm.accounts SET notes = 'damaged' WHERE seq <= 5");
+      await pool.query("UPDATE gtm.app_meta SET data_version = data_version + 50");
+      const dvBefore = Number((await pool.query("SELECT data_version FROM gtm.app_meta")).rows[0].data_version);
+      const r = await restoreBackup(pool, backup, { environment: "test", businessOnly: true });
+      expect(r.dataVersion).toBe(dvBefore + 1);
+      const now = await tables(pool);
+      for (const t of ["gtm.accounts", "gtm.timeline_events", "gtm.prospects", "gtm.goals"]) expect(sha256(now[t]!), t).toBe(backup.manifest.tables.find((x) => x.table === t)!.sha256);
+      expect((await pool.query("SELECT status, banned FROM gtm.auth_user WHERE email = $1", [`drill-viewer-${suffix}@example.test`])).rows[0]).toEqual({ status: "disabled", banned: true });
+      // A business-only restore needs a running schema.
+      const empty = await freshTarget();
+      const p2 = new Pool({ connectionString: empty.url, max: 1 });
+      await expect(restoreBackup(p2, clone(), { environment: "test", businessOnly: true })).rejects.toThrow(/needs the running database/);
+      await p2.end();
+      await empty.stop();
+    } finally {
+      await pool.end();
+      await target.stop();
+    }
+  }, 300_000);
+
   const refused: Array<[string, (b: Backup) => Backup, RegExp]> = [
     ["a changed value", (b) => ((b.data["gtm.accounts"] = b.data["gtm.accounts"]!.replace(/"company":"([^"]*)"/, '"company":"$1X"')), b), /gtm\.accounts: sha256 differs/],
     ["a dropped row", (b) => ((b.data["gtm.prospects"] = b.data["gtm.prospects"]!.split("\n").slice(1).join("\n")), b), /gtm\.prospects: \d+ rows, manifest says/],

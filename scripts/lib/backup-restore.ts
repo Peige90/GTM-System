@@ -14,11 +14,13 @@
 //   5. the caller runs check-invariants (scripts/lib/invariants.ts) afterwards.
 import type { Pool } from "pg";
 import { type Backup, MIGRATIONS_TABLE, SESSION_SETTINGS, backupProblems, exportTable, listTables, quoteTable } from "../../src/server/backup/logical";
+import { BUSINESS_TABLES } from "../../src/server/db/table-groups";
 import { type Environment, runMigrations } from "./migrate";
+import { businessRestorePlan } from "./restore-sql";
 
 export class RestoreRefused extends Error {}
 
-export type RestoreReport = { tables: number; rows: number; loaded: string[] };
+export type RestoreReport = { tables: number; rows: number; loaded: string[]; dataVersion: number };
 
 /** Tables of gtm in an order where every referenced table comes first (self-references allowed). */
 export async function fkOrder(pool: Pool, tables: string[]): Promise<string[]> {
@@ -57,13 +59,22 @@ async function assertEmpty(pool: Pool): Promise<"fresh" | "migrated"> {
   return "migrated";
 }
 
-/** Restores `backup` into the empty database behind `pool` (owner role). `environment` labels a fresh database. */
-export async function restoreBackup(pool: Pool, backup: Backup, opts: { environment: Environment }): Promise<RestoreReport> {
+/**
+ * Restores `backup` into the empty database behind `pool` (owner role). `environment` labels a fresh database.
+ * `businessOnly` (docs/operations.md §1.1–1.3): the database keeps running data in its access tables (users,
+ * sessions, audit); only the business tables (src/server/db/table-groups.ts) are emptied — one explicit,
+ * CASCADE-free TRUNCATE … RESTRICT — and loaded from the backup, and data_version becomes
+ * max(current, backup's) + 1 so no earlier preview or D13 step 2 matches. Pause the project first.
+ */
+export async function restoreBackup(pool: Pool, backup: Backup, opts: { environment: Environment; businessOnly?: boolean }): Promise<RestoreReport> {
   const problems = backupProblems(backup);
   if (problems.length) throw new RestoreRefused(`The backup is not whole: ${problems.slice(0, 8).join("; ")}`);
   const m = backup.manifest;
 
-  if ((await assertEmpty(pool)) === "fresh") await runMigrations(pool, opts.environment);
+  if (opts.businessOnly) {
+    const [s] = (await pool.query<{ gtm: boolean }>("SELECT to_regnamespace('gtm') IS NOT NULL AS gtm")).rows;
+    if (!s!.gtm) throw new RestoreRefused("A business-only restore needs the running database (schema gtm exists).");
+  } else if ((await assertEmpty(pool)) === "fresh") await runMigrations(pool, opts.environment);
   const [mig] = (await pool.query<{ hash: string; created_at: string }>("SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 1")).rows;
   if (!m.latestMigration || !mig || Number(mig.created_at) !== m.latestMigration.createdAt || mig.hash !== m.latestMigration.hash) {
     throw new RestoreRefused(`The backup was taken at migration ${m.latestMigration?.createdAt ?? "(none)"}, this checkout migrates to ${mig?.created_at ?? "(none)"}. Check out the commit of that migration and run again.`);
@@ -75,18 +86,29 @@ export async function restoreBackup(pool: Pool, backup: Backup, opts: { environm
   if (notCovered.length || unknown.length) {
     throw new RestoreRefused(`The backup's tables differ from the schema: ${[...notCovered.map((t) => `${t} not in the backup`), ...unknown.map((t) => `${t} not in the schema`)].join("; ")}.`);
   }
-  const order = await fkOrder(pool, target.filter((t) => t.startsWith("gtm.")));
+  const business = new Set(BUSINESS_TABLES.map((t) => `gtm.${t}`));
+  const scope = opts.businessOnly ? target.filter((t) => business.has(t)) : target;
+  const order = await fkOrder(pool, scope.filter((t) => t.startsWith("gtm.")));
   const entry = new Map(m.tables.map((t) => [t.table, t]));
 
   const client = await pool.connect();
   const loaded: string[] = [];
+  let dataVersion: number;
   try {
     await client.query("BEGIN");
     for (const s of SESSION_SETTINGS) await client.query(s);
     await client.query("SET CONSTRAINTS ALL DEFERRED");
     const journal = await exportTable(client, MIGRATIONS_TABLE);
     if (journal.sha256 !== entry.get(MIGRATIONS_TABLE)!.sha256) throw new RestoreRefused("The migration journal differs from the backup's: check out the backup's commit.");
-    await client.query("DELETE FROM gtm.app_meta");
+    if (opts.businessOnly) {
+      const current = Number((await client.query<{ v: string }>("SELECT data_version::text AS v FROM gtm.app_meta WHERE id = 1 FOR UPDATE")).rows[0]!.v);
+      const fromBackup = Number((JSON.parse(backup.data["gtm.app_meta"]!.split("\n")[0]!) as { data_version: number | string }).data_version);
+      await client.query(businessRestorePlan().truncate);
+      dataVersion = Math.max(current, fromBackup) + 1;
+      await client.query("UPDATE gtm.app_meta SET data_version = $1 WHERE id = 1", [dataVersion]);
+    } else {
+      await client.query("DELETE FROM gtm.app_meta");
+    }
     for (const t of order) {
       const e = entry.get(t)!;
       if (e.excluded || e.rows === 0) continue;
@@ -97,12 +119,13 @@ export async function restoreBackup(pool: Pool, backup: Backup, opts: { environm
       loaded.push(t);
     }
     const mismatch: string[] = [];
-    for (const t of target) {
+    for (const t of opts.businessOnly ? scope : target) {
       const e = entry.get(t)!;
       const now = await exportTable(client, t);
       if (now.rows !== e.rows || now.sha256 !== e.sha256) mismatch.push(`${t}: ${now.rows} rows${now.sha256 !== e.sha256 ? ", content differs" : ""}`);
     }
     if (mismatch.length) throw new Error(`Restored tables differ from the backup, nothing kept: ${mismatch.join("; ")}`);
+    if (!opts.businessOnly) dataVersion = Number((await client.query<{ v: string }>("SELECT data_version::text AS v FROM gtm.app_meta WHERE id = 1")).rows[0]!.v);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -110,6 +133,6 @@ export async function restoreBackup(pool: Pool, backup: Backup, opts: { environm
   } finally {
     client.release();
   }
-  return { tables: target.length, rows: m.tables.reduce((n, t) => n + t.rows, 0), loaded };
+  return { tables: scope.length, rows: m.tables.filter((t) => scope.includes(t.table)).reduce((n, t) => n + t.rows, 0), loaded, dataVersion: dataVersion! };
 }
 

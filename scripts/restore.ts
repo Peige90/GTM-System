@@ -1,4 +1,4 @@
-// pnpm restore <file.gtmbak> [--scratch | --target local | --target production]
+// pnpm restore <file.gtmbak> [--scratch | --target local | --target production] [--business-only]
 // Decrypts with the Keychain private key (macOS asks), checks the backup whole, restores into
 // an EMPTY database (scripts/lib/backup-restore.ts: same migrations, FK order, one transaction,
 // every table re-checked against the manifest before COMMIT), then check-invariants and P-6.
@@ -7,6 +7,9 @@
 //   --target local         GTM_LOCAL_DATABASE_URL (localhost), must be empty.
 //   --target production    rebuild (docs/operations.md §1.4): the production database must be
 //                          empty; you retype its name. Then pnpm post-rebuild and pnpm check:db.
+//   --business-only        (with --target) the running database: only the business tables are
+//                          emptied and reloaded, users/sessions/audit stay (operations.md §1.1–1.3;
+//                          pause the project first), data_version raised.
 // Output: counts and check names only.
 import { Pool } from "pg";
 import { catalogChecks, failed, formatResults } from "./lib/db-checks";
@@ -38,6 +41,7 @@ async function main(): Promise<number> {
   console.log(`Backup is whole: ${describeBackup(backup)}`);
 
   if (!argv.includes("--target")) {
+    if (argv.includes("--business-only")) throw new Error("--business-only needs --target local or --target production.");
     const cluster = await scratchCluster();
     const pool = new Pool({ connectionString: cluster.ownerUrl, max: 2 });
     try {
@@ -53,10 +57,12 @@ async function main(): Promise<number> {
   const target = openTarget(argv);
   try {
     if (target.kind === "production") await confirmDatabase(target.database);
-    const r = await restoreBackup(target.pool, backup, { environment: readTargetFlag(argv) === "production" ? "production" : "local" });
-    console.log(`Restored ${r.tables} tables, ${r.rows} rows, every table equal to the backup.`);
+    const businessOnly = argv.includes("--business-only");
+    const r = await restoreBackup(target.pool, backup, { environment: readTargetFlag(argv) === "production" ? "production" : "local", businessOnly });
+    console.log(`Restored ${r.tables} ${businessOnly ? "business " : ""}tables, ${r.rows} rows, every one equal to the backup; data_version ${r.dataVersion}.`);
     const ok = await verifyRestored(target.pool);
-    if (target.kind === "production") console.log("Next: pnpm post-rebuild --target production --keep <your admin email>, then pnpm check:db --target production (docs/operations.md §1.4).");
+    if (target.kind === "production" && businessOnly) console.log("Next: pnpm check:db --target production, then resume the project (docs/operations.md §1.1).");
+    else if (target.kind === "production") console.log("Next: pnpm post-rebuild --target production --keep <your admin email>, then pnpm check:db --target production (docs/operations.md §1.4).");
     return ok ? 0 : 1;
   } finally {
     await target.pool.end();
