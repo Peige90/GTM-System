@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Pool } from "pg";
 import { count, createDiagnostics, label } from "../../scripts/lib/diagnostics";
-import { ACC_COLS, PROSPECT_TAGS_COL, REVIEW_STATUS_KEPT_PREFIX, REVIEW_STATUS_MERGED_PREFIX, REVIEW_STATUS_PENDING } from "../../src/domain/fields";
+import { ACC_COLS, DEAL_FIELDS, PROSPECT_TAGS_COL, REVIEW_STATUS_KEPT_PREFIX, REVIEW_STATUS_MERGED_PREFIX, REVIEW_STATUS_PENDING } from "../../src/domain/fields";
 import { ACCOUNT_FIELD_OF, HISTORY_COL, KEY_ALIAS_COL, PROSPECT_FIELD_OF, TAGS_COL } from "../../src/domain/engine/db";
 import { loadXlsx } from "../../src/domain/xlsx";
 import { exportRecovery } from "../../src/server/io/recovery";
@@ -40,6 +40,7 @@ import { seedExportDataset } from "../support/export-fixture";
 import { startTestDatabase } from "../support/test-db";
 import { type InitialDump, type Typed, pyText } from "./engine/dump";
 import { sameValue } from "./engine/compare-state";
+import { type AppDeal, compareDeals } from "./engine/compare-deals";
 import { type OracleMeta, assertOracleVersion, oraclePython, runOracle } from "./python";
 
 const d = createDiagnostics();
@@ -70,7 +71,9 @@ function runPy(root: string, args: string[] = []): number {
 }
 
 const pendingOf = (dump: InitialDump) => dump.reviews.filter((r) => pyText(r["Trạng thái"]) === REVIEW_STATUS_PENDING).length;
-const lines = (t: string | null) => new Set((t ?? "").split("\n").filter((x) => x));
+/** History lines in order (C3: compared as an ordered list). */
+const lines = (t: string | null) => (t ?? "").split("\n").filter((x) => x);
+const sameLines = (a: string[], b: readonly string[]) => a.length === b.length && a.every((l, i) => l === b[i]);
 
 /** Step 1: PY's loaded state against the app's database, column by column. */
 async function compareLoaded(ctx: ServiceCtx, owner: Pool, dump: InitialDump): Promise<void> {
@@ -113,9 +116,7 @@ async function compareLoaded(ctx: ServiceCtx, owner: Pool, dump: InitialDump): P
     }
     const value = Number(pyText(py.cols["Deal value USD"] as Typed) ?? 0);
     if (Math.abs(value - Number(deals.get(a.id)?.v ?? 0)) > 0.005) miss("account_deal_value");
-    const hist = lines(pyText(py.cols[HISTORY_COL] as Typed));
-    const appHist = new Set(m.history.get(a.id) ?? []);
-    if (hist.size !== appHist.size || [...hist].some((l) => !appHist.has(l))) miss("account_history");
+    if (!sameLines(lines(pyText(py.cols[HISTORY_COL] as Typed)), m.history.get(a.id) ?? [])) miss("account_history");
   }
   for (const p of s.prospects) {
     const py = pyPro.get(p.key);
@@ -137,9 +138,7 @@ async function compareLoaded(ctx: ServiceCtx, owner: Pool, dump: InitialDump): P
       if (!sameValue(col, pyText(py.cols[col] as Typed | undefined), want[col] ?? null)) miss(`prospect_${col.replace(/[^A-Za-z]+/g, "_").toLowerCase()}`);
     }
     if (pyAcc.get(acc.key)?.id !== py.acc) miss("prospect_account_link");
-    const hist = lines(pyText(py.cols[HISTORY_COL] as Typed));
-    const appHist = new Set(m.history.get(`p:${p.id}`) ?? []);
-    if (hist.size !== appHist.size || [...hist].some((l) => !appHist.has(l))) miss("prospect_history");
+    if (!sameLines(lines(pyText(py.cols[HISTORY_COL] as Typed)), m.history.get(`p:${p.id}`) ?? [])) miss("prospect_history");
   }
   // Reviews: one PY row per app review (superseded left out), same keys, wording and answer.
   const pyRows = new Set(dump.reviews.map((r) => [pyText(r["Loại"]), pyText(r["Key A"]), pyText(r["Key B"]), (pyText(r["Trạng thái"]) ?? "").replace(/ \(.*\)$/, ""), pyText(r["Gộp? (Yes/No)"]) ?? ""].join("\u0000")));
@@ -148,6 +147,13 @@ async function compareLoaded(ctx: ServiceCtx, owner: Pool, dump: InitialDump): P
     const k = [r.entity === "account" ? "Account" : "Prospect", r.keyA, r.keyB, status, r.decision === "pending" ? "" : r.decision === "yes" ? "Yes" : "No"].join("\u0000");
     if (!pyRows.has(k)) miss("review_row");
   }
+  // Deals: every DEAL_COLS cell (C1).
+  const dealRows = await owner.query<Record<string, string | null>>(`SELECT a.account_key, a.company, ${DEAL_FIELDS.map((f) => (f.kind === "date" || f.kind === "number" ? `d.${f.id}::text AS ${f.id}` : `d.${f.id}`)).join(", ")} FROM gtm.deals d JOIN gtm.accounts a ON a.id = d.account_id`);
+  const appDeals: AppDeal[] = dealRows.rows.map((r) => ({ accountKey: String(r.account_key), company: r.company ?? null, fields: Object.fromEntries(DEAL_FIELDS.map((f) => [f.id, r[f.id] ?? null])) }));
+  const dealCmp = compareDeals(dump.deals ?? [], appDeals);
+  compared += dealCmp.compared;
+  for (const [cls, n] of dealCmp.mismatches) mismatch.set(cls, n);
+  check("deals_every_column", (dump.deals?.length ?? 0) === appDeals.length && dealCmp.mismatches.size === 0, { compared: dealCmp.compared });
   check("reviews_count", dump.reviews.length === m.reviews.length, { py: dump.reviews.length, app: m.reviews.length });
   check("reviews_pending", pendingOf(dump) === m.reviews.filter((r) => r.decision === "pending").length, { py: pendingOf(dump) });
   for (const [cls, n] of [...mismatch].sort()) d.line("p9_mismatch", { cls: label(cls), n: count(n) });

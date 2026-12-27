@@ -10,6 +10,7 @@
 //   perf        data export and recovery file well under the route's
 //               maxDuration (EXPORT_MAX_DURATION_S, budget 50%), time and peak
 //               memory printed for the gate report.
+import ExcelJS from "exceljs";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { isEmptyChangeSet } from "@/domain/changeset";
@@ -17,13 +18,16 @@ import { ingestAppExport, isAppExport, type EngineTable } from "@/domain/engine/
 import { readTableRows } from "@/domain/reader";
 import { searchAccounts } from "@/server/queries/accounts";
 import { searchProspects } from "@/server/queries/prospects";
-import { EXPORT_MAX_DURATION_S, MAX_IMPORT_ROWS } from "@/server/import-limits";
+import { EXPORT_MAX_DURATION_S, MAX_APP_EXPORT_ROWS, MAX_IMPORT_ROWS } from "@/server/import-limits";
+import { loadXlsx } from "@/domain/xlsx";
 import { exportData } from "@/server/io/export";
 import { exportRecovery } from "@/server/io/recovery";
 import { commit, preview, stageUpload } from "@/server/services/ingest";
 import { countExportScope } from "@/server/services/export-model";
 import { loadSnapshot } from "@/server/services/snapshot";
 import { createDb } from "@/server/db/safe-db";
+import { updateFields } from "@/server/services/records";
+import { invariantReport } from "../../scripts/lib/invariants";
 import { all, dataVersion, one, serviceCtx } from "../support/business-fixture";
 import { type ExportFixture, seedExportDataset } from "../support/export-fixture";
 import { ctxOf, dbOf, emptyBusinessTables } from "../support/read-fixture";
@@ -80,6 +84,7 @@ describe("AC-12 (D9 round trip) on the real-size synthetic dataset", () => {
     expect(n!.p).toBeGreaterThan(1_300);
     expect(n!.d).toBe(368);
     for (const k of ["locked", "ptags", "aliases", "research", "notes", "conflicts"]) expect(n![k], k).toBeGreaterThan(0);
+    expect(fx.aliasAccountIds.length).toBeGreaterThanOrEqual(3);
     expect(await one(owner, "SELECT own_status, status <> own_status AS above, 'own_status' = ANY(locked_fields) AS locked FROM gtm.accounts WHERE id = $1", [fx.lowOwnStatusAccountId])).toEqual({ own_status: "Outreach", above: true, locked: true });
     expect(await one(owner, "SELECT notes LIKE '%Synthetic D18 note%' AS kept FROM gtm.accounts WHERE id = $1", [fx.d18AccountId])).toEqual({ kept: true });
     expect(await one(owner, "SELECT seniority FROM gtm.prospects WHERE id = $1", [fx.d19ProspectId])).toEqual({ seniority: "VP / Director / Head" });
@@ -104,10 +109,62 @@ describe("AC-12 (D9 round trip) on the real-size synthetic dataset", () => {
     const rows = file.counts.accounts + file.counts.prospects + file.counts.deals;
     console.info(JSON.stringify({ event: "perf_export_data", rows, bytes: file.bytes.byteLength, ms: run.ms, baseRssMb: run.baseRssMb, peakRssMb: run.peakRssMb, peakHeapMb: run.peakHeapMb, reimportEngineMs: ingestMs, budgetMs: (EXPORT_MAX_DURATION_S * 1000) / 2 }));
     expect(run.ms).toBeLessThan((EXPORT_MAX_DURATION_S * 1000) / 2);
-    // Known limit (gate report): the whole export has more rows than one upload may carry, so a full
-    // re-import goes through ingestAppExport here; the upload path is exercised with a scoped export below.
+    // More rows than a research import may carry, within the app-export cap (user decision 27/12, C2).
     expect(rows).toBeGreaterThan(MAX_IMPORT_ROWS);
+    expect(file.counts.accounts + file.counts.prospects).toBeLessThanOrEqual(MAX_APP_EXPORT_ROWS);
   }, 300_000);
+
+  it("the full export through the real import (stage → preview → commit): recognised, nothing but the batch row written (C2)", async () => {
+    const file = await exportData(admin, { type: "all" });
+    const events = (await one<{ n: number }>(owner, "SELECT count(*)::int AS n FROM gtm.timeline_events"))!.n;
+    const t0 = performance.now();
+    const staged = await stageUpload(admin, { name: file.fileName, bytes: file.bytes });
+    const stageMs = performance.now() - t0;
+    expect(staged.mode).toBe("app-export");
+    const t1 = performance.now();
+    const summary = await preview(admin, staged.batchId);
+    const previewMs = performance.now() - t1;
+    expect(summary).toMatchObject({ mode: "app-export", accountsNew: 0, prospectsNew: 0, accountUpdates: 0, prospectUpdates: 0, conflicts: 0, researchNew: 0, reviewsNew: 0, skipped: 0 });
+    const t2 = performance.now();
+    expect((await commit(admin, staged.batchId, summary.previewId)).kind).toBe("committed");
+    const commitMs = performance.now() - t2;
+    expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.timeline_events")).toEqual({ n: events });
+    console.info(JSON.stringify({ event: "perf_full_export_reimport", rows: staged.rows, stageMs: Math.round(stageMs), previewMs: Math.round(previewMs), commitMs: Math.round(commitMs) }));
+  }, 300_000);
+
+  it("History cells keep the source workbook's line order (C3); the Notes field keeps its CRLF (C6)", async () => {
+    const file = await exportData(admin, { type: "all" });
+    const tables = await tablesOf(file.bytes);
+    let checked = 0;
+    for (const [sheet, keyCol] of [["Accounts", "Account key"], ["Prospects", "Prospect key"]] as const) {
+      const tb = tables.find((x) => x.sheet === sheet)!;
+      const k = tb.headers.indexOf(keyCol);
+      const h = tb.headers.indexOf("History (dữ liệu khác nhau)");
+      for (const r of tb.body) {
+        const src = fx.sourceHistory.get(String(r[k]));
+        if (!src) continue;
+        const got = String(r[h] ?? "");
+        // Lines added later (app activity) come after the source lines, never between them.
+        expect(got === src || got.startsWith(`${src}\n`), `${sheet} history order`).toBe(true);
+        if (src.includes("\n")) checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(5);
+    const accs = tables.find((x) => x.sheet === "Accounts")!;
+    const notes = accs.body.map((r) => r[accs.headers.indexOf("Notes")]).filter((v): v is string => typeof v === "string" && v.includes("\r\n"));
+    expect(notes).toContain("Synthetic notes line one\r\nline two");
+  }, 120_000);
+
+  it("the recovery file writes the merge log's \"Ngày chạy\" back as PY wrote it, same-minute rows in sheet order (C4)", async () => {
+    const rec = await exportRecovery(admin);
+    const wb = await loadXlsx(rec.bytes);
+    const ws = wb.getWorksheet("Lịch sử gộp")!;
+    const got: string[] = [];
+    ws.eachRow((r, i) => {
+      if (i > 1) got.push(`${String(r.getCell(1).value)}|${String(r.getCell(2).value)}`);
+    });
+    expect(got.slice(0, 3)).toEqual(fx.logRunAt.map((at, i) => `${at}|g5-merge-run-${i + 1}.xlsx`));
+  }, 120_000);
 
   it("an edited export (one prospect's Status raised) changes only that prospect", async () => {
     const file = await exportData(admin, { type: "all" });
@@ -176,4 +233,50 @@ describe("export scopes and audit", () => {
     await expect(exportRecovery(viewer)).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(countExportScope(viewer, { type: "all" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   }, 300_000);
+});
+
+describe("one export at a time per user (security S1)", () => {
+  it("while the user's export lock is held, another export is BUSY; afterwards it runs; two parallel exports: one BUSY", async () => {
+    const c = await owner.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [0x67746d03, admin.actor.userId]);
+      await expect(exportData(admin, { type: "all" })).rejects.toMatchObject({ code: "BUSY" });
+      await expect(exportRecovery(admin)).rejects.toMatchObject({ code: "BUSY" });
+      // Another admin is not blocked.
+      const other = serviceCtx(app, "admin");
+      expect((await exportData(other, { type: "selected", mode: "accounts", ids: [fx.lockedAccountId] })).counts.accounts).toBe(1);
+      await c.query("ROLLBACK");
+    } finally {
+      c.release();
+    }
+    const both = await Promise.allSettled([exportData(admin, { type: "all" }), exportData(admin, { type: "all" })]);
+    expect(both.filter((x) => x.status === "fulfilled").length).toBe(1);
+    expect((both.find((x) => x.status === "rejected") as PromiseRejectedResult).reason).toMatchObject({ code: "BUSY" });
+    expect((await exportData(admin, { type: "selected", mode: "accounts", ids: [fx.lockedAccountId] })).counts.accounts).toBe(1);
+  }, 300_000);
+});
+
+describe("C0 control characters (C7)", () => {
+  it("are stripped from imported cells and typed text; check-invariants counts any stored one", async () => {
+    // CSV: a BEL inside a cell. xlsx: exceljs decodes the OOXML escape _x000B_ into a real control character.
+    const csvStaged = await stageUpload(admin, { name: "c0.csv", bytes: new TextEncoder().encode("Company,Country,Notes\nG5 Ctrl Csv Co,Vietnam,bell\u0007 here\n") });
+    await commit(admin, csvStaged.batchId, (await preview(admin, csvStaged.batchId)).previewId);
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Sheet1");
+    ws.addRow(["Company", "Country", "Notes"]);
+    ws.addRow(["G5 Ctrl_x000B_Xlsx Co", "Vietnam", "tab_x0001_here"]);
+    const xlsxStaged = await stageUpload(admin, { name: "c0.xlsx", bytes: new Uint8Array(await wb.xlsx.writeBuffer()) });
+    await commit(admin, xlsxStaged.batchId, (await preview(admin, xlsxStaged.batchId)).previewId);
+    expect(await all(owner, "SELECT company, notes LIKE '%bell here%' OR notes LIKE '%tabhere%' AS notes FROM gtm.accounts WHERE company LIKE 'G5 Ctrl%' ORDER BY company")).toEqual([
+      { company: "G5 Ctrl Csv Co", notes: true },
+      { company: "G5 CtrlXlsx Co", notes: true },
+    ]);
+    await updateFields(admin, "account", fx.lockedAccountId, { city: "Ctrl\u0001City" });
+    expect(await one(owner, "SELECT city FROM gtm.accounts WHERE id = $1", [fx.lockedAccountId])).toEqual({ city: "CtrlCity" });
+    expect((await invariantReport(createDb(owner))).failures.control_characters).toBe(0);
+    await owner.query("UPDATE gtm.accounts SET city = 'Bad' || chr(11) || 'City' WHERE id = $1", [fx.lockedAccountId]);
+    expect((await invariantReport(createDb(owner))).failures.control_characters).toBe(1);
+    await owner.query("UPDATE gtm.accounts SET city = 'CtrlCity' WHERE id = $1", [fx.lockedAccountId]);
+  }, 120_000);
 });

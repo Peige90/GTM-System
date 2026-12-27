@@ -27,6 +27,8 @@ export type InitialDump = {
   reviews: Record<string, Typed>[];
   extraAccountCols: string[];
   extraProspectCols: string[];
+  /** Deals in sheet order (`acc` = PY account id, null for an orphan). */
+  deals?: { acc: number | null; cols: Cols }[];
 };
 
 export type FinalRun = {
