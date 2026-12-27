@@ -29,6 +29,7 @@
     "unlock-user": "tsx scripts/unlock-user.ts",
     "post-rebuild": "tsx scripts/post-rebuild.ts",
     "check:db": "tsx scripts/check-db.ts",
+    "smoke:prod": "tsx scripts/smoke-prod.ts",
     "gate:pooler-lock": "tsx scripts/gate-pooler-lock.ts",
     "backup": "tsx tools/backup/backup.ts --target production",
     "backup:check-fresh": "tsx tools/backup/backup.ts --check-fresh",
