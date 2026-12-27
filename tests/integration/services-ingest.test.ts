@@ -175,14 +175,27 @@ describe("G-PII in the app", () => {
 });
 
 describe("staged imports per admin (G3 security review)", () => {
-  it("an admin holding MAX_STAGED_PER_ADMIN staged imports cannot stage another until one is committed", async () => {
+  it("an admin holding MAX_STAGED_PER_ADMIN staged or failed imports cannot stage another; committing one frees a slot", async () => {
     const { MAX_STAGED_PER_ADMIN } = await import("@/server/import-limits");
     const ids: string[] = [];
     for (let i = 0; i < MAX_STAGED_PER_ADMIN; i++) ids.push((await stageUpload(admin, { name: `s${i}.csv`, bytes: csv(`Company\nS${i}\n`) })).batchId);
     expect(isDomainError(await stageUpload(admin, { name: "x.csv", bytes: csv("Company\nX\n") }).catch((e: unknown) => e), "IMPORT_TOO_MANY_STAGED")).toBe(true);
+    // A failed batch keeps its staged rows for a retry, so it still counts.
+    await owner.query("UPDATE gtm.import_batches SET status = 'failed', error_code = 'COMMIT_FAILED' WHERE id = $1", [ids[1]]);
+    expect(isDomainError(await stageUpload(admin, { name: "x.csv", bytes: csv("Company\nX\n") }).catch((e: unknown) => e), "IMPORT_TOO_MANY_STAGED")).toBe(true);
     await preview(admin, ids[0]!);
     await commit(admin, ids[0]!);
     expect((await stageUpload(admin, { name: "x.csv", bytes: csv("Company\nX\n") })).batchId).toBeTruthy();
+    await owner.query("DELETE FROM gtm.import_batches WHERE status IN ('staged', 'failed')");
+  });
+
+  it("parallel uploads cannot pass the cap (count and insert under one lock)", async () => {
+    const { MAX_STAGED_PER_ADMIN } = await import("@/server/import-limits");
+    const tries = Array.from({ length: MAX_STAGED_PER_ADMIN + 4 }, (_, i) => stageUpload(admin, { name: `p${i}.csv`, bytes: csv(`Company\nP${i}\n`) }));
+    const out = await Promise.allSettled(tries);
+    expect(out.filter((x) => x.status === "fulfilled").length).toBe(MAX_STAGED_PER_ADMIN);
+    expect(out.filter((x) => x.status === "rejected").every((x) => isDomainError((x as PromiseRejectedResult).reason, "IMPORT_TOO_MANY_STAGED"))).toBe(true);
+    expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.import_batches WHERE status = 'staged' AND created_by = $1", [adminId])).toEqual({ n: MAX_STAGED_PER_ADMIN });
     await owner.query("DELETE FROM gtm.import_batches WHERE status = 'staged'");
   });
 });

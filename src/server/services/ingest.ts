@@ -62,6 +62,16 @@ async function assertImportAllowed(db: ServiceCtx["db"] | Tx): Promise<void> {
   if (rows[0]?.env === "production" && !rows[0].migrated) throw new DomainError("PII_GATE", "Imports open after the data migration has run on production.");
 }
 
+/** Advisory lock class of the per-admin staged-batch cap (two-key form: class, hash of the user id). */
+const STAGE_LOCK = 0x67746d02;
+
+/** Batches that still hold staged rows — staged, or failed (kept 24 h for a retry) — count against the cap. */
+async function assertStagedRoom(db: ServiceCtx["db"] | Tx, userId: string): Promise<void> {
+  const { rows } = await db.execute<{ n: number }>(sql`
+    SELECT count(*)::int AS n FROM gtm.import_batches WHERE created_by = ${userId} AND status IN ('staged', 'failed') AND staged_rows IS NOT NULL`);
+  if (rows[0]!.n >= MAX_STAGED_PER_ADMIN) throw new DomainError("IMPORT_TOO_MANY_STAGED", "Commit or wait for your staged imports before uploading more.", { staged: rows[0]!.n });
+}
+
 export type StageResult = { batchId: string; mode: ImportMode; rows: number; tables: { sheet: string; headers: string[]; mapping: TableMapping }[] };
 
 export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: Uint8Array }): Promise<StageResult> {
@@ -71,8 +81,8 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   await assertImportAllowed(ctx.db);
   const now = nowOf(ctx);
   await expireStaleImportBatches(ctx.db, now);
-  const { rows: held } = await ctx.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.import_batches WHERE status = 'staged' AND created_by = ${ctx.actor.userId}`);
-  if (held[0]!.n >= MAX_STAGED_PER_ADMIN) throw new DomainError("IMPORT_TOO_MANY_STAGED", "Commit or wait for your staged imports before uploading more.", { staged: held[0]!.n });
+  // Cheap early refusal before parsing; the authoritative count runs again under the lock below.
+  await assertStagedRoom(ctx.db, ctx.actor.userId);
   let tables;
   try {
     tables = await readTableRows(file.bytes, name);
@@ -88,10 +98,16 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   const mode: ImportMode = isAppExport(engineTables(stored, mapping)) ? "app-export" : "standard";
   let llm = guessLlm(name);
   if (!llm) for (const t of tables) for (const [i, f] of t.mapping) if (f === "source") for (const r of t.body) llm ||= guessLlm(r[i] ?? null);
-  const { rows: ins } = await ctx.db.execute<{ id: string }>(sql`
-    INSERT INTO gtm.import_batches (status, file_name, llm_source, rows_read, staged_rows, mapping, source_label, created_by, created_at)
-    VALUES ('staged', ${name}, ${llm || null}, ${rows}, ${JSON.stringify({ mode, tables: stored })}::jsonb, ${JSON.stringify(mapping)}::jsonb, ${sourceLabels.import(name)}, ${ctx.actor.userId}, ${now})
-    RETURNING id`);
+  // Count and insert under one transaction-scoped lock (per admin), so parallel uploads cannot pass the cap.
+  const ins = await ctx.db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${STAGE_LOCK}, hashtext(${ctx.actor.userId}))`);
+    await assertStagedRoom(tx, ctx.actor.userId);
+    const { rows: r } = await tx.execute<{ id: string }>(sql`
+      INSERT INTO gtm.import_batches (status, file_name, llm_source, rows_read, staged_rows, mapping, source_label, created_by, created_at)
+      VALUES ('staged', ${name}, ${llm || null}, ${rows}, ${JSON.stringify({ mode, tables: stored })}::jsonb, ${JSON.stringify(mapping)}::jsonb, ${sourceLabels.import(name)}, ${ctx.actor.userId}, ${now})
+      RETURNING id`);
+    return r;
+  });
   log.info("import_staged", { rows, tables: tables.length, mode });
   return { batchId: ins[0]!.id, mode, rows, tables: tables.map((t, i) => ({ sheet: t.sheet, headers: t.headers, mapping: mapping[i]! })) };
 }
