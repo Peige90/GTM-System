@@ -62,7 +62,8 @@ export async function dbSmoke(sql: Sql, opts: { mode: SmokeMode; ownerRole: stri
   } else {
     const missing = (["accounts", "prospects", "deals"] as const).filter((t) => !(counts[t]! > 0));
     results.push(check("with-data: accounts, prospects and deals loaded", missing.map((t) => `${t}: 0`), `accounts ${counts.accounts}, prospects ${counts.prospects}, deals ${counts.deals}`));
-    results.push(check("with-data: migrate-excel batch committed", migrated === 1 ? [] : [`${migrated} committed migrate-excel batches`], "1"));
+    // The marker batch, plus the "Migration normalization" batch when finalize changed something (M2.6e).
+    results.push(check("with-data: migrate-excel batch committed", migrated >= 1 ? [] : ["none"], `${migrated}`));
     const ac6 = await count(sql, "SELECT count(*)::int AS n FROM gtm.timeline_events WHERE coalesce(source_label, '') = ''");
     results.push(check("AC-6: every timeline event has a source label", ac6 ? [`${ac6} without`] : [], `${counts.timeline_events} events`));
   }

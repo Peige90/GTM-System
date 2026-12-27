@@ -1,0 +1,115 @@
+// Restore of an app-written backup (src/server/backup/logical.ts) into an EMPTY database
+// (user decision 27/12; PLAN M0.10 "Dựng lại database", docs/operations.md §1.4).
+//   1. the backup is whole: every table's row count and sha256 match its manifest;
+//   2. the target is empty: no schema gtm (it is then migrated here), or a freshly
+//      migrated one with no row in any gtm table except the app_meta row;
+//   3. the target's migrations equal the backup's: same latest migration, same table
+//      set, same migration journal (sha256) — otherwise check out the backup's commit;
+//   4. ONE transaction: app_meta row replaced, every table loaded in foreign-key order by
+//      `json_populate_recordset` on the server (the exact text the backup holds), nothing
+//      disabled (no trigger or constraint is switched off; the audit tables only lose
+//      UPDATE/DELETE for gtm_app, inserts by the owner are fine), then every table is
+//      exported again inside the transaction and must equal the manifest (rows + sha256)
+//      before COMMIT — a lossy type round trip or a missing row rolls everything back;
+//   5. the caller runs check-invariants (scripts/lib/invariants.ts) afterwards.
+import type { Pool } from "pg";
+import { type Backup, MIGRATIONS_TABLE, SESSION_SETTINGS, backupProblems, exportTable, listTables, quoteTable } from "../../src/server/backup/logical";
+import { type Environment, runMigrations } from "./migrate";
+
+export class RestoreRefused extends Error {}
+
+export type RestoreReport = { tables: number; rows: number; loaded: string[] };
+
+/** Tables of gtm in an order where every referenced table comes first (self-references allowed). */
+export async function fkOrder(pool: Pool, tables: string[]): Promise<string[]> {
+  const { rows } = await pool.query<{ child: string; parent: string }>(
+    `SELECT 'gtm.' || c.relname AS child, 'gtm.' || p.relname AS parent
+       FROM pg_catalog.pg_constraint k
+       JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_class p ON p.oid = k.confrelid
+      WHERE k.contype = 'f' AND k.connamespace = 'gtm'::regnamespace AND c.oid <> p.oid`,
+  );
+  const deps = new Map(tables.map((t) => [t, new Set<string>()]));
+  for (const r of rows) deps.get(r.child)?.add(r.parent);
+  const out: string[] = [];
+  const state = new Map<string, "visiting" | "done">();
+  const visit = (t: string) => {
+    if (state.get(t) === "done") return;
+    if (state.get(t) === "visiting") throw new Error(`foreign keys form a cycle at ${t}`);
+    state.set(t, "visiting");
+    for (const p of deps.get(t) ?? []) if (deps.has(p)) visit(p);
+    state.set(t, "done");
+    out.push(t);
+  };
+  for (const t of [...tables].sort()) visit(t);
+  return out;
+}
+
+async function assertEmpty(pool: Pool): Promise<"fresh" | "migrated"> {
+  const [s] = (await pool.query<{ gtm: boolean }>("SELECT to_regnamespace('gtm') IS NOT NULL AS gtm")).rows;
+  if (!s!.gtm) return "fresh";
+  const busy: string[] = [];
+  for (const t of await listTables(pool)) {
+    if (t === MIGRATIONS_TABLE) continue;
+    const n = Number((await pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${quoteTable(t)}`)).rows[0]!.n);
+    if (n > (t === "gtm.app_meta" ? 1 : 0)) busy.push(`${t} (${n})`);
+  }
+  if (busy.length) throw new RestoreRefused(`The target database is not empty: ${busy.slice(0, 5).join(", ")}${busy.length > 5 ? ", …" : ""}. Restore only into an empty database.`);
+  return "migrated";
+}
+
+/** Restores `backup` into the empty database behind `pool` (owner role). `environment` labels a fresh database. */
+export async function restoreBackup(pool: Pool, backup: Backup, opts: { environment: Environment }): Promise<RestoreReport> {
+  const problems = backupProblems(backup);
+  if (problems.length) throw new RestoreRefused(`The backup is not whole: ${problems.slice(0, 8).join("; ")}`);
+  const m = backup.manifest;
+
+  if ((await assertEmpty(pool)) === "fresh") await runMigrations(pool, opts.environment);
+  const [mig] = (await pool.query<{ hash: string; created_at: string }>("SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 1")).rows;
+  if (!m.latestMigration || !mig || Number(mig.created_at) !== m.latestMigration.createdAt || mig.hash !== m.latestMigration.hash) {
+    throw new RestoreRefused(`The backup was taken at migration ${m.latestMigration?.createdAt ?? "(none)"}, this checkout migrates to ${mig?.created_at ?? "(none)"}. Check out the commit of that migration and run again.`);
+  }
+  const target = await listTables(pool);
+  const listed = m.tables.map((t) => t.table);
+  const notCovered = target.filter((t) => !listed.includes(t));
+  const unknown = listed.filter((t) => !target.includes(t));
+  if (notCovered.length || unknown.length) {
+    throw new RestoreRefused(`The backup's tables differ from the schema: ${[...notCovered.map((t) => `${t} not in the backup`), ...unknown.map((t) => `${t} not in the schema`)].join("; ")}.`);
+  }
+  const order = await fkOrder(pool, target.filter((t) => t.startsWith("gtm.")));
+  const entry = new Map(m.tables.map((t) => [t.table, t]));
+
+  const client = await pool.connect();
+  const loaded: string[] = [];
+  try {
+    await client.query("BEGIN");
+    for (const s of SESSION_SETTINGS) await client.query(s);
+    await client.query("SET CONSTRAINTS ALL DEFERRED");
+    const journal = await exportTable(client, MIGRATIONS_TABLE);
+    if (journal.sha256 !== entry.get(MIGRATIONS_TABLE)!.sha256) throw new RestoreRefused("The migration journal differs from the backup's: check out the backup's commit.");
+    await client.query("DELETE FROM gtm.app_meta");
+    for (const t of order) {
+      const e = entry.get(t)!;
+      if (e.excluded || e.rows === 0) continue;
+      const json = `[${backup.data[t]!.trimEnd().split("\n").join(",")}]`;
+      const q = quoteTable(t);
+      const res = await client.query(`INSERT INTO ${q} SELECT * FROM json_populate_recordset(NULL::${q}, $1::json)`, [json]);
+      if (res.rowCount !== e.rows) throw new Error(`${t}: inserted ${res.rowCount} of ${e.rows} rows`);
+      loaded.push(t);
+    }
+    const mismatch: string[] = [];
+    for (const t of target) {
+      const e = entry.get(t)!;
+      const now = await exportTable(client, t);
+      if (now.rows !== e.rows || now.sha256 !== e.sha256) mismatch.push(`${t}: ${now.rows} rows${now.sha256 !== e.sha256 ? ", content differs" : ""}`);
+    }
+    if (mismatch.length) throw new Error(`Restored tables differ from the backup, nothing kept: ${mismatch.join("; ")}`);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  return { tables: target.length, rows: m.tables.reduce((n, t) => n + t.rows, 0), loaded };
+}
+
