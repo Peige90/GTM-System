@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Cell } from "@/domain/normalize";
 import { isEmptyChangeSet } from "@/domain/changeset";
 import { ingestAppExport, ingestTables, isAppExport } from "@/domain/engine/index";
+import { AMBIGUOUS_KEY_WHY } from "@/domain/engine/app-export";
 import { acc, pro, snap } from "../../support/engine-fixtures";
 import { exportTables } from "../../support/app-export";
 
@@ -166,5 +167,94 @@ describe("D9 app export import", () => {
     expect(cs.reviews.create).toContainEqual(expect.objectContaining({ entity: "account", a: a2.id, b: "tmp:acc:1" }));
     expect(cs.rowRefs.find((r) => r.row === 4)!.prospectRef).toBe(p1.id);
     expect(cs.prospects.create).toEqual([]);
+  });
+  it("G4: a row without a key matched through Key phụ keeps the record's Website / Company — conflicts, never overwritten; an empty cell is filled", () => {
+    // a1 has the alias acme|vn. The row has no key, another company spelling and another website; Key phụ matches it.
+    const noWebsite = acc({ company: "Beta", country: "Singapore", segment: "Direct client", region: "SEA", outcome: "Open" }, { ...a2, lockedFields: [] });
+    const s1 = snap({ accounts: [a1, noWebsite], prospects: [p1, p2], accountAliases: [{ aliasKey: "acme|vn", accountId: a1.id }] });
+    const t = exportTables(s1);
+    const h = t[0]!.headers;
+    const r = [...t[0]!.body[0]!] as Cell[];
+    r[h.indexOf("Account key")] = null;
+    r[h.indexOf("Key phụ (đã gộp)")] = null;
+    r[h.indexOf("Company")] = "ACME";
+    r[h.indexOf("Website")] = "acme-group.vn";
+    r[h.indexOf("City")] = "Da Nang";
+    (t[0]!.body as Cell[][]).push(r);
+    // Beta (no website) matched by its stored key: a 1:1 write, the empty website is filled.
+    (t[0]!.body as Cell[][])[1]![h.indexOf("Website")] = "beta.sg";
+    const cs = ingestAppExport(t, { snapshot: s1, sourceLabel: "Import: export.xlsx" });
+    expect(cs.accounts.create).toEqual([]);
+    const upd = cs.accounts.update.find((u) => u.id === a1.id)!;
+    expect(upd.set.website).toBeUndefined();
+    expect(upd.set.company).toBeUndefined();
+    expect(upd.set.city).toBe("Da Nang");
+    const fields = cs.events.filter((e) => e.type === "field_conflict" && e.accountRef === a1.id).map((e) => (e.payload as { field: string }).field).sort();
+    expect(fields).toEqual(["Company", "Website"]);
+    expect(cs.accounts.update.find((u) => u.id === a2.id)?.set.website).toBe("beta.sg");
+  });
+
+  it("G4: a fallback match with an empty identity cell fills it (PY fills empty cells)", () => {
+    const bare = acc({ company: "Gamma", country: "Vietnam", segment: "Direct client", region: "SEA" }, { key: "gamma|vn", ownStatus: "Target", status: "Target" });
+    const s1 = snap({ accounts: [bare], prospects: [] });
+    const t = exportTables(s1);
+    const h = t[0]!.headers;
+    (t[0]!.body as Cell[][])[0]![h.indexOf("Account key")] = null;
+    (t[0]!.body as Cell[][])[0]![h.indexOf("Website")] = "gamma.vn";
+    const cs = ingestAppExport(t, { snapshot: s1, sourceLabel: "Import: export.xlsx" });
+    expect(cs.accounts.create).toEqual([]);
+    expect(cs.accounts.update.find((u) => u.id === bare.id)?.set.website).toBe("gamma.vn");
+    expect(cs.events.filter((e) => e.type === "field_conflict")).toEqual([]);
+  });
+
+  it("G4: a prospect matched by email (unknown prospect key) keeps its Full name / LinkedIn as conflicts; other columns map 1:1", () => {
+    const t = exportTables(s0());
+    const ph = t[1]!.headers;
+    const row = (t[1]!.body as Cell[][])[0]!;
+    row[ph.indexOf("Prospect key")] = "lan-old-key";
+    row[ph.indexOf("Full name")] = "Lan Nguyen";
+    row[ph.indexOf("Title")] = "CTO";
+    const cs = run(t);
+    const upd = cs.prospects.update.find((u) => u.id === p1.id)!;
+    expect(upd.set.full_name).toBeUndefined();
+    expect(upd.set.title).toBe("CTO");
+    expect(cs.events).toContainEqual(expect.objectContaining({ type: "field_conflict", prospectRef: p1.id, payload: expect.objectContaining({ field: "Full name", incoming: "Lan Nguyen" }) }));
+  });
+
+  it("G4: an edited key whose name + country names several accounts is not guessed (PY keeps the last): a new account with a review against each", () => {
+    // Two "Acme" accounts in Vietnam with other websites; an old export row (key acme.com) matches neither by key.
+    const x = acc({ company: "Acme", website: "acme.io", country: "Vietnam", segment: "Direct client", region: "SEA", industry: "Banking" }, { key: "acme.io", ownStatus: "Target", status: "Target" });
+    const y = acc({ company: "Acme", website: "acme.vn", country: "Vietnam", segment: "Direct client", region: "SEA", industry: "Retail" }, { key: "acme.vn", ownStatus: "Target", status: "Target" });
+    const old = exportTables(s0());
+    const h = old[0]!.headers;
+    (old[0]!.body as Cell[][])[0]![h.indexOf("Industry")] = "Insurance";
+    (old[0]!.body as Cell[][])[0]![h.indexOf("Key phụ (đã gộp)")] = null;
+    const now = snap({ accounts: [x, y, a2], prospects: [p2] });
+    const cs = ingestAppExport([old[0]!], { snapshot: now, sourceLabel: "Import: old-export.xlsx" });
+    // Neither candidate receives the row's columns.
+    expect(cs.accounts.update.filter((u) => u.id === x.id || u.id === y.id)).toEqual([]);
+    expect(cs.accounts.create.map((a) => [a.fields.company, a.fields.industry])).toEqual([["Acme", "Insurance"]]);
+    const pairs = cs.reviews.create.filter((r) => r.entity === "account");
+    // Each candidate is paired with the new account (PY's similar-account reason when it finds the pair, else AMBIGUOUS_KEY_WHY).
+    expect(pairs.map((r) => [r.a, r.b]).sort()).toEqual([[x.id, "tmp:acc:1"], [y.id, "tmp:acc:1"]].sort());
+    expect(pairs.every((r) => r.reason === AMBIGUOUS_KEY_WHY || r.reason.startsWith("Cùng tên"))).toBe(true);
+  });
+
+  it("G4: an edited key with exactly one name + country candidate still matches it (no review)", () => {
+    const x = acc({ company: "Acme", website: "acme.io", country: "Vietnam", segment: "Direct client", region: "SEA" }, { key: "acme.io", ownStatus: "Target", status: "Target" });
+    const old = exportTables(s0());
+    (old[0]!.body as Cell[][])[0]![old[0]!.headers.indexOf("Key phụ (đã gộp)")] = null;
+    const cs = ingestAppExport([old[0]!], { snapshot: snap({ accounts: [x, a2], prospects: [p2] }), sourceLabel: "Import: old-export.xlsx" });
+    expect(cs.accounts.create).toEqual([]);
+    expect(cs.reviews.create.filter((r) => r.reason === AMBIGUOUS_KEY_WHY)).toEqual([]);
+  });
+  it("G4: with more candidates than PY's three similar-account reviews, every candidate still gets a review (AMBIGUOUS_KEY_WHY)", () => {
+    const cands = ["acme.io", "acme.vn", "acme.asia", "acme.biz"].map((w) => acc({ company: "Acme", website: w, country: "Vietnam", segment: "Direct client", region: "SEA" }, { key: w, ownStatus: "Target", status: "Target" }));
+    const old = exportTables(s0());
+    (old[0]!.body as Cell[][])[0]![old[0]!.headers.indexOf("Key phụ (đã gộp)")] = null;
+    const cs = ingestAppExport([old[0]!], { snapshot: snap({ accounts: [...cands, a2], prospects: [p2] }), sourceLabel: "Import: old-export.xlsx" });
+    const pairs = cs.reviews.create.filter((r) => r.entity === "account");
+    expect(pairs.map((r) => r.a).sort()).toEqual(cands.map((c) => c.id).sort());
+    expect(pairs.filter((r) => r.reason === AMBIGUOUS_KEY_WHY)).toHaveLength(1);
   });
 });

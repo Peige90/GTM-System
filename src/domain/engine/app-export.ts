@@ -16,7 +16,12 @@
 // A key that matches nothing (edited since the export) falls back to PY's own
 // matching (find_or_create / upsert_prospect lookup), never a silent duplicate;
 // only a row that carried a key may also match by name + country without its
-// website, and then its Website / Company / Country become field_conflicts.
+// website. On every such fallback match (domain, Key phụ, name + country; for a
+// prospect: LinkedIn, email, same name) the identity columns only fill an empty
+// cell — a different value becomes a field_conflict, as PY only fills empty
+// cells (G3 review follow-up, G4). An edited key that names several accounts
+// with the same name + country is not guessed (PY keeps the last one): the row
+// becomes a new account with a review against each candidate (G4).
 // Decisions where PLAN is silent (G3, marked in the gate report): an empty cell
 // never clears a stored value; a prospect never moves account (a row placing it
 // elsewhere is reported as `account_mismatch`); the rows do not mark accounts as
@@ -40,6 +45,10 @@ const ACCOUNT_IGNORED = new Set<string>(["Account key", KEY_ALIAS_COL, TAGS_COL,
 const PROSPECT_IGNORED = new Set<string>(["Prospect key", "Account key", "Company", "Segment", "Country", "Industry", "Business line", HISTORY_COL, "Sources", "Data flag", "Status", "Last touch"]);
 /** The columns account_key reads (PY 244). */
 const KEY_COLS = new Set<string>(["Website", "Company", "Country"]);
+/** The columns prospect_key reads (PY 255) and upsert_prospect matches on. */
+const PROSPECT_KEY_COLS = new Set<string>(["Full name", "LinkedIn", "Email"]);
+/** Review reason of an edited-key row whose name + country names several accounts (G4; PY's own reasons are Vietnamese). */
+export const AMBIGUOUS_KEY_WHY = "Cùng tên + country với nhiều công ty (key trong file export đã đổi)";
 const DATE_COLS = new Set<string>([...ACCOUNT_FIELDS, ...PROSPECT_FIELDS].filter((f) => f.kind === "date").map((f) => f.excel));
 
 /** A file is an app export when it has an Accounts and a Prospects sheet whose headers hold every workbook column. */
@@ -109,14 +118,14 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
     }
   }
 
-  /** `conflictOnly`: a differing value is recorded as a field_conflict, never written (identity columns of an edited-key match). */
+  /** `conflictOnly` (identity columns of a fallback match): an empty cell is filled, a differing value is a field_conflict, never written. */
   function setField(rec: WAccount | WProspect, entity: "account" | "prospect", col: string, fid: string | undefined, raw: Cell, conflictOnly = false): void {
     const v = DATE_COLS.has(col) ? (todate(raw) ?? s(raw)) : s(raw);
     if (!v || fid === undefined) return;
     const cur = rec.f[col];
     if (s(cur) === v) return;
     const target = entity === "account" ? { entity: "account" as const, a: rec as WAccount } : { entity: "prospect" as const, p: rec as WProspect };
-    if (conflictOnly || rec.locked.has(fid)) db.addConflict(target, col, cur, v, src);
+    if (rec.locked.has(fid) || (conflictOnly && s(cur) !== "")) db.addConflict(target, col, cur, v, src);
     else rec.f[col] = v;
   }
 
@@ -150,7 +159,8 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
     const key = s(get("Account key"));
     let a = key ? accountByKey.get(key) : undefined;
     let created = false;
-    let editedKey = false;
+    let fallback = false;
+    let ambiguous: number[] = [];
     if (a) db.report.accMatch++;
     else {
       const company = s(get("Company"));
@@ -159,15 +169,20 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
       let [iid] = db.matchAccount(rec);
       // Edited key: the row HAD a key when exported and it matches nothing now, so the record's
       // website (part of the key) may have been changed since — a new website changes the key and
-      // leaves no alias (§3.3). Only then, match by name + country without the row's website, and keep
-      // the row's Website / Company / Country as field_conflict (never overwrite). A row without a key
-      // takes PY's own path: PY's "same name, different domain = different company" guard stands.
+      // leaves no alias (§3.3). Only then, match by name + country without the row's website. A row
+      // without a key takes PY's own path: PY's "same name, different domain = different company"
+      // guard stands. Several candidates with that name + country: no guess (a new account + reviews).
       if (iid === null && key) {
-        [iid] = db.matchAccount({ ...rec, Website: "" });
-        editedKey = iid !== null;
+        const loose = { ...rec, Website: "" };
+        const [found, how] = db.matchAccount(loose);
+        const cands = how === "tên + country" ? db.nameCountryCandidates(loose) : [];
+        if (cands.length > 1) ambiguous = cands;
+        else iid = found;
       }
-      if (iid !== null) db.report.accMatch++;
-      else {
+      if (iid !== null) {
+        db.report.accMatch++;
+        fallback = true;
+      } else {
         iid = db.createAccount(company).id;
         db.report.accNew++;
         created = true;
@@ -175,7 +190,8 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
       a = db.acc(iid);
       if (key) accountByKey.set(key, a);
     }
-    for (const col of ACC_COLS) if (!ACCOUNT_IGNORED.has(col)) setField(a, "account", col, ACCOUNT_FIELD_OF.get(col), get(col), editedKey && KEY_COLS.has(col));
+    // Every fallback match keeps the record's identity: Website / Company / Country only fill empty cells.
+    for (const col of ACC_COLS) if (!ACCOUNT_IGNORED.has(col)) setField(a, "account", col, ACCOUNT_FIELD_OF.get(col), get(col), fallback && KEY_COLS.has(col));
     const st = s(get("Status"));
     // D9: the export writes the rolled-up status; equal to the snapshot's rollup means "not edited".
     const rolled = a.isNew ? null : rolledStatus.get(a.ref);
@@ -188,7 +204,11 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
     }
     tags(a, "account", a.isNew ? undefined : accountTags.get(a.ref), get(TAGS_COL));
     db.indexAcc(a);
-    if (created) for (const [j, why] of db.similarAccountsAll(a.id).slice(0, 3)) db.addReview("Account", j, a.id, why);
+    if (created) {
+      const similar = db.similarAccountsAll(a.id).slice(0, 3);
+      for (const [j, why] of similar) db.addReview("Account", j, a.id, why);
+      for (const j of ambiguous) if (!similar.some(([x]) => x === j)) db.addReview("Account", j, a.id, AMBIGUOUS_KEY_WHY);
+    }
     return { acc: a.id };
   }
 
@@ -209,6 +229,7 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
       if (found !== null) rowAcc = db.acc(found);
     }
     let p = key ? prospectByKey.get(key) : undefined;
+    let fallback = false;
     if (!p) {
       if (!rowAcc) return { skip: "unknown_account" };
       const name = s(get("Full name"));
@@ -216,8 +237,10 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
       const email = s(get("Email")).toLowerCase();
       const found = name || li || email.includes("@") ? db.findProspect(rowAcc.id, name, li, email) : null;
       if (!found) return { skip: "missing_person" };
-      if (found.p) p = found.p;
-      else {
+      if (found.p) {
+        p = found.p;
+        fallback = true;
+      } else {
         p = db.createProspect(rowAcc.id);
         if (found.sameName) db.addReview("Prospect", found.sameName, p, SAME_NAME_WHY);
       }
@@ -225,7 +248,7 @@ export function ingestAppExport(tables: readonly EngineTable[], ctx: AppExportCo
     }
     if (rowAcc && rowAcc.id !== p.acc) return { skip: "account_mismatch" };
     if (!p.newThisRun) db.report.proMatch++;
-    for (const col of PRO_COLS) if (!PROSPECT_IGNORED.has(col)) setField(p, "prospect", col, PROSPECT_FIELD_OF.get(col), get(col));
+    for (const col of PRO_COLS) if (!PROSPECT_IGNORED.has(col)) setField(p, "prospect", col, PROSPECT_FIELD_OF.get(col), get(col), fallback && PROSPECT_KEY_COLS.has(col));
     const st = s(get("Status"));
     if (Object.prototype.hasOwnProperty.call(STATUS_RANK, st) && rank(st) > rank(p.f.Status)) db.raiseStatus({ entity: "prospect", p }, st, src);
     lastTouch(p, "prospect", "last_touch", get("Last touch"));

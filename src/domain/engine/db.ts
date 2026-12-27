@@ -385,6 +385,26 @@ export class MergeDb {
     return [null, null];
   }
 
+  /**
+   * Every account that matchAccount's name + country step could pick for `rec`
+   * (same normalised name, compatible country, no conflicting domain), in index
+   * order. PY keeps the last one; D9 uses the count to refuse a silent guess (G4).
+   */
+  nameCountryCandidates(rec: Fields): number[] {
+    const d = host(rec.Website) || host(rec._email);
+    const nn = nameNorm(rec.Company);
+    const cc = countryCode(rec.Country);
+    const out: number[] = [];
+    for (const iid of nn ? (this.idxName.get(nn) ?? []) : []) {
+      const a = this.acc(iid);
+      const ad = host(a.f.Website);
+      if (d && ad && rootDomain(ad) !== rootDomain(d)) continue;
+      const ac = countryCode(a.f.Country);
+      if (!cc || !ac || ac === cc) out.push(iid);
+    }
+    return out;
+  }
+
   /** PY similar_accounts (531) without the `[:limit]` cut; candidates visited by seq (D5). */
   similarAccountsAll(iid: number): [number, string][] {
     const a = this.acc(iid);
