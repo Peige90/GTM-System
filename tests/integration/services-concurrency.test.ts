@@ -8,6 +8,7 @@ import { afterAll, beforeEach, describe, expect, inject, it } from "vitest";
 import { isDomainError } from "@/domain/errors";
 import { commit, preview, stageUpload } from "@/server/services/ingest";
 import { updateFields } from "@/server/services/records";
+import { changeRole, disable } from "@/server/services/users";
 import { account, one, serviceCtx } from "../support/business-fixture";
 import { emptyBusinessTables } from "../support/read-fixture";
 
@@ -55,5 +56,31 @@ describe("concurrent business writes", () => {
     const rejected = out.find((x) => x.status === "rejected") as PromiseRejectedResult;
     expect(isDomainError(rejected.reason, "STALE")).toBe(true);
     expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.accounts")).toEqual({ n: 3 });
+  });
+});
+
+describe("concurrent user commands (G4 security S4)", () => {
+  it("two admins demoting (or disabling) each other at once: no deadlock, one wins, the other is LAST_ADMIN", async () => {
+    const tag = randomUUID().slice(0, 8);
+    // Only these two are approved admins while the test runs.
+    const others = (await owner.query<{ id: string }>("UPDATE gtm.auth_user SET role = 'viewer' WHERE role = 'admin' AND status = 'approved' RETURNING id")).rows.map((r) => r.id);
+    try {
+      for (const [round, cmd] of (["role", "disable", "role", "disable", "role"] as const).entries()) {
+        const ids = [randomUUID(), randomUUID()];
+        for (const [i, id] of ids.entries()) {
+          await owner.query("INSERT INTO gtm.auth_user (id, name, email, role, status, banned) VALUES ($1, 'Admin', $2, 'admin', 'approved', false)", [id, `s4-${tag}-${round}-${i}@svc.test`]);
+        }
+        const [a, b] = ids.map((id) => serviceCtx(app, "admin", { userId: id }));
+        const run = (by: typeof a, target: string) => (cmd === "role" ? changeRole(by!, target, "viewer") : disable(by!, target));
+        const out = await Promise.allSettled([run(a, ids[1]!), run(b, ids[0]!)]);
+        const errs = out.filter((o) => o.status === "rejected").map((o) => (o as PromiseRejectedResult).reason);
+        expect(out.filter((o) => o.status === "fulfilled"), `round ${round}`).toHaveLength(1);
+        expect(errs.map((e) => isDomainError(e, "LAST_ADMIN")), `round ${round}`).toEqual([true]);
+        expect((await owner.query("SELECT count(*)::int AS n FROM gtm.auth_user WHERE id = ANY($1) AND role = 'admin' AND status = 'approved'", [ids])).rows[0].n).toBe(1);
+        await owner.query("DELETE FROM gtm.auth_user WHERE id = ANY($1)", [ids]);
+      }
+    } finally {
+      await owner.query("UPDATE gtm.auth_user SET role = 'admin' WHERE id = ANY($1)", [others]);
+    }
   });
 });

@@ -62,7 +62,8 @@ export function UserRowActions({ user, isSelf }: { user: { id: string; name: str
     setCopied(false);
     router.refresh();
   };
-  if (user.status === "pending") return null;
+  // Your own account: another admin disables, demotes or resets it (services/users refuses it too, SELF_CHANGE).
+  if (user.status === "pending" || isSelf) return null;
   if (user.status === "disabled") {
     return (
       <div className="flex flex-col items-end gap-1">
@@ -76,11 +77,9 @@ export function UserRowActions({ user, isSelf }: { user: { id: string; name: str
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap justify-end gap-2">
-        {!isSelf && (
-          <Button size="sm" disabled={w.pending} onClick={() => w.run(() => setTempPasswordAction(user.id), (d) => setTemp(d), { refresh: false })} aria-label={`Temporary password for ${user.name}`} data-testid="temp-password">
-            Temp password
-          </Button>
-        )}
+        <Button size="sm" disabled={w.pending} onClick={() => w.run(() => setTempPasswordAction(user.id), (d) => setTemp(d), { refresh: false })} aria-label={`Temporary password for ${user.name}`} data-testid="temp-password">
+          Temp password
+        </Button>
         <Button size="sm" disabled={w.pending} onClick={() => w.run(() => changeRoleAction(user.id, user.role === "admin" ? "viewer" : "admin"))} aria-label={`${user.role === "admin" ? "Make viewer" : "Make admin"}: ${user.name}`}>
           {user.role === "admin" ? "Make viewer" : "Make admin"}
         </Button>

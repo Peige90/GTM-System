@@ -328,6 +328,19 @@ describe("users (AC-21)", () => {
     expect(audit.map((r) => r.action)).toEqual(["approve", "reject", "disable", "enable", "change_role", "set_temp_password"]);
   });
 
+  it("G4 security S3: an admin cannot disable, demote or set a temporary password for themselves; another admin can", async () => {
+    const me = await user("me", { role: "admin" });
+    const other = await user("other", { role: "admin" });
+    const self = serviceCtx(app, "admin", { userId: me });
+    for (const p of [users.disable(self, me), users.changeRole(self, me, "viewer"), users.setTempPassword(self, me, "k".repeat(40))]) {
+      expect(isDomainError(await p.catch((e: unknown) => e), "SELF_CHANGE")).toBe(true);
+    }
+    expect(await one(owner, "SELECT role, status, must_change_password FROM gtm.auth_user WHERE id = $1", [me])).toEqual({ role: "admin", status: "approved", must_change_password: false });
+    // Promoting yourself is a no-op (already admin), and another admin may act on you.
+    await users.changeRole(serviceCtx(app, "admin", { userId: other }), me, "viewer");
+    expect(await one(owner, "SELECT role FROM gtm.auth_user WHERE id = $1", [me])).toEqual({ role: "viewer" });
+  });
+
   it("the last approved admin cannot be disabled or demoted", async () => {
     await owner.query("UPDATE gtm.auth_user SET role = 'viewer' WHERE role = 'admin'");
     const only = await user("a", { role: "admin" });

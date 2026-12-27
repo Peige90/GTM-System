@@ -33,6 +33,8 @@ export const ERROR_CODES = {
   BATCH_STATE: "BATCH_STATE",
   /** Users page: the last approved admin cannot be disabled, demoted or deleted. */
   LAST_ADMIN: "LAST_ADMIN",
+  /** Users page: an admin cannot disable, demote or set a temporary password for themselves (G4 security S3). */
+  SELF_CHANGE: "SELF_CHANGE",
   /** Source workbook / PY file SHA-256 differs from the pinned value (PLAN §1). */
   SOURCE_MISMATCH: "SOURCE_MISMATCH",
   /** Production import before migrate-excel (with its G-PII check) has run there (build plan §3.4, G3). */

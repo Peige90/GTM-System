@@ -23,12 +23,26 @@ async function lockUser(tx: Tx, id: string): Promise<UserRow> {
   return rows[0];
 }
 
-/** Refuses when `target` is the last approved admin and the change would remove that. */
-async function keepLastAdmin(tx: Tx, target: UserRow): Promise<void> {
+/**
+ * Locks every approved admin row, in id order, BEFORE the target row (G4
+ * security S4): every command that can remove an admin takes this lock first,
+ * so two admins demoting each other serialise instead of deadlocking, and the
+ * second one sees the first one's change.
+ */
+async function lockAdmins(tx: Tx): Promise<string[]> {
+  const { rows } = await tx.execute<{ id: string }>(sql`SELECT id FROM gtm.auth_user WHERE role = 'admin' AND status = 'approved' ORDER BY id FOR UPDATE`);
+  return rows.map((r) => r.id);
+}
+
+/** Refuses when `target` is the last approved admin (of the set locked by lockAdmins) and the change would remove that. */
+function keepLastAdmin(admins: readonly string[], target: UserRow): void {
   if (target.role !== "admin" || target.status !== "approved") return;
-  // Lock every approved admin row so two concurrent demotions cannot both pass.
-  const { rows } = await tx.execute<{ id: string }>(sql`SELECT id FROM gtm.auth_user WHERE role = 'admin' AND status = 'approved' FOR UPDATE`);
-  if (rows.length <= 1) throw new DomainError("LAST_ADMIN", "At least one approved admin must remain.");
+  if (admins.filter((id) => id !== target.id).length === 0) throw new DomainError("LAST_ADMIN", "At least one approved admin must remain.");
+}
+
+/** S3: disabling, demoting yourself or giving yourself a temporary password is refused (another admin must do it). */
+function notSelf(ctx: ServiceCtx, userId: string): void {
+  if (Id.parse(userId) === ctx.actor.userId) throw new DomainError("SELF_CHANGE", "Ask another admin to do this for your own account.");
 }
 
 async function audit(tx: Tx, ctx: ServiceCtx, action: string, target: UserRow, detail: Record<string, string | number | boolean> = {}): Promise<void> {
@@ -83,9 +97,11 @@ export function rejectMany(ctx: ServiceCtx, userIds: readonly string[]): Promise
 /** Disable: banned, every session revoked at once. Never the last approved admin (yourself included). */
 export function disable(ctx: ServiceCtx, userId: string): Promise<void> {
   return run(ctx, async (tx) => {
+    notSelf(ctx, userId);
+    const admins = await lockAdmins(tx);
     const u = await lockUser(tx, userId);
     if (u.status === "disabled") return;
-    await keepLastAdmin(tx, u);
+    keepLastAdmin(admins, u);
     await tx.execute(sql`UPDATE gtm.auth_user SET status = 'disabled', banned = true, ban_reason = 'disabled', updated_at = now() WHERE id = ${u.id}`);
     await revokeSessions(tx, u.id);
     await audit(tx, ctx, "disable", u, { from: u.status });
@@ -106,9 +122,11 @@ export function enable(ctx: ServiceCtx, userId: string): Promise<void> {
 export function changeRole(ctx: ServiceCtx, userId: string, roleInput: unknown): Promise<void> {
   const role = z.enum(USER_ROLES).parse(roleInput);
   return run(ctx, async (tx) => {
+    if (role !== "admin") notSelf(ctx, userId);
+    const admins = await lockAdmins(tx);
     const u = await lockUser(tx, userId);
     if (u.role === role) return;
-    if (role !== "admin") await keepLastAdmin(tx, u);
+    if (role !== "admin") keepLastAdmin(admins, u);
     await tx.execute(sql`UPDATE gtm.auth_user SET role = ${role}, updated_at = now() WHERE id = ${u.id}`);
     await revokeSessions(tx, u.id);
     await audit(tx, ctx, "change_role", u, { from: u.role, to: role });
@@ -124,6 +142,7 @@ export function changeRole(ctx: ServiceCtx, userId: string, roleInput: unknown):
 export function setTempPassword(ctx: ServiceCtx, userId: string, hashKey: string | undefined = process.env.BETTER_AUTH_SECRET): Promise<{ password: string; expiresAt: Date }> {
   if (!hashKey || hashKey.length < 32) throw new Error("BETTER_AUTH_SECRET must be set (at least 32 characters).");
   return run(ctx, async (tx) => {
+    notSelf(ctx, userId);
     const u = await lockUser(tx, userId);
     if (u.status !== "approved") throw new DomainError("VALIDATION", "Only an approved user can get a temporary password.");
     const password = randomBytes(15).toString("base64url");
