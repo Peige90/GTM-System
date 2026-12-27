@@ -19,6 +19,7 @@ import { assertPiiGate } from "./lib/pii-gate";
 import { generateDataset } from "./lib/synthetic/dataset";
 import { readWorkbookGrids, rowsDigest, syntheticWorkbookBuffer } from "./lib/synthetic/workbook";
 import { openTarget } from "./lib/target-db";
+import { resolveTimezone } from "../src/domain/time";
 
 const has = (argv: string[], f: string) => argv.includes(f);
 const value = (argv: string[], f: string) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
@@ -70,7 +71,7 @@ async function main(argv: string[]): Promise<number> {
     const client = await target.pool.connect();
     try {
       if (reset && env !== "local" && env !== "test") throw Object.assign(new Error("--reset only runs on local or test databases."), { code: "ENVIRONMENT_REFUSED" });
-      const r = await migrateWorkbook(client, wb, { expected, dryRun, reset, at: new Date(), markerNote: target.kind === "production" ? "migrate-excel (production, G-PII recorded)" : "migrate-excel" });
+      const r = await migrateWorkbook(client, wb, { expected, dryRun, reset, at: new Date(), tz: resolveTimezone(process.env.APP_TIMEZONE), markerNote: target.kind === "production" ? "migrate-excel (production, G-PII recorded)" : "migrate-excel" });
       printCounts(d, "loaded", r.counts, { count, label });
       printCounts(d, "normalization", r.normalization, { count, label });
       printCounts(d, "check_failed", Object.fromEntries(Object.entries(r.checks).filter(([, v]) => v)), { count, label });

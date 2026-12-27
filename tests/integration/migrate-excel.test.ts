@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, inject, it } from "vitest";
 import { generateDataset } from "../../scripts/lib/synthetic/dataset";
 import { syntheticWorkbookBuffer } from "../../scripts/lib/synthetic/workbook";
 import { blockingCount, migrateWorkbook, preflight, readWorkbook } from "../../scripts/lib/migrate-excel-core";
@@ -23,7 +23,9 @@ const workbook = async () => readWorkbook(await syntheticWorkbookBuffer(generate
 const cli = (args: string[]) =>
   spawnSync(path.join(ROOT, "node_modules/.bin/tsx"), ["scripts/migrate-excel.ts", ...args], { cwd: ROOT, env: { ...process.env, GTM_LOCAL_DATABASE_URL: inject("ownerUrl") }, encoding: "utf8" });
 
-beforeAll(async () => {
+// Every test starts from empty business tables and loads what it needs: the tests pass in any order
+// (`--sequence.shuffle`; a dry run used to see the rows an earlier test had loaded).
+beforeEach(async () => {
   await emptyBusinessTables(owner);
 });
 afterAll(async () => {
@@ -83,6 +85,8 @@ describe("migrate-excel on the synthetic workbook", () => {
   }, 180_000);
 
   it("check-invariants fails on a broken rollup; --reset needs --confirm; production refuses --reset", async () => {
+    const load = cli(["--synthetic"]);
+    expect(load.status, load.stdout + load.stderr).toBe(0);
     await owner.query("UPDATE gtm.accounts SET status = 'Qualified Lead' WHERE id = (SELECT id FROM gtm.accounts WHERE status = 'Target' LIMIT 1)");
     const ci = spawnSync(path.join(ROOT, "node_modules/.bin/tsx"), ["scripts/check-invariants.ts"], { cwd: ROOT, env: { ...process.env, GTM_LOCAL_DATABASE_URL: inject("ownerUrl") }, encoding: "utf8" });
     expect(ci.status).toBe(3);
