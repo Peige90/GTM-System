@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAccess } from "@/server/auth/apply-access";
-import { SESSION_EXPIRES_IN_S } from "@/server/auth/policy";
+import { MAX_SESSION_AGE_MS, SESSION_EXPIRES_IN_S } from "@/server/auth/policy";
 import { createAdmin } from "../../scripts/lib/create-admin-core";
 import {
   BASE_URL,
@@ -294,6 +294,21 @@ describe("Google sign-in: linking", () => {
     expect(await userRow(h, scriptAdmin)).toMatchObject({ email_verified: true });
     expect(await userRow(h, promoted.email)).toMatchObject({ email_verified: false });
     expect(await userRow(h, viewer.email)).toMatchObject({ email_verified: false });
+  });
+});
+
+describe("absolute session lifetime", () => {
+  it("the guard refuses and deletes a session older than 90 days, leaving the user's other sessions", async () => {
+    const { email, password } = await registeredApprovedUser(h, "abs-age");
+    const old = await signIn(h, email, password);
+    const fresh = await signIn(h, email, password);
+    const token = decodeURIComponent(old.cookie!.split("=")[1]!).split(".")[0];
+    await h.ownerPool.query("UPDATE gtm.auth_session SET created_at = now() - $2::interval WHERE token = $1", [token, `${MAX_SESSION_AGE_MS / 1000 + 60} seconds`]);
+    const res = await call(h.auth, "GET", "/get-session", { cookie: old.cookie });
+    const session = res.body?.session as { id: string; createdAt: string };
+    expect(await applyAccess(h.appDb, res.body?.user as never, {}, new Date(), session)).toEqual({ kind: "session_too_old" });
+    expect(await sessionUser(old.cookie)).toBeNull();
+    expect(await sessionUser(fresh.cookie)).not.toBeNull();
   });
 });
 

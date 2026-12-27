@@ -60,7 +60,7 @@ async function enforce(opts: AccessOptions, mode: Mode): Promise<Actor> {
   // With partialPrefetching, headers() can resolve while a link is being
   // prefetched; the access check reads the clock, so it waits for the request.
   await io();
-  const decision = await applyAccess(getDb(), user, opts);
+  const decision = await applyAccess(getDb(), user, opts, new Date(), session?.session ?? null);
   if (decision.kind === "ok") return makeActor(user as SessionUser, session!.session.id, decision.role);
   if (mode === "action") throw new AuthError(decisionStatus(decision));
   if (decision.kind === "must_change_password") redirect("/account/password");

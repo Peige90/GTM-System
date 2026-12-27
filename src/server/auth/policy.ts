@@ -15,6 +15,8 @@ export const SESSION_EXPIRES_IN_S = 30 * 24 * 60 * 60;
 export const SESSION_UPDATE_AGE_S = 24 * 60 * 60;
 /** Session row lifetime when "Remember me" is unticked (Better Auth uses the same 1 day for email sign-in). */
 export const DONT_REMEMBER_SESSION_S = 24 * 60 * 60;
+/** Absolute session lifetime: the guard refuses a session created longer ago than this, however often it was extended. */
+export const MAX_SESSION_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
 export const SIGN_IN_RATE = { window: 60, max: 5 } as const;
 export const SIGN_UP_RATE = { window: 600, max: 3 } as const;
