@@ -5,8 +5,8 @@
 //   --dry-run                  everything in one transaction, rolled back; prints counts
 //   --target <local|production>  production: needs the G-PII decision and a fresh, signed
 //                              check:db --pre-pii PASS for that database (scripts/lib/pii-gate.ts),
-//                              then takes a production backup (tools/backup) before loading;
-//                              no pg_dump or a failed backup ⇒ refused, nothing loaded (G6)
+//                              then takes a production backup (pnpm backup:now) before loading;
+//                              no backup key or a failed backup ⇒ refused, nothing loaded (G6)
 //   --reset --confirm          empties the business tables first; local/test databases only,
 //                              never with --target production
 // Output: counts and code labels only (scripts/lib/diagnostics.ts); evidence in ~/GTM-evidence.

@@ -58,6 +58,8 @@ describe("vercel-env.ts (S-7)", () => {
     appPassword: "MARKappx7Kp2Lm9Rt4Vb8Nc1Zq5Wd3",
     authSecret: "MARKauth9fJ2kL7pQ4rT8vX1zB6nM3cH5gD0",
     cronSecret: "MARKcron4hG7jK2mN9pR5tV8xZ1bC6dF3",
+    backupPassword: "MARKbackupQ3wE5rT7yU9iO1pA2sD4",
+    backupPublicKey: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAfake",
   };
 
   function fakeSpawn(code = 0, stderr = "") {
@@ -94,7 +96,13 @@ describe("vercel-env.ts (S-7)", () => {
       ["BETTER_AUTH_URL", "config"],
       ["APP_TIMEZONE", "config"],
       ["ENABLE_EXPERIMENTAL_COREPACK", "config"],
+      ["GTM_BACKUP_DATABASE_URL", "secret"],
+      ["GTM_BACKUP_PUBLIC_KEY", "config"],
     ]);
+    // The backup URL: read-only role, DIRECT host even when the app uses the pooler; pool-config accepts it.
+    const bk = new URL(vars.find((v) => v.name === "GTM_BACKUP_DATABASE_URL")!.value);
+    expect([bk.username, decodeURIComponent(bk.password), bk.hostname, bk.pathname, bk.searchParams.get("channel_binding")]).toEqual(["gtm_backup", secrets.backupPassword, env.directHost, "/neondb", "require"]);
+    expect(buildPoolConfig(bk.toString(), { vercelEnv: "production" }).enableChannelBinding).toBe(true);
     const url = new URL(vars[0]!.value);
     expect([url.username, decodeURIComponent(url.password), url.hostname, url.pathname]).toEqual([
       "gtm_app",
@@ -114,7 +122,7 @@ describe("vercel-env.ts (S-7)", () => {
   it("puts the value on stdin with no newline and never in argv", async () => {
     const { spawnFn, calls } = fakeSpawn();
     for (const v of buildProductionVars(env, secrets, { direct: false })) await addProductionVar(v, spawnFn);
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(8);
     for (const c of calls) {
       expect(c.cmd).toBe("pnpm");
       expect(c.args.slice(0, VERCEL_BASE.length + 2)).toEqual([...VERCEL_BASE, "env", "add"]);
@@ -122,7 +130,7 @@ describe("vercel-env.ts (S-7)", () => {
       void VERCEL_CLI_VERSION;
       const rest = c.args.slice(VERCEL_BASE.length + 3); // after: base, env, add, NAME
       expect(rest).toEqual(["--environment", "production", "--type", rest[3], "--force", "--yes"]);
-      expect(c.args.join(" ")).not.toMatch(/MARK/);
+      expect(c.args.join(" ")).not.toMatch(/MARK|MIIB/);
       expect(c.stdin.endsWith("\n")).toBe(false);
     }
     expect(calls[1]!.stdin).toBe(secrets.authSecret);

@@ -5,6 +5,7 @@ import type { KeychainServices } from "../lib/keychain";
 import type { Ask } from "../lib/prompt";
 import type { SecretStore } from "./keychain-write";
 import { generatePassword } from "./password";
+import { generateBackupKeyPair, keyIdOfPublicKey, publicKeyFromPrivate } from "../../src/server/backup/envelope";
 
 export type KeychainSetupDeps = {
   store: SecretStore;
@@ -31,6 +32,71 @@ function generatedItems(s: KeychainServices) {
   ];
 }
 
+/**
+ * Backup key pair (user decision 27/12): the private key (asks on every read) never leaves this Mac; the public
+ * key (silent, not secret) goes to Vercel as GTM_BACKUP_PUBLIC_KEY. Never overwritten: a new key would make the
+ * existing backups unreadable. A missing public half is rebuilt from the private key.
+ */
+export async function setupBackupKey(deps: Pick<KeychainSetupDeps, "store" | "services" | "log">, result: KeychainSetupResult = { created: [], existing: [] }): Promise<KeychainSetupResult & { keyId: string }> {
+  const { store, services, log } = deps;
+  let keyId: string;
+  if (await store.has(services.backupPrivateKey)) {
+    result.existing.push(services.backupPrivateKey);
+    if (await store.has(services.backupPublicKey)) {
+      result.existing.push(services.backupPublicKey);
+      // The public half is readable without a dialog; the private key is not read at all.
+      keyId = keyIdOfPublicKey(await store.get(services.backupPublicKey));
+    } else {
+      const pub = publicKeyFromPrivate(await store.get(services.backupPrivateKey));
+      await store.add(services.backupPublicKey, pub.publicKey);
+      result.created.push(services.backupPublicKey);
+      keyId = pub.keyId;
+    }
+    log(`${services.backupPrivateKey}: already present, left unchanged (key id ${keyId})`);
+    return { ...result, keyId };
+  }
+  const pair = generateBackupKeyPair();
+  await store.add(services.backupPrivateKey, pair.privateKey, { askOnRead: true });
+  if (await store.has(services.backupPublicKey)) await store.remove(services.backupPublicKey);
+  await store.add(services.backupPublicKey, pair.publicKey);
+  result.created.push(services.backupPrivateKey, services.backupPublicKey);
+  log(
+    [
+      `${services.backupPrivateKey}: created (RSA 4096, key id ${pair.keyId}). Backups can only be decrypted with it.`,
+      "  Keep an OFFLINE copy now (SETUP.md): Keychain Access > gtm-backup-private-key > Show password > paste into your password manager.",
+      "  Without this key no backup can be read; nobody (Vercel included) can recover it.",
+    ].join("\n"),
+  );
+  return { ...result, keyId: pair.keyId };
+}
+
+/** Vercel Blob token pattern (vercel_blob_rw_…). */
+export const BLOB_TOKEN_RE = /^vercel_blob_rw_[A-Za-z0-9_]{16,200}$/;
+
+/** BLOB_READ_WRITE_TOKEN of the backup store, from the clipboard (for pnpm backup:pull). Never overwritten. */
+export async function setupBlobToken(deps: KeychainSetupDeps): Promise<KeychainSetupResult> {
+  const { store, services, log } = deps;
+  const result: KeychainSetupResult = { created: [], existing: [] };
+  if (await store.has(services.blobToken)) {
+    result.existing.push(services.blobToken);
+    log(`${services.blobToken}: already present, left unchanged`);
+    return result;
+  }
+  log("Vercel > Storage > the private backup store > Settings (or .env.local tab) > BLOB_READ_WRITE_TOKEN: copy ONLY the token (vercel_blob_rw_...).");
+  await deps.ask("Copy the token, then press Enter here (Ctrl-C to stop): ");
+  let value: string;
+  try {
+    value = (await deps.readClipboard()).replace(/[\r\n]+$/, "").trim();
+  } finally {
+    await deps.clearClipboard();
+  }
+  if (!BLOB_TOKEN_RE.test(value)) throw new Error("The clipboard does not look like a Vercel Blob read-write token (vercel_blob_rw_...). Nothing stored; the clipboard was cleared.");
+  await store.add(services.blobToken, value, { askOnRead: true });
+  result.created.push(services.blobToken);
+  log(`${services.blobToken}: stored from the clipboard; clipboard cleared`);
+  return result;
+}
+
 export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSetupResult> {
   const { store, services, log } = deps;
   const result: KeychainSetupResult = { created: [], existing: [] };
@@ -45,6 +111,7 @@ export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSe
     result.created.push(item.service);
     log(`${item.service}: created (random ${item.length} characters)`);
   }
+  await setupBackupKey(deps, result);
 
   if (await store.has(services.admin)) {
     result.existing.push(services.admin);

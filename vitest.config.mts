@@ -33,21 +33,6 @@ export default defineConfig({
         },
       },
       {
-        // P-11 restore drill (scripts/lib/restore-drill.ts): real pg_dump / pg_restore against the
-        // test Postgres. `pnpm test:drill`; fails with the install step when the tools are missing
-        // (SETUP U6). CI runs it with the PGDG postgresql-client-17.
-        resolve: { alias },
-        test: {
-          name: "drill",
-          include: ["tests/drill/**/*.test.ts"],
-          environment: "node",
-          globalSetup: ["tests/integration/global-setup.ts"],
-          testTimeout: 300_000,
-          hookTimeout: 120_000,
-          fileParallelism: false,
-        },
-      },
-      {
         // macOS only (Keychain via /usr/bin/security, throwaway keychain files):
         // `pnpm test:macos` on the dev Mac; not run in CI (Linux).
         resolve: { alias },

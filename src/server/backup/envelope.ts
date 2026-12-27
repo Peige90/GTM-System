@@ -40,6 +40,11 @@ export function keyIdOf(publicKey: KeyObject): string {
   return createHash("sha256").update(publicKey.export({ format: "der", type: "spki" })).digest("hex").slice(0, 16);
 }
 
+/** Key id of a base64 SPKI public key. */
+export function keyIdOfPublicKey(publicKeyB64: string): string {
+  return keyIdOf(publicKeyOf(publicKeyB64));
+}
+
 /** A new RSA-4096 key pair, both halves as single-line base64 DER (Keychain values cannot hold newlines). */
 export function generateBackupKeyPair(): { privateKey: string; publicKey: string; keyId: string } {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 4096, publicExponent: 0x10001 });

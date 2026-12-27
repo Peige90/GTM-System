@@ -28,6 +28,38 @@ export async function readFingerprint(ownerUrl: string, opts: { ignoreRoles?: re
   }
 }
 
+/**
+ * A new, empty embedded cluster (temp dir) with roles gtm_app and gtm_backup created by SQL with LOGIN only, as in
+ * production; no migration applied. `stop()` removes it. Used by `pnpm restore --scratch` (restore test, AC-19).
+ */
+export async function scratchCluster(): Promise<{ ownerUrl: string; stop: () => Promise<void> }> {
+  const dir = await mkdtemp(path.join(tmpdir(), "gtm-scratch-"));
+  const port = await freePort();
+  const pw = randomBytes(18).toString("hex");
+  const pg = new EmbeddedPostgres({ databaseDir: path.join(dir, "data"), port, user: "gtm_owner", password: pw, authMethod: "scram-sha-256", persistent: false, initdbFlags: ["--encoding=UTF8"], onLog: () => {}, onError: () => {} });
+  const stop = async () => {
+    await pg.stop().catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  };
+  try {
+    await pg.initialise();
+    await pg.start();
+    await pg.createDatabase("gtm_restore");
+    const ownerUrl = `postgres://gtm_owner:${pw}@127.0.0.1:${port}/gtm_restore`;
+    const pool = new Pool({ connectionString: ownerUrl, max: 1 });
+    try {
+      for (const r of ["gtm_app", "gtm_backup"]) await pool.query(`CREATE ROLE ${r} LOGIN PASSWORD '${randomBytes(18).toString("hex")}'`);
+      await pool.query("REVOKE CREATE ON SCHEMA public FROM PUBLIC");
+    } finally {
+      await pool.end();
+    }
+    return { ownerUrl, stop };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+}
+
 /** A freshly migrated database in a new embedded cluster: its fingerprint is what a clean database looks like. */
 export async function cleanBaseline(): Promise<Fingerprint> {
   const dir = await mkdtemp(path.join(tmpdir(), "gtm-baseline-"));

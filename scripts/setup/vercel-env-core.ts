@@ -37,11 +37,21 @@ export const PRODUCTION_VAR_NAMES = [
   "BETTER_AUTH_URL",
   "APP_TIMEZONE",
   "ENABLE_EXPERIMENTAL_COREPACK",
+  // Daily backup (user decision 27/12): read-only role on the direct host, and the public key only.
+  "GTM_BACKUP_DATABASE_URL",
+  "GTM_BACKUP_PUBLIC_KEY",
 ] as const;
+
+/** gtm_backup on the direct host, channel binding required (the app's pool-config adds TLS verify). */
+export function backupUrl(env: ProdEnv, password: string): string {
+  const u = new URL(pgUrl("gtm_backup", password, env.directHost, env.database));
+  u.searchParams.set("channel_binding", "require");
+  return u.toString();
+}
 
 export function buildProductionVars(
   env: ProdEnv,
-  secrets: { appPassword: string; authSecret: string; cronSecret: string },
+  secrets: { appPassword: string; authSecret: string; cronSecret: string; backupPassword: string; backupPublicKey: string },
   opts: { direct: boolean },
 ): EnvVar[] {
   const host = opts.direct ? env.directHost : env.poolerHost;
@@ -57,6 +67,9 @@ export function buildProductionVars(
     { name: "APP_TIMEZONE", value: "Asia/Ho_Chi_Minh", type: "config" },
     // package.json pins pnpm@12 via "packageManager"; corepack makes Vercel use it.
     { name: "ENABLE_EXPERIMENTAL_COREPACK", value: "1", type: "config" },
+    // The backup reads one snapshot in a long transaction: always the DIRECT host, never the pooler.
+    { name: "GTM_BACKUP_DATABASE_URL", value: backupUrl(env, secrets.backupPassword), type: "secret" },
+    { name: "GTM_BACKUP_PUBLIC_KEY", value: secrets.backupPublicKey, type: "config" },
   ];
 }
 

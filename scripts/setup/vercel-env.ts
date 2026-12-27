@@ -28,6 +28,8 @@ async function main() {
       appPassword: keychainPassword(KEYCHAIN.app),
       authSecret: keychainPassword(KEYCHAIN.authSecret),
       cronSecret: keychainPassword(KEYCHAIN.cronSecret),
+      backupPassword: keychainPassword(KEYCHAIN.backup),
+      backupPublicKey: keychainPassword(KEYCHAIN.backupPublicKey),
     },
     { direct },
   );

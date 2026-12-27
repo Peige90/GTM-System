@@ -75,7 +75,7 @@ const isExcluded = (qualified: string) => (EXCLUDED_DATA as readonly string[]).i
  * Reads the whole gtm schema in one snapshot. Returns null when the schema does not
  * exist yet (before the first migration). `host` goes into the manifest (no credentials).
  */
-export async function backupDatabase(client: PoolClient, opts: { now?: Date; host?: string | null } = {}): Promise<Backup | null> {
+export async function backupDatabase(client: Q, opts: { now?: Date; host?: string | null } = {}): Promise<Backup | null> {
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
     for (const s of SESSION_SETTINGS) await client.query(s);

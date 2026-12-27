@@ -13,7 +13,6 @@ import {
   checkKeychainAcl,
   checkKeychainItems,
   checkNode,
-  checkPgDump,
   checkProdEnv,
   checkVercelCli,
   checkEnvFiles,
@@ -23,12 +22,10 @@ import {
   parseVercelEnvList,
 } from "./checks";
 import { PRODUCTION_VAR_NAMES, VERCEL_BASE, VERCEL_CLI_VERSION } from "./vercel-env-core";
-import { pgToolCandidates } from "../../tools/backup/lib";
 
 export type DoctorProbes = {
   nodeVersion: string;
   fileVault: () => string | null;
-  pgDumpVersion: () => string | null;
   prodEnv: () => ProdEnv;
   keychainHas: (service: string) => boolean;
   /** `security dump-keychain -a` output (attributes/ACLs, no secrets); null when unavailable. */
@@ -46,20 +43,18 @@ export type DoctorProbes = {
 export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row[] {
   const rows: Row[] = [checkNode(probes.nodeVersion), checkFileVault(probes.fileVault())];
 
-  let env: ProdEnv | null = null;
   try {
-    env = probes.prodEnv();
+    probes.prodEnv();
     rows.push(checkProdEnv(null));
   } catch (err) {
     rows.push(checkProdEnv(err instanceof Error ? err.message : "prod.env invalid"));
   }
-  rows.push(checkPgDump(probes.pgDumpVersion(), env?.pgMajor ?? null));
 
-  const all = [services.admin, services.app, services.backup, services.authSecret, services.cronSecret, services.prePiiKey];
+  const all = [services.admin, services.app, services.backup, services.authSecret, services.cronSecret, services.prePiiKey, services.backupPrivateKey, services.backupPublicKey, services.blobToken];
   const present = Object.fromEntries(all.map((s) => [s, probes.keychainHas(s)]));
   const leftovers = [services.app, services.backup].map((s) => `${s}.next`).filter((s) => probes.keychainHas(s));
   rows.push(...checkKeychainItems(present, leftovers));
-  rows.push(checkKeychainAcl(probes.keychainDump(), [services.admin, services.authSecret, services.prePiiKey], [services.app, services.backup, services.cronSecret]));
+  rows.push(checkKeychainAcl(probes.keychainDump(), [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.blobToken], [services.app, services.backup, services.cronSecret, services.backupPublicKey]));
 
   let decisions: Decisions = {};
   try {
@@ -111,14 +106,6 @@ export function realProbes(opts: { repoDir: string; keychain?: string; prodEnvFi
   return {
     nodeVersion: process.version,
     fileVault: () => out("/usr/bin/fdesetup", ["status"]),
-    // Same lookup as the backup tools (Homebrew libpq / postgresql@17, Postgres.app).
-    pgDumpVersion: () => {
-      for (const bin of pgToolCandidates("pg_dump")) {
-        const v = out(bin, ["--version"]);
-        if (v !== null) return v;
-      }
-      return null;
-    },
     prodEnv: () => loadProdEnv(opts.prodEnvFile),
     decisions: () => readDecisions(opts.decisionsFile),
     keychainHas: (service) => keychainHas(service, { keychain: opts.keychain }),

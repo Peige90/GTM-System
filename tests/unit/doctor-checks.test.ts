@@ -6,7 +6,6 @@ import {
   findEnvFiles,
   checkKeychainAcl,
   checkNode,
-  checkPgDump,
   checkProdEnv,
   checkVercelCli,
   checkVercelEnv,
@@ -33,13 +32,6 @@ describe("doctor checks", () => {
     expect(checkFileVault(null).status).toBe("FAIL");
   });
 
-  it("pg_dump major against GTM_PROD_PG_MAJOR", () => {
-    expect(checkPgDump("pg_dump (PostgreSQL) 17.6\n", 17).status).toBe("PASS");
-    expect(checkPgDump("pg_dump (PostgreSQL) 18.1 (Homebrew)\n", 17).status).toBe("PASS");
-    expect(checkPgDump("pg_dump (PostgreSQL) 16.9\n", 17).status).toBe("FAIL");
-    expect(checkPgDump(null, 17).status).toBe("TODO");
-    expect(checkPgDump("pg_dump (PostgreSQL) 17.6\n", null).status).toBe("TODO");
-  });
 
   it("Vercel CLI must be the pinned version and the project linked", () => {
     expect(checkVercelCli(`${VERCEL_CLI_VERSION}\n`, VERCEL_CLI_VERSION).status).toBe("PASS");
@@ -200,7 +192,6 @@ describe("runDoctor over fake probes", () => {
   const base: DoctorProbes = {
     nodeVersion: "v22.23.4",
     fileVault: () => "FileVault is On.",
-    pgDumpVersion: () => "pg_dump (PostgreSQL) 17.6",
     prodEnv: () => ({ file: "/x", poolerHost: "a-pooler.b.c", directHost: "a.b.c", database: "neondb", ownerRole: "neondb_owner", url: "https://g.example.com", pgMajor: 17 }),
     keychainHas: () => true,
     keychainDump: () => null,
@@ -221,7 +212,6 @@ describe("runDoctor over fake probes", () => {
     const rows = runDoctor(
       {
         ...base,
-        pgDumpVersion: () => null,
         prodEnv: () => {
           throw new Error("/Users/x/.config/gtm/prod.env not found.");
         },

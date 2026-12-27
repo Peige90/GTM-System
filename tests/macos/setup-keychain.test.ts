@@ -42,15 +42,17 @@ describe("setup:keychain", () => {
     const owner = `npg_MARKowner${randomBytes(10).toString("hex")}`;
     const { d, log, calls } = deps(services, `${owner}\n`);
     const r = await setupKeychain(d);
-    expect(r.created.sort()).toEqual(Object.values(services).sort());
+    // Everything but the Blob token (that comes later, pnpm setup:keychain --blob-token).
+    const firstRun = Object.values(services).filter((s) => s !== services.blobToken).sort();
+    expect(r.created.sort()).toEqual(firstRun);
     expect(calls).toEqual({ read: 1, clear: 1 });
     // Silent items are readable without a dialog and meet the policy.
     expect(meetsPolicy(keychainPassword(services.app, { keychain: kc.file }))).toBe(true);
     expect(meetsPolicy(keychainPassword(services.backup, { keychain: kc.file }))).toBe(true);
     expect(meetsPolicy(keychainPassword(services.cronSecret, { keychain: kc.file }), 48)).toBe(true);
     // admin and auth-secret ask on every read: check the ACL, do not read them (that opens a dialog).
-    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.admin, services.authSecret, services.prePiiKey, services.app]);
-    expect(acl).toEqual({ [services.admin]: [], [services.authSecret]: [], [services.prePiiKey]: [], [services.app]: ["/usr/bin/security"] });
+    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.backupPublicKey, services.app]);
+    expect(acl).toEqual({ [services.admin]: [], [services.authSecret]: [], [services.prePiiKey]: [], [services.backupPrivateKey]: [], [services.backupPublicKey]: ["/usr/bin/security"], [services.app]: ["/usr/bin/security"] });
     expect(log.join("\n")).not.toContain(owner);
 
     // Re-run: nothing overwritten, clipboard untouched.
@@ -58,7 +60,7 @@ describe("setup:keychain", () => {
     const again = deps(services, "SHOULD-NOT-BE-READ");
     const r2 = await setupKeychain(again.d);
     expect(r2.created).toEqual([]);
-    expect(r2.existing.sort()).toEqual(Object.values(services).sort());
+    expect(r2.existing.sort()).toEqual(firstRun);
     expect(again.calls).toEqual({ read: 0, clear: 0 });
     expect(keychainPassword(services.app, { keychain: kc.file })).toBe(appBefore);
   });
@@ -91,5 +93,31 @@ describe("setup:keychain", () => {
     expect(err.message).not.toContain(clip);
     expect(calls).toEqual({ read: 1, clear: 1 });
     expect(await d.store.has(services.admin)).toBe(false);
+  });
+
+  it("backup key: a new RSA pair (private asks on read, public silent), never overwritten; --blob-token checks the clipboard", async () => {
+    const { setupBackupKey, setupBlobToken } = await import("../../scripts/setup/keychain-core");
+    const { keyIdOfPublicKey } = await import("../../src/server/backup/envelope");
+    const services = keychainServices(`gtm-test-${randomBytes(3).toString("hex")}-`);
+    const { d, log } = deps(services, "not a token");
+    const first = await setupBackupKey(d);
+    expect(first.created).toEqual([services.backupPrivateKey, services.backupPublicKey]);
+    const pub = keychainPassword(services.backupPublicKey, { keychain: kc.file });
+    expect(keyIdOfPublicKey(pub)).toBe(first.keyId);
+    expect(log.join("\n")).toMatch(/OFFLINE copy/);
+    expect(log.join("\n")).not.toContain(pub);
+    const again = await setupBackupKey(d);
+    expect(again).toMatchObject({ created: [], keyId: first.keyId });
+    expect(keychainPassword(services.backupPublicKey, { keychain: kc.file })).toBe(pub);
+    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.backupPrivateKey]);
+    expect(acl[services.backupPrivateKey]).toEqual([]);
+    // Blob token: anything but vercel_blob_rw_… is refused and the clipboard cleared.
+    await expect(setupBlobToken(d)).rejects.toThrow(/clipboard was cleared/);
+    expect(await d.store.has(services.blobToken)).toBe(false);
+    const token = `vercel_blob_rw_${randomBytes(12).toString("hex")}_${randomBytes(16).toString("hex")}`;
+    const ok = deps(services, `${token}\n`);
+    expect((await setupBlobToken(ok.d)).created).toEqual([services.blobToken]);
+    expect(ok.calls).toEqual({ read: 1, clear: 1 });
+    expect(ok.log.join("\n")).not.toContain(token);
   });
 });

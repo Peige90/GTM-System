@@ -29,18 +29,6 @@ export function checkFileVault(output: string | null): Row {
     : row("FileVault on (U2)", "FAIL", output.trim().split("\n")[0], "Turn FileVault on: System Settings > Privacy & Security > FileVault.");
 }
 
-/** `pg_dump --version` output (null: not installed); requiredMajor from prod.env (null: prod.env not ready). */
-export function checkPgDump(output: string | null, requiredMajor: number | null): Row {
-  const name = "pg_dump (libpq) major >= GTM_PROD_PG_MAJOR (U6)";
-  if (output === null) return row(name, "TODO", "pg_dump not found", "brew install libpq postgresql@17, or install Postgres.app (postgresapp.com, drag to Applications, open once) — SETUP U6");
-  const major = Number(/(\d+)(?:\.\d+)?/.exec(output)?.[1]);
-  if (!Number.isFinite(major)) return row(name, "FAIL", "cannot read the pg_dump version");
-  if (requiredMajor === null) return row(name, "TODO", `pg_dump ${major}; prod.env not ready, cannot compare`);
-  return major >= requiredMajor
-    ? row(name, "PASS", `pg_dump ${major} >= ${requiredMajor}`)
-    : row(name, "FAIL", `pg_dump ${major} < ${requiredMajor}`, `brew install postgresql@${requiredMajor} and upgrade libpq, or update Postgres.app (its latest version bundles a newer pg_dump).`);
-}
-
 export function checkVercelCli(output: string | null, pin: string): Row {
   const name = `Vercel CLI ${pin} via pnpm vercel`;
   if (output === null) return row(name, "TODO", "could not run pnpm vercel --version", "Check the network, then rerun the doctor.");
@@ -200,9 +188,9 @@ export function parseDecryptAcl(dump: string, services: string[]): Record<string
   return out;
 }
 
-/** gtm-admin, gtm-auth-secret and gtm-pre-pii-key: no trusted app (ask on read). Others: readable by /usr/bin/security without a dialog. */
+/** gtm-admin, gtm-auth-secret, gtm-pre-pii-key, gtm-backup-private-key, gtm-blob-token: no trusted app (ask on read). Others: readable by /usr/bin/security without a dialog. */
 export function checkKeychainAcl(dump: string | null, askOnRead: string[], silent: string[]): Row {
-  const name = "Keychain ACLs (admin/auth-secret/pre-pii-key ask; app/backup/cron readable by security)";
+  const name = "Keychain ACLs (admin/auth-secret/pre-pii-key/backup-private-key/blob-token ask; others readable by security)";
   if (dump === null) return row(name, "TODO", "ACLs not checked (dump-keychain unavailable)", "Do not click Always Allow in Keychain dialogs.");
   const acl = parseDecryptAcl(dump, [...askOnRead, ...silent]);
   const bad: string[] = [];

@@ -26,6 +26,12 @@ export function keychainServices(prefix: string = keychainPrefix()) {
     cronSecret: `${prefix}cron-secret`,
     /** HMAC key of the check:db --pre-pii PASS record (G6; scripts/lib/pre-pii.ts). Mac only, never on Vercel. ACL: asks on every read. */
     prePiiKey: `${prefix}pre-pii-key`,
+    /** Backup decryption key, base64 PKCS#8 RSA-4096 (pnpm setup:keychain --backup-key). Mac only. ACL: asks on every read. */
+    backupPrivateKey: `${prefix}backup-private-key`,
+    /** Its public half, base64 SPKI (not secret; pushed to Vercel as GTM_BACKUP_PUBLIC_KEY). */
+    backupPublicKey: `${prefix}backup-public-key`,
+    /** BLOB_READ_WRITE_TOKEN of the private backup store, for pnpm backup:pull. ACL: asks on every read. */
+    blobToken: `${prefix}blob-token`,
   } as const;
 }
 
