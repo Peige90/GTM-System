@@ -10,6 +10,7 @@ import {
   ACTIONS,
   DISABLED_AUTH_PATHS,
   ENABLED_AUTH_PATHS,
+  GOOGLE_AUTH_PATHS,
   PAGES,
   PARAMETERISED_AUTH_PATHS,
   PLANNED,
@@ -183,9 +184,10 @@ describe("entry-point registry (P-4)", () => {
     const paths = Object.values(auth.api as Record<string, { path?: string }>)
       .map((e) => e.path)
       .filter((p): p is string => !!p);
-    const known = new Set<string>([...ENABLED_AUTH_PATHS, ...DISABLED_AUTH_PATHS, ...PARAMETERISED_AUTH_PATHS]);
+    const known = new Set<string>([...ENABLED_AUTH_PATHS, ...DISABLED_AUTH_PATHS, ...PARAMETERISED_AUTH_PATHS, ...GOOGLE_AUTH_PATHS]);
     expect(paths.filter((p) => !known.has(p))).toEqual([]);
-    expect(ENABLED_AUTH_PATHS.filter((p) => (DISABLED_AUTH_PATHS as readonly string[]).includes(p))).toEqual([]);
+    const lists = [ENABLED_AUTH_PATHS, DISABLED_AUTH_PATHS, PARAMETERISED_AUTH_PATHS, GOOGLE_AUTH_PATHS].map((l) => [...l] as string[]);
+    expect(lists.flat().length, "a path is in two lists").toBe(new Set(lists.flat()).size);
     expect(DISABLED_AUTH_PATHS.filter((p) => p.startsWith("/admin/")).length).toBeGreaterThan(10);
   });
 });

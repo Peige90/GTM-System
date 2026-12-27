@@ -34,12 +34,15 @@ export type Harness = {
   close: () => Promise<void>;
 };
 
-export function harness(): Harness {
+/** Fake Google OAuth client for tests (not a real client; the token endpoint is mocked). */
+export const TEST_GOOGLE = { clientId: "123456-test.apps.googleusercontent.com", clientSecret: "test-only-not-a-secret" } as const;
+
+export function harness(opts: { google?: boolean } = {}): Harness {
   const appPool = new Pool({ connectionString: inject("appUrl"), max: 3 });
   const ownerPool = new Pool({ connectionString: inject("ownerUrl"), max: 2 });
   const appDb = createDb(appPool);
   const secret = randomBytes(32).toString("hex");
-  const auth = createAuth(appDb, { baseURL: BASE_URL, secret });
+  const auth = createAuth(appDb, { baseURL: BASE_URL, secret, google: opts.google ? { ...TEST_GOOGLE } : null });
   return {
     appPool,
     appDb,
