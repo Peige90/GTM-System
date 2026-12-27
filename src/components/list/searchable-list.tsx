@@ -7,8 +7,10 @@
 // survives filter and sort changes on the list (same component instance); a new
 // visit to the list (a dashboard drill-down, a reload) starts without one, so a
 // drill-down's count always equals the list's total.
+import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { searchListAction } from "@/server/actions/list";
+import { EXPORT_HANDOFF, type ExportHandoff } from "../export/export-panel";
 import { withParams } from "../links";
 import { formatInt } from "../ui/format";
 import { Icon } from "../ui/icons";
@@ -36,9 +38,12 @@ type Props = {
   resetColumns: string[];
   /** Admin: select rows for bulk tag (PLAN M5.4); the tags offered by the picker. */
   bulk?: { tags: TagOption[] };
+  /** Admin: the active filter chips, handed to the Export page with the filter, search text and selection (PLAN M6). */
+  exportLabels?: string[];
 };
 
 export function SearchableList(p: Props) {
+  const router = useRouter();
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [qPage, setQPage] = useState(1);
@@ -84,6 +89,16 @@ export function SearchableList(p: Props) {
     setQ(next);
   };
   const data = q && found ? found : p.initial;
+  // The Export page reads this from sessionStorage: the search text never goes into a URL (user decision 26/12).
+  const openExport = () => {
+    const h: ExportHandoff = { mode: p.mode, query: p.query, q, labels: p.exportLabels ?? [], ids: [...selected] };
+    try {
+      sessionStorage.setItem(EXPORT_HANDOFF, JSON.stringify(h));
+    } catch {
+      // Storage full or blocked: the Export page then offers Everything only.
+    }
+    router.push("/export");
+  };
   const first = (data.page - 1) * data.pageSize + 1;
   const last = first + data.rows.length - 1;
 
@@ -128,6 +143,11 @@ export function SearchableList(p: Props) {
             {p.mode === "accounts" ? "accounts" : "prospects"} match{q ? " the search" : ""}
           </span>
         </p>
+        {p.exportLabels && (
+          <button type="button" onClick={openExport} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-meta font-semibold text-forest hover:border-leaf-soft" data-testid="list-export">
+            <Icon name="export" size={15} /> {selected.size ? `Export ${formatInt(selected.size)} selected` : "Export this list"}
+          </button>
+        )}
       </div>
       {failed && (
         <Notice tone="danger" title="The search could not run.">

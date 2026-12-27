@@ -237,11 +237,14 @@ test("AC-14: computed styles match the CV tokens", async () => {
   await expect(viewer.getByText(data.accounts[0]!.accountKey, { exact: true })).toHaveCSS("font-family", /Source Code Pro/);
 });
 
-test("keyboard focus is visible, inactive menu items say soon and are readable", async () => {
+test("keyboard focus is visible; every admin menu item is a readable link (Export arrived with G5, nothing says soon)", async () => {
   await admin.goto("/");
-  await expect(admin.getByTestId("admin-nav").getByText("soon").first()).toBeVisible();
+  await expect(admin.getByTestId("admin-nav").getByText("soon")).toHaveCount(0);
+  await expect(admin.getByTestId("admin-nav").locator('[aria-disabled="true"]')).toHaveCount(0);
+  const exportLink = admin.getByTestId("admin-nav").getByRole("link", { name: "Export" });
+  await expect(exportLink).toHaveAttribute("href", "/export");
   // Let the browser resolve the colour (Tailwind writes color-mix / color(srgb …)): paint it over the sidebar and read the pixel.
-  const ratio = await admin.getByTestId("admin-nav").locator('[aria-disabled="true"]').first().evaluate((e) => {
+  const ratio = await exportLink.evaluate((e) => {
     const pixel = (fill: string) => {
       const c = document.createElement("canvas").getContext("2d")!;
       c.fillStyle = getComputedStyle(document.querySelector('[data-testid="sidebar"]')!).backgroundColor;
