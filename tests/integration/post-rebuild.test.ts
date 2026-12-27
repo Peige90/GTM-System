@@ -88,7 +88,8 @@ describe("post-rebuild", () => {
     const r = await postRebuild(pool, keepEmail.toUpperCase(), key);
 
     // otherAdmin, viewer, pending change; disabled and lockedAdmin are already disabled + banned.
-    expect(r).toMatchObject({ keptUserId: ids.keep, disabled: 3, sessionsRevoked: 5, failuresCleared: 1 });
+    // Every session (the kept admin's too) and the kept admin's sign-in methods go (G6 security S1).
+    expect(r).toMatchObject({ keptUserId: ids.keep, disabled: 3, sessionsRevoked: 6, accountsRemoved: 1, failuresCleared: 1 });
     expect(r.dataVersion).toBe(versionBefore + 1);
     expect(await dataVersion()).toBe(versionBefore + 1);
 
@@ -102,7 +103,8 @@ describe("post-rebuild", () => {
     expect(users.find((u) => u.id === ids.otherAdmin)!.ban_reason).toBe(POST_REBUILD_BAN_REASON);
 
     const sessions = await pool.query("SELECT user_id FROM gtm.auth_session");
-    expect(sessions.rows.map((s) => s.user_id)).toEqual([ids.keep]);
+    expect(sessions.rows).toEqual([]);
+    expect((await pool.query("SELECT count(*)::int AS n FROM gtm.auth_account WHERE user_id = $1", [ids.keep])).rows[0].n).toBe(0);
 
     const audit = await pool.query("SELECT actor_kind, actor_user_id, action, target_user_id, detail FROM gtm.user_audit WHERE action LIKE 'post_rebuild%'");
     const disabledTargets = audit.rows.filter((a) => a.action === "post_rebuild_disable").map((a) => a.target_user_id).sort();
@@ -110,13 +112,19 @@ describe("post-rebuild", () => {
     expect(audit.rows.every((a) => a.actor_kind === "script" && a.actor_user_id === null)).toBe(true);
     expect(audit.rows.find((a) => a.action === "post_rebuild")).toMatchObject({
       target_user_id: ids.keep,
-      detail: { script: "post-rebuild", disabled: 3, sessionsRevoked: 5, dataVersion: versionBefore + 1 },
+      detail: { script: "post-rebuild", disabled: 3, sessionsRevoked: 6, accountsRemoved: 1, dataVersion: versionBefore + 1 },
     });
     expect((await pool.query("SELECT 1 FROM gtm.auth_failures WHERE email_hash = $1", [hashEmail(keepEmail, key)])).rowCount).toBe(0);
 
     // Running again changes no account but still raises data_version.
     const again = await postRebuild(pool, keepEmail, key);
-    expect(again).toMatchObject({ disabled: 0, sessionsRevoked: 0, dataVersion: versionBefore + 2, failuresCleared: 0 });
+    expect(again).toMatchObject({ disabled: 0, sessionsRevoked: 0, accountsRemoved: 0, dataVersion: versionBefore + 2, failuresCleared: 0 });
+    // create-admin then gives the kept admin a fresh password (and only then: a second call refuses).
+    const pw = strongPassword();
+    expect((await createAdmin(pool, { email: keepEmail, name: "Keeper", password: pw }, key)).userId).toBe(ids.keep);
+    expect((await pool.query("SELECT provider_id FROM gtm.auth_account WHERE user_id = $1", [ids.keep])).rows).toEqual([{ provider_id: "credential" }]);
+    await expect(createAdmin(pool, { email: keepEmail, name: "Keeper", password: strongPassword() }, key)).rejects.toThrow(/already exists/);
+    await expect(createAdmin(pool, { email: (await pool.query("SELECT email FROM gtm.auth_user WHERE id = $1", [ids.viewer])).rows[0].email, name: "V", password: strongPassword() }, key)).rejects.toThrow(/already exists/);
   });
 
   it("the command needs --keep and an explicit --target, and runs against a local database", async () => {

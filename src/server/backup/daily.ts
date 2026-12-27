@@ -3,12 +3,15 @@
 // read-only gtm_backup role only (GTM_BACKUP_DATABASE_URL, direct host, TLS + channel
 // binding through pool-config) and refuses any other role; encrypts with
 // GTM_BACKUP_PUBLIC_KEY; writes one file per UTC day to the private Blob store (never
-// overwriting), then applies the retention plan to backup names only.
+// overwriting), then applies the retention plan to backup names only. Every file is signed
+// with GTM_BACKUP_SIGNING_KEY (Ed25519, Production only); the public key must have the id pinned
+// in src/server/backup/trust.ts, or nothing is written (G6 security S1, S3).
 import { Pool } from "pg";
 import { buildPoolConfig } from "../db/pool-config";
-import { encryptBackup } from "./envelope";
+import { encryptBackup, keyIdOfPublicKey } from "./envelope";
 import { backupDatabase, serializeBackup } from "./logical";
 import { BACKUP_PREFIX, type BackupStore, backupPathname, retentionPlan } from "./store";
+import { BACKUP_ENCRYPTION_KEY_ID } from "./trust";
 
 export type DailyBackupResult =
   | { status: "written"; pathname: string; bytes: number; tables: number; rows: number; deleted: number }
@@ -19,6 +22,10 @@ export type DailyBackupResult =
 export type DailyBackupDeps = {
   connectionString: string | undefined;
   publicKey: string | undefined;
+  /** GTM_BACKUP_SIGNING_KEY (base64 PKCS#8 Ed25519). */
+  signingKey: string | undefined;
+  /** Pinned key id (default src/server/backup/trust.ts); tests inject their own. */
+  pinnedKeyId?: string | null;
   store: BackupStore;
   vercelEnv: string | undefined;
   now?: Date;
@@ -27,11 +34,14 @@ export type DailyBackupDeps = {
 export const BACKUP_ROLE = "gtm_backup";
 
 export async function runDailyBackup(deps: DailyBackupDeps): Promise<DailyBackupResult> {
-  if (!deps.connectionString || !deps.publicKey) {
+  if (!deps.connectionString || !deps.publicKey || !deps.signingKey) {
     // Outside production an unconfigured backup is normal (local, e2e); in production it is an error.
     if (deps.vercelEnv !== "production") return { status: "not_configured" };
-    throw new Error("Backup is not configured: GTM_BACKUP_DATABASE_URL and GTM_BACKUP_PUBLIC_KEY are required in production.");
+    throw new Error("Backup is not configured: GTM_BACKUP_DATABASE_URL, GTM_BACKUP_PUBLIC_KEY and GTM_BACKUP_SIGNING_KEY are required in production.");
   }
+  const pinned = deps.pinnedKeyId === undefined ? BACKUP_ENCRYPTION_KEY_ID : deps.pinnedKeyId;
+  if (!pinned) throw new Error("No backup encryption key id is pinned in src/server/backup/trust.ts (pnpm setup:keychain --backup-key).");
+  if (keyIdOfPublicKey(deps.publicKey) !== pinned) throw new Error("GTM_BACKUP_PUBLIC_KEY is not the pinned backup key: refusing to encrypt to it.");
   const now = deps.now ?? new Date();
   const pool = new Pool(buildPoolConfig(deps.connectionString, { vercelEnv: deps.vercelEnv, max: 1 }));
   try {
@@ -46,14 +56,14 @@ export async function runDailyBackup(deps: DailyBackupDeps): Promise<DailyBackup
       const pathname = backupPathname(now);
       const existing = await deps.store.list(BACKUP_PREFIX);
       const retention = async (names: string[]) => {
-        const plan = retentionPlan(names);
+        const plan = retentionPlan(names, now);
         await deps.store.del(plan.delete);
         return plan.delete.length;
       };
       if (existing.some((b) => b.pathname === pathname)) return { status: "exists", pathname, deleted: await retention(existing.map((b) => b.pathname)) };
       const backup = await backupDatabase(client, { now, host: new URL(deps.connectionString).hostname });
       if (!backup) return { status: "no_schema" };
-      const bytes = encryptBackup(serializeBackup(backup), deps.publicKey, now);
+      const bytes = encryptBackup(serializeBackup(backup), { publicKey: deps.publicKey, signingKey: deps.signingKey }, now);
       await deps.store.put(pathname, bytes);
       const deleted = await retention([...existing.map((b) => b.pathname), pathname]);
       return {

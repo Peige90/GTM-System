@@ -5,7 +5,7 @@
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import type { Pool } from "pg";
 import { createDb } from "../../src/server/db/safe-db";
-import { appMeta, auth_session, auth_user, userAudit } from "../../src/server/db/schema";
+import { appMeta, auth_account, auth_session, auth_user, userAudit } from "../../src/server/db/schema";
 import { clearFailures } from "../../src/server/auth/failures";
 import { normalizeEmail } from "../../src/server/auth/policy";
 
@@ -15,6 +15,8 @@ export type PostRebuildResult = {
   keptUserId: string;
   disabled: number;
   sessionsRevoked: number;
+  /** Sign-in methods (password + Google) removed from the kept account: it needs a fresh password (create-admin). */
+  accountsRemoved: number;
   dataVersion: number;
   /** auth_failures rows of the kept email removed (0 = nothing matched the Keychain key). */
   failuresCleared: number;
@@ -23,7 +25,7 @@ export type PostRebuildResult = {
 /**
  * In ONE transaction: refuse unless `keepEmail` is an approved, unbanned admin;
  * set every other user to `disabled` + banned (status ⇔ ban invariant kept, no
- * ban expiry), revoke their sessions, write user_audit rows (actor_kind =
+ * ban expiry), revoke EVERY session and remove the kept admin's sign-in methods (fresh password via create-admin), write user_audit rows (actor_kind =
  * script), clear the kept email's failure counters, and raise
  * app_meta.data_version above its current value. `hashKey` = BETTER_AUTH_SECRET.
  */
@@ -47,7 +49,11 @@ export async function postRebuild(pool: Pool, keepEmail: string, hashKey: string
       .set({ status: "disabled", banned: true, banReason: POST_REBUILD_BAN_REASON, banExpires: null, updatedAt: new Date() })
       .where(and(ne(auth_user.id, keep.id), or(ne(auth_user.status, "disabled"), eq(auth_user.banned, false))))
       .returning({ id: auth_user.id, email: auth_user.email });
-    const revoked = await tx.delete(auth_session).where(ne(auth_session.userId, keep.id)).returning({ id: auth_session.id });
+    // Every session goes, the kept admin's too, and so does every sign-in method of the kept admin (password and
+    // Google): a restored backup could carry credentials planted before it was taken, so the operator sets a fresh
+    // password with create-admin before signing in again (G6 security S1).
+    const revoked = await tx.delete(auth_session).returning({ id: auth_session.id });
+    const accounts = await tx.delete(auth_account).where(eq(auth_account.userId, keep.id)).returning({ id: auth_account.id });
 
     for (const u of changed) {
       await tx.insert(userAudit).values({
@@ -71,9 +77,9 @@ export async function postRebuild(pool: Pool, keepEmail: string, hashKey: string
       action: "post_rebuild",
       targetUserId: keep.id,
       targetLabel: email,
-      detail: { script: "post-rebuild", disabled: changed.length, sessionsRevoked: revoked.length, dataVersion: meta.dataVersion },
+      detail: { script: "post-rebuild", disabled: changed.length, sessionsRevoked: revoked.length, accountsRemoved: accounts.length, dataVersion: meta.dataVersion },
     });
     const failuresCleared = await clearFailures(tx, email, hashKey);
-    return { keptUserId: keep.id, disabled: changed.length, sessionsRevoked: revoked.length, dataVersion: meta.dataVersion, failuresCleared };
+    return { keptUserId: keep.id, disabled: changed.length, sessionsRevoked: revoked.length, accountsRemoved: accounts.length, dataVersion: meta.dataVersion, failuresCleared };
   });
 }

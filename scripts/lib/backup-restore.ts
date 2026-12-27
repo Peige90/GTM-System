@@ -79,6 +79,15 @@ export async function restoreBackup(pool: Pool, backup: Backup, opts: { environm
   if (!m.latestMigration || !mig || Number(mig.created_at) !== m.latestMigration.createdAt || mig.hash !== m.latestMigration.hash) {
     throw new RestoreRefused(`The backup was taken at migration ${m.latestMigration?.createdAt ?? "(none)"}, this checkout migrates to ${mig?.created_at ?? "(none)"}. Check out the commit of that migration and run again.`);
   }
+  // The JSON load cannot fill sequences, identity or generated columns: refuse a schema that has any (G6 review C5).
+  const [special] = (await pool.query<{ seqs: string[]; cols: string[] }>(
+    `SELECT ARRAY(SELECT c.relname::text FROM pg_catalog.pg_class c WHERE c.relnamespace = 'gtm'::regnamespace AND c.relkind = 'S' ORDER BY 1) AS seqs,
+            ARRAY(SELECT c.relname || '.' || a.attname FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                   WHERE c.relnamespace = 'gtm'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped AND (a.attidentity <> '' OR a.attgenerated <> '') ORDER BY 1) AS cols`,
+  )).rows;
+  if (special!.seqs.length || special!.cols.length) {
+    throw new RestoreRefused(`The schema has a sequence, identity or generated column the restore cannot fill (${[...special!.seqs, ...special!.cols].join(", ")}): extend scripts/lib/backup-restore.ts first.`);
+  }
   const target = await listTables(pool);
   const listed = m.tables.map((t) => t.table);
   const notCovered = target.filter((t) => !listed.includes(t));
@@ -94,6 +103,7 @@ export async function restoreBackup(pool: Pool, backup: Backup, opts: { environm
   const client = await pool.connect();
   const loaded: string[] = [];
   let dataVersion: number;
+  let targetEnvironment: string = opts.environment;
   try {
     await client.query("BEGIN");
     for (const s of SESSION_SETTINGS) await client.query(s);
@@ -107,6 +117,7 @@ export async function restoreBackup(pool: Pool, backup: Backup, opts: { environm
       dataVersion = Math.max(current, fromBackup) + 1;
       await client.query("UPDATE gtm.app_meta SET data_version = $1 WHERE id = 1", [dataVersion]);
     } else {
+      targetEnvironment = (await client.query<{ e: string | null }>("SELECT environment AS e FROM gtm.app_meta WHERE id = 1")).rows[0]?.e ?? opts.environment;
       await client.query("DELETE FROM gtm.app_meta");
     }
     for (const t of order) {
@@ -118,13 +129,24 @@ export async function restoreBackup(pool: Pool, backup: Backup, opts: { environm
       if (res.rowCount !== e.rows) throw new Error(`${t}: inserted ${res.rowCount} of ${e.rows} rows`);
       loaded.push(t);
     }
+    // app_meta: the TARGET keeps its own environment label (G6 review C4); every other column must match.
+    const withoutEnv = (text: string) => text.trimEnd().split("\n").filter(Boolean).map((l) => {
+      const o = JSON.parse(l) as Record<string, unknown>;
+      delete o.environment;
+      return JSON.stringify(o);
+    });
     const mismatch: string[] = [];
     for (const t of opts.businessOnly ? scope : target) {
       const e = entry.get(t)!;
       const now = await exportTable(client, t);
-      if (now.rows !== e.rows || now.sha256 !== e.sha256) mismatch.push(`${t}: ${now.rows} rows${now.sha256 !== e.sha256 ? ", content differs" : ""}`);
+      if (t === "gtm.app_meta") {
+        if (JSON.stringify(withoutEnv(now.text)) !== JSON.stringify(withoutEnv(backup.data[t]!))) mismatch.push(`${t}: content differs`);
+        continue;
+      }
+      if (now.rows !== e.rows || now.sha256 !== e.sha256 || now.recordSha256 !== e.recordSha256) mismatch.push(`${t}: ${now.rows} rows${now.sha256 !== e.sha256 || now.recordSha256 !== e.recordSha256 ? ", content differs" : ""}`);
     }
     if (mismatch.length) throw new Error(`Restored tables differ from the backup, nothing kept: ${mismatch.join("; ")}`);
+    if (!opts.businessOnly) await client.query("UPDATE gtm.app_meta SET environment = $1 WHERE id = 1", [targetEnvironment]);
     if (!opts.businessOnly) dataVersion = Number((await client.query<{ v: string }>("SELECT data_version::text AS v FROM gtm.app_meta WHERE id = 1")).rows[0]!.v);
     await client.query("COMMIT");
   } catch (err) {

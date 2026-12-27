@@ -32,6 +32,7 @@
     "gate:pooler-lock": "tsx scripts/gate-pooler-lock.ts",
     "backup:now": "tsx scripts/backup-now.ts",
     "backup:pull": "tsx scripts/backup-pull.ts",
+    "backup:status": "tsx scripts/backup-status.ts",
     "restore": "tsx scripts/restore.ts",
     "setup:doctor": "tsx scripts/setup/doctor.ts",
     "setup:keychain": "tsx scripts/setup/keychain.ts",

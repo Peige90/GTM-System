@@ -183,6 +183,7 @@ describe("discard (G6: wizard Discard, production perf probe)", () => {
     const before = await one<{ n: number }>(owner, "SELECT count(*)::int AS n FROM gtm.accounts");
     await expect(discard(serviceCtx(app, "viewer"), staged.batchId)).rejects.toThrow(/admin/);
     expect(await discard(admin, staged.batchId)).toEqual({ discarded: true });
+    expect(await one(owner, "SELECT actor_kind, actor_user_id, detail->>'batchId' AS batch FROM gtm.user_audit WHERE action = 'import_discarded' AND detail->>'batchId' = $1", [staged.batchId])).toEqual({ actor_kind: "user", actor_user_id: adminId, batch: staged.batchId });
     expect(await one(owner, "SELECT status, staged_rows IS NULL AS cleared, error_code FROM gtm.import_batches WHERE id = $1", [staged.batchId])).toEqual({ status: "expired", cleared: true, error_code: "DISCARDED" });
     expect(await dataVersion(owner)).toBe(dv);
     expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.accounts")).toEqual(before);

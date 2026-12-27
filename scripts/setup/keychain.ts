@@ -8,8 +8,17 @@
 import { spawn, execFileSync } from "node:child_process";
 import { googleKeychainServices, keychainHas, keychainServices } from "../lib/keychain";
 import { ask, requireTty } from "../lib/prompt";
-import { setupBackupKey, setupBlobToken, setupGoogleKeychain, setupKeychain } from "./keychain-core";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { type BackupTrust, renderTrustFile, setupBackupKey, setupBlobToken, setupGoogleKeychain, setupKeychain } from "./keychain-core";
 import { keychainStore } from "./keychain-write";
+
+/** src/server/backup/trust.ts pins the backup keys just made (public values only); the user commits and deploys it. */
+function writeTrust(t: BackupTrust): void {
+  const file = path.resolve(import.meta.dirname, "../../src/server/backup/trust.ts");
+  writeFileSync(file, renderTrustFile(t));
+  console.log(`Pinned the backup keys in ${path.relative(process.cwd(), file)} (encryption key id ${t.encryptionKeyId}): commit it.`);
+}
 
 function clearClipboard(): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -45,10 +54,12 @@ async function main() {
   }
   if (process.argv.includes("--backup-key")) {
     const r = await setupBackupKey(deps);
-    console.log(`Done: ${r.created.length} created, ${r.existing.length} already present. Next: pnpm setup:vercel-env --target production`);
+    writeTrust(r.trust);
+    console.log(`Done: ${r.created.length} created, ${r.existing.length} already present. Next: commit src/server/backup/trust.ts, pnpm setup:vercel-env --target production, deploy.`);
     return;
   }
   const result = await setupKeychain(deps);
+  if (result.trust) writeTrust(result.trust);
   console.log(`Done: ${result.created.length} created, ${result.existing.length} already present. Next: pnpm setup:roles --target production`);
   if (!keychainHas(googleKeychainServices().clientSecret)) console.log("Google sign-in is optional: after creating the OAuth client (SETUP.md), run pnpm setup:keychain --google.");
 }

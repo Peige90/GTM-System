@@ -290,7 +290,7 @@ export async function syntheticAppExport(rows: number, at = new Date()): Promise
 }
 
 export type ProbeVerdict = "PASS" | "LOWER-CAP" | "BLOCKED" | "FAILED";
-export type ProbeResult = { verdict: ProbeVerdict; rows: number; fileBytes: number; stageMs?: number; previewMs?: number; discarded?: boolean; budgetMs: number; detail: string };
+export type ProbeResult = { verdict: ProbeVerdict; rows: number; fileBytes: number; batchId?: string; stageMs?: number; previewMs?: number; discarded?: boolean; budgetMs: number; detail: string };
 
 /**
  * G5 condition, user decision 27/12 (cap 10,000): stage and preview each < 150 s ⇒ PASS (and a note when the
@@ -331,13 +331,40 @@ export async function importProbe(page: Page, baseUrl: string, rows: number): Pr
     if (body?.code === "PII_GATE") return { ...base, stageMs, verdict: "BLOCKED", detail: "the production import gate refuses imports until migrate-excel has run: run the probe after M7.4" };
     return { ...base, stageMs, verdict: "FAILED", detail: `upload answered ${res.status()} ${body?.code ?? ""}`.trim() };
   }
-  await page.goto(url(`/import/${body.batchId}`));
-  await page.getByTestId("import-preview").waitFor({ timeout: 60_000 });
-  t = Date.now();
-  await page.getByTestId("import-preview").click();
-  await page.getByTestId("import-summary").waitFor({ timeout: 300_000 });
-  const previewMs = Date.now() - t;
-  await page.getByTestId("import-discard").click();
-  await page.waitForURL((u) => new URL(u).pathname === "/import", { timeout: 60_000 });
-  return { ...base, stageMs, previewMs, discarded: true, ...probeVerdict({ stageMs, previewMs }, rows) };
+  const batchId = body.batchId;
+  let previewMs: number | undefined;
+  let discarded = false;
+  try {
+    await page.goto(url(`/import/${batchId}`));
+    await page.getByTestId("import-preview").waitFor({ timeout: 60_000 });
+    t = Date.now();
+    await page.getByTestId("import-preview").click();
+    await page.getByTestId("import-summary").waitFor({ timeout: 300_000 });
+    previewMs = Date.now() - t;
+  } finally {
+    // Always discard, also after a preview timeout or any error above (G6 review S5).
+    discarded = await discardBatch(page, baseUrl, batchId);
+  }
+  return { ...base, batchId, stageMs, previewMs, discarded, ...probeVerdict({ stageMs, previewMs: previewMs! }, rows) };
+}
+
+/** Presses Discard on the batch page (it is shown on the preview step); falls back to opening the page again. */
+async function discardBatch(page: Page, baseUrl: string, batchId: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (attempt > 0 || !(await page.getByTestId("import-discard").isVisible())) {
+        await page.goto(new URL(`/import/${batchId}`, baseUrl).toString());
+        if (!(await page.getByTestId("import-discard").isVisible({ timeout: 10_000 }).catch(() => false))) {
+          await page.getByTestId("import-preview").click({ timeout: 10_000 });
+          await page.getByTestId("import-discard").waitFor({ timeout: 300_000 });
+        }
+      }
+      await page.getByTestId("import-discard").click();
+      await page.waitForURL((u) => new URL(u).pathname === "/import", { timeout: 60_000 });
+      return true;
+    } catch {
+      /* try once more from a fresh page */
+    }
+  }
+  return false;
 }

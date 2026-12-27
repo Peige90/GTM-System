@@ -5,6 +5,7 @@
 // the newest file of each of the 8 ISO weeks before those; nothing else is ever deleted.
 // `memoryStore` is the same interface for tests (no network).
 import { del, get, list, put } from "@vercel/blob";
+import { MAX_BACKUP_FILE_BYTES } from "./logical";
 
 export type StoredBackup = { pathname: string; size: number; uploadedAt: Date };
 
@@ -36,11 +37,15 @@ function isoWeek(date: string): string {
   return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
-/** Which backup files to keep and which to delete. Pathnames that are not backup names are never touched. */
-export function retentionPlan(pathnames: readonly string[], keep: { daily: number; weekly: number } = RETENTION): { keep: string[]; delete: string[] } {
+/**
+ * Which backup files to keep and which to delete. Pathnames that are not backup names are never touched, nor are
+ * names dated after `today` (UTC): planted "future" files must not push real backups out (G6 review S4).
+ */
+export function retentionPlan(pathnames: readonly string[], today: Date, keep: { daily: number; weekly: number } = RETENTION): { keep: string[]; delete: string[] } {
+  const limit = today.toISOString().slice(0, 10);
   const dated = pathnames.flatMap((p) => {
     const m = BACKUP_NAME_RE.exec(p);
-    return m ? [{ p, date: m[1]! }] : [];
+    return m && m[1]! <= limit ? [{ p, date: m[1]! }] : [];
   });
   dated.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   const kept = new Set(dated.slice(0, keep.daily).map((x) => x.p));
@@ -77,12 +82,19 @@ export function memoryStore(): BackupStore & { files: Map<string, { bytes: Uint8
   };
 }
 
-async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+/** Reads a stream with a running byte cap (hostile input, G6 review S6). */
+export async function readAll(stream: ReadableStream<Uint8Array>, max: number = MAX_BACKUP_FILE_BYTES): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
+  let total = 0;
   const reader = stream.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      throw new Error("The backup in the store is larger than 256 MB: refusing it.");
+    }
     chunks.push(value);
   }
   return Buffer.concat(chunks);

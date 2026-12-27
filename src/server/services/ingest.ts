@@ -364,7 +364,6 @@ async function writeResearch(
   return { created: ids.length, sources: added - ids.length };
 }
 
-/** Data version the batch was previewed at (UI shows "preview is stale" before commit). */
 /**
  * Discard a staged (or failed) import without committing it (G6): its staged rows are dropped and it becomes
  * `expired` with error code DISCARDED — the same end state as the daily expiry, so nothing new in the schema.
@@ -374,13 +373,23 @@ async function writeResearch(
 export async function discard(ctx: ServiceCtx, batchId: string): Promise<{ discarded: boolean }> {
   assertAdmin(ctx);
   const id = z.uuid().parse(batchId);
-  const { rows } = await ctx.db.execute<{ id: string }>(sql`
-    UPDATE gtm.import_batches SET status = 'expired', staged_rows = NULL, error_code = 'DISCARDED'
-    WHERE id = ${id} AND status IN ('staged', 'failed') RETURNING id`);
+  // One transaction: the batch change and its audit row (who discarded which batch; G6 review S5).
+  const rows = await ctx.db.transaction(async (tx) => {
+    const { rows: r } = await tx.execute<{ id: string; rows_read: number }>(sql`
+      UPDATE gtm.import_batches SET status = 'expired', staged_rows = NULL, error_code = 'DISCARDED'
+      WHERE id = ${id} AND status IN ('staged', 'failed') RETURNING id, rows_read`);
+    if (r.length) {
+      await tx.execute(sql`
+        INSERT INTO gtm.user_audit (actor_kind, actor_user_id, action, target_user_id, target_label, detail, created_at)
+        VALUES ('user', ${ctx.actor.userId}, 'import_discarded', NULL, ${`import ${id}`}, ${JSON.stringify({ batchId: id, rows: r[0]!.rows_read })}::jsonb, ${nowOf(ctx)})`);
+    }
+    return r;
+  });
   log.info("import_discarded", { discarded: rows.length });
   return { discarded: rows.length === 1 };
 }
 
+/** Data version the batch was previewed at (UI shows "preview is stale" before commit). */
 export async function batchPreviewVersion(ctx: ServiceCtx, batchId: string): Promise<{ preview: number | null; current: number }> {
   assertAdmin(ctx);
   const b = await loadBatch(ctx.db, batchId);

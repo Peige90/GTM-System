@@ -1,0 +1,54 @@
+// Is the daily backup running? (G6 review S4/C1: nobody would notice a failing cron; Vercel keeps
+// logs only briefly.) `pnpm backup:status` lists the private Blob store (names, no contents),
+// FAILs when the newest gtm-YYYY-MM-DD file is older than 2 days, and records the result in
+// ~/.config/gtm/backup-status.json (mode 600) for setup:doctor, which reads it without any secret.
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
+import path from "node:path";
+import { BACKUP_NAME_RE } from "../../src/server/backup/store";
+
+export const MAX_BACKUP_AGE_DAYS = 2;
+/** The doctor asks for a new `backup:status` when the last record is older than this. */
+export const STATUS_RECORD_MAX_AGE_DAYS = 8;
+export const LOCAL_COPY_MAX_AGE_DAYS = 7;
+
+export type BackupStatus = { ok: boolean; count: number; newest: string | null; ageDays: number | null; checkedAt: string };
+
+const DAY = 86_400_000;
+
+/** From the store's pathnames: count of backup files, newest date (UTC day, not after today), its age. */
+export function backupStatus(pathnames: readonly string[], now: Date): BackupStatus {
+  const today = now.toISOString().slice(0, 10);
+  const dates = pathnames.flatMap((p) => BACKUP_NAME_RE.exec(p)?.[1] ?? []).filter((d) => d <= today).sort();
+  const newest = dates.at(-1) ?? null;
+  const ageDays = newest ? Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${newest}T00:00:00Z`)) / DAY) : null;
+  return { ok: ageDays !== null && ageDays <= MAX_BACKUP_AGE_DAYS, count: dates.length, newest, ageDays, checkedAt: now.toISOString() };
+}
+
+export function statusRecordPath(): string {
+  return path.join(homedir(), ".config", "gtm", "backup-status.json");
+}
+
+export function writeStatusRecord(s: BackupStatus, file: string = statusRecordPath()): void {
+  const dir = path.dirname(file);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = path.join(dir, `.backup-status-${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, JSON.stringify(s, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+export function readStatusRecord(file: string = statusRecordPath()): BackupStatus | null {
+  try {
+    const v = JSON.parse(readFileSync(file, "utf8")) as BackupStatus;
+    return typeof v.checkedAt === "string" && typeof v.count === "number" ? v : null;
+  } catch {
+    return null;
+  }
+}

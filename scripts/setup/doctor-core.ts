@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { type KeychainServices, SECURITY_BIN, googleKeychainServices, keychainHas } from "../lib/keychain";
+import { type KeychainServices, SECURITY_BIN, googleKeychainServices, keychainHas, keychainPassword } from "../lib/keychain";
 import { type Decisions, readDecisions } from "../lib/decisions";
 import { type ProdEnv, loadProdEnv } from "../lib/prod-env";
 import {
@@ -22,9 +22,17 @@ import {
   checkVercelEnv,
   findEnvFiles,
   checkVercelLinked,
+  checkBackupPins,
+  checkBackupStatus,
+  checkBlobTokenVar,
+  checkLocalBackupCopy,
   parseVercelEnvList,
 } from "./checks";
 import { PRODUCTION_VAR_NAMES, VERCEL_BASE, VERCEL_CLI_VERSION } from "./vercel-env-core";
+import { keyIdOfPublicKey, signerIdOf } from "../../src/server/backup/envelope";
+import { BACKUP_ENCRYPTION_KEY_ID, BACKUP_SIGNERS } from "../../src/server/backup/trust";
+import { type BackupStatus, LOCAL_COPY_MAX_AGE_DAYS, STATUS_RECORD_MAX_AGE_DAYS, readStatusRecord } from "../lib/backup-status";
+import { newestLocalBackupAgeDays } from "../lib/backup-files";
 
 export type DoctorProbes = {
   nodeVersion: string;
@@ -41,6 +49,12 @@ export type DoctorProbes = {
   envFiles: () => string[];
   /** ~/.config/gtm/decisions.json (throws when unreadable). */
   decisions: () => Decisions;
+  /** Silent (not secret) Keychain values: backup public key and the two verify keys; null when absent. */
+  keychainPublic?: (service: string) => string | null;
+  /** Last `pnpm backup:status` record. */
+  backupStatus?: () => BackupStatus | null;
+  /** Age in days of the newest ~/GTM-backups/*.gtmbak (null: none). */
+  localBackupAgeDays?: () => number | null;
 };
 
 export function runDoctor(probes: DoctorProbes, services: KeychainServices, google = googleKeychainServices()): Row[] {
@@ -55,7 +69,11 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
     rows.push(checkProdEnv(err instanceof Error ? err.message : "prod.env invalid"));
   }
 
-  const all = [services.admin, services.app, services.backup, services.authSecret, services.cronSecret, services.prePiiKey, services.backupPrivateKey, services.backupPublicKey, services.blobToken];
+  const all = [
+    services.admin, services.app, services.backup, services.authSecret, services.cronSecret, services.prePiiKey,
+    services.backupPrivateKey, services.backupPublicKey, services.blobToken,
+    services.backupCronSigningKey, services.backupCronVerifyKey, services.backupMacSigningKey, services.backupMacVerifyKey,
+  ];
   const present = Object.fromEntries(all.map((s) => [s, probes.keychainHas(s)]));
   const leftovers = [services.app, services.backup].map((s) => `${s}.next`).filter((s) => probes.keychainHas(s));
   rows.push(...checkKeychainItems(present, leftovers));
@@ -63,10 +81,29 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
   rows.push(
     checkKeychainAcl(
       probes.keychainDump(),
-      [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.blobToken, google.clientSecret],
-      [services.app, services.backup, services.cronSecret, services.backupPublicKey, google.clientId],
+      [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.blobToken, services.backupCronSigningKey, services.backupMacSigningKey, google.clientSecret],
+      [services.app, services.backup, services.cronSecret, services.backupPublicKey, services.backupCronVerifyKey, services.backupMacVerifyKey, google.clientId],
     ),
   );
+  const pub = probes.keychainPublic ?? (() => null);
+  const safely = <T,>(f: () => T): T | null => {
+    try {
+      return f();
+    } catch {
+      return null;
+    }
+  };
+  const encPub = pub(services.backupPublicKey);
+  const cronV = pub(services.backupCronVerifyKey);
+  const macV = pub(services.backupMacVerifyKey);
+  rows.push(
+    checkBackupPins(
+      { encryptionKeyId: encPub ? safely(() => keyIdOfPublicKey(encPub)) : null, cronSignerId: cronV ? safely(() => signerIdOf(cronV)) : null, macSignerId: macV ? safely(() => signerIdOf(macV)) : null },
+      { encryptionKeyId: BACKUP_ENCRYPTION_KEY_ID, signerIds: BACKUP_SIGNERS.map((x) => signerIdOf(x.publicKey)) },
+    ),
+  );
+  rows.push(checkBackupStatus((probes.backupStatus ?? (() => null))(), new Date(), STATUS_RECORD_MAX_AGE_DAYS));
+  rows.push(checkLocalBackupCopy((probes.localBackupAgeDays ?? (() => null))(), LOCAL_COPY_MAX_AGE_DAYS));
 
   let decisions: Decisions = {};
   try {
@@ -93,7 +130,7 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
     } else {
       try {
         const entries = parseVercelEnvList(json);
-        rows.push(...checkVercelEnv(entries, PRODUCTION_VAR_NAMES, decisions), checkGoogleVercelEnv(entries));
+        rows.push(...checkVercelEnv(entries, PRODUCTION_VAR_NAMES, decisions), checkGoogleVercelEnv(entries), checkBlobTokenVar(entries));
       } catch (err) {
         rows.push({ check: "Vercel environment variables", status: "TODO", detail: err instanceof Error ? err.message : "unreadable" });
       }
@@ -117,6 +154,17 @@ function out(cmd: string, args: string[], timeoutMs = 20_000): string | null {
 export function realProbes(opts: { repoDir: string; keychain?: string; prodEnvFile?: string; decisionsFile?: string }): DoctorProbes {
   const kc = opts.keychain ? [opts.keychain] : [];
   return {
+    // Only public (silent, not secret) items: a public key or a verify key, never a password or a private key.
+    keychainPublic: (service) => {
+      if (!/-(backup-public-key|backup-cron-verify-key|backup-mac-verify-key)$/.test(service) || !keychainHas(service, { keychain: opts.keychain })) return null;
+      try {
+        return keychainPassword(service, { keychain: opts.keychain });
+      } catch {
+        return null;
+      }
+    },
+    backupStatus: () => readStatusRecord(),
+    localBackupAgeDays: () => newestLocalBackupAgeDays(),
     nodeVersion: process.version,
     fileVault: () => out("/usr/bin/fdesetup", ["status"]),
     prodEnv: () => loadProdEnv(opts.prodEnvFile),

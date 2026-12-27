@@ -2,12 +2,14 @@
 // and migrate-excel --target production run it for you; also by hand before risky work).
 // Same format as the daily Vercel Cron backup (src/server/backup): one snapshot read as the
 // read-only gtm_backup role (direct host, TLS verify-full, channel binding), encrypted with
-// the public key from Keychain (gtm-backup-public-key), written to ~/GTM-backups
+// the public key from Keychain (gtm-backup-public-key, must be the pinned one) and signed with
+// the Mac's signing key (gtm-backup-mac-signing-key), written to ~/GTM-backups
 // (FileVault on, mode 600). Before the first migration (no schema gtm) it skips and exits 0.
 //   --host <direct host>   read a Neon CHILD BRANCH instead (docs/operations.md §1.2: the branch
 //                          made at a point in time before an error; roles and passwords are copied)
 import { Client } from "pg";
-import { encryptBackup } from "../src/server/backup/envelope";
+import { encryptBackup, keyIdOfPublicKey } from "../src/server/backup/envelope";
+import { BACKUP_ENCRYPTION_KEY_ID } from "../src/server/backup/trust";
 import { backupDatabase, serializeBackup } from "../src/server/backup/logical";
 import { assertFileVault, describeBackup, writeBackupFile } from "./lib/backup-files";
 import { appendEvidence } from "./lib/evidence";
@@ -23,6 +25,7 @@ async function main() {
   const host = i === -1 ? env.directHost : process.argv[i + 1];
   if (!host || !/^[a-z0-9-]+(\.[a-z0-9-]+)+\.neon\.tech$/.test(host) || host.includes("-pooler")) throw new Error("--host must be the DIRECT host of a Neon branch (…neon.tech, no -pooler).");
   const publicKey = keychainPassword(KEYCHAIN.backupPublicKey);
+  if (!BACKUP_ENCRYPTION_KEY_ID || keyIdOfPublicKey(publicKey) !== BACKUP_ENCRYPTION_KEY_ID) throw new Error("gtm-backup-public-key is not the key pinned in src/server/backup/trust.ts (pnpm setup:keychain --backup-key, then commit).");
   const client = new Client(productionPoolConfig(env, "gtm_backup", keychainPassword(KEYCHAIN.backup), host));
   await client.connect();
   try {
@@ -34,7 +37,7 @@ async function main() {
       return;
     }
     const name = `gtm-${now.toISOString().replace(/[:.]/g, "-")}${host === env.directHost ? "" : "-branch"}.gtmbak`;
-    const file = writeBackupFile(name, encryptBackup(serializeBackup(backup), publicKey, now));
+    const file = writeBackupFile(name, encryptBackup(serializeBackup(backup), { publicKey, signingKey: keychainPassword(KEYCHAIN.backupMacSigningKey) }, now));
     appendEvidence("backup", `ok ${name} ${describeBackup(backup)}`);
     console.log(`Backup written: ${file} — ${describeBackup(backup)}`);
   } finally {

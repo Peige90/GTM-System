@@ -33,6 +33,7 @@ async function main() {
       cronSecret: keychainPassword(KEYCHAIN.cronSecret),
       backupPassword: keychainPassword(KEYCHAIN.backup),
       backupPublicKey: keychainPassword(KEYCHAIN.backupPublicKey),
+      backupSigningKey: keychainPassword(KEYCHAIN.backupCronSigningKey),
     },
     { direct },
   );

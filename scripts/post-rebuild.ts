@@ -20,6 +20,7 @@ async function main() {
     if (target.kind === "production") await confirmDatabase(target.database);
     const r = await postRebuild(target.pool, keep, readHashKey(target.kind));
     console.log(`Kept your admin account. Disabled ${r.disabled} other account(s), revoked ${r.sessionsRevoked} session(s); data_version is now ${r.dataVersion}.`);
+    console.log(`Removed ${r.accountsRemoved} sign-in method(s) of your account (password, Google). Set a fresh password now: pnpm create-admin --target ${target.kind} (same email).`);
     if (r.failuresCleared === 0) {
       console.warn(
         "WARNING: 0 failure counters cleared for your admin email. That is expected right after a rebuild (backups carry no auth_failures rows). " +

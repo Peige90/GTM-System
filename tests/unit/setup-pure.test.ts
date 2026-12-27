@@ -73,6 +73,7 @@ describe("vercel-env.ts (S-7)", () => {
     cronSecret: "MARKcron4hG7jK2mN9pR5tV8xZ1bC6dF3",
     backupPassword: "MARKbackupQ3wE5rT7yU9iO1pA2sD4",
     backupPublicKey: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAfake",
+    backupSigningKey: "MC4CAQAwBQYDK2VwBCIEIMARKsigningkeyfake",
   };
 
   function fakeSpawn(code = 0, stderr = "") {
@@ -111,6 +112,7 @@ describe("vercel-env.ts (S-7)", () => {
       ["ENABLE_EXPERIMENTAL_COREPACK", "config"],
       ["GTM_BACKUP_DATABASE_URL", "secret"],
       ["GTM_BACKUP_PUBLIC_KEY", "config"],
+      ["GTM_BACKUP_SIGNING_KEY", "secret"],
     ]);
     // The backup URL: read-only role, DIRECT host even when the app uses the pooler; pool-config accepts it.
     const bk = new URL(vars.find((v) => v.name === "GTM_BACKUP_DATABASE_URL")!.value);
@@ -135,7 +137,7 @@ describe("vercel-env.ts (S-7)", () => {
   it("puts the value on stdin with no newline and never in argv", async () => {
     const { spawnFn, calls } = fakeSpawn();
     for (const v of buildProductionVars(env, secrets, { direct: false })) await addProductionVar(v, spawnFn);
-    expect(calls).toHaveLength(8);
+    expect(calls).toHaveLength(9);
     for (const c of calls) {
       expect(c.cmd).toBe("pnpm");
       expect(c.args.slice(0, VERCEL_BASE.length + 2)).toEqual([...VERCEL_BASE, "env", "add"]);
@@ -143,7 +145,7 @@ describe("vercel-env.ts (S-7)", () => {
       void VERCEL_CLI_VERSION;
       const rest = c.args.slice(VERCEL_BASE.length + 3); // after: base, env, add, NAME
       expect(rest).toEqual(["--environment", "production", "--type", rest[3], "--force", "--yes"]);
-      expect(c.args.join(" ")).not.toMatch(/MARK|MIIB/);
+      expect(c.args.join(" ")).not.toMatch(/MARK|MIIB|MC4C/);
       expect(c.stdin.endsWith("\n")).toBe(false);
     }
     expect(calls[1]!.stdin).toBe(secrets.authSecret);

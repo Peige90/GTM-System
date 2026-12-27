@@ -26,8 +26,15 @@ export const EXCLUDED_DATA = ["auth_session", "auth_verification", "auth_rate_li
 export const MIGRATIONS_TABLE = "drizzle.__drizzle_migrations";
 /** Upper bound of a decompressed backup (the real database is a few MB). */
 export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
+/** Upper bound of an encrypted backup file read from disk or from the Blob store (hostile input, G6 review S6). */
+export const MAX_BACKUP_FILE_BYTES = 256 * 1024 * 1024;
 
-export type TableEntry = { table: string; rows: number; sha256: string; excluded: boolean };
+/**
+ * `sha256` covers the NDJSON (`row_to_json`) the backup carries; `recordSha256` covers each row's record text
+ * (`t::text`) in the same order, which tells SQL NULL from JSON `null` in a jsonb column (row_to_json writes both as
+ * null; G6 review C3). The restore re-exports every table and compares both before COMMIT.
+ */
+export type TableEntry = { table: string; rows: number; sha256: string; recordSha256: string; excluded: boolean };
 export type Manifest = {
   format: typeof BACKUP_FORMAT;
   createdAt: string;
@@ -62,11 +69,32 @@ export async function listTables(client: Q): Promise<string[]> {
   return rows.map((r) => r.t);
 }
 
-/** One table as sorted NDJSON (call inside a transaction that ran SESSION_SETTINGS). */
-export async function exportTable(client: Q, qualified: string): Promise<{ text: string; rows: number; sha256: string }> {
-  const { rows } = await client.query<{ j: string }>(`SELECT j FROM (SELECT row_to_json(t)::text AS j FROM ${quoteTable(qualified)} t) s ORDER BY j COLLATE "C"`);
-  const text = rows.length ? rows.map((r) => r.j).join("\n") + "\n" : "";
-  return { text, rows: rows.length, sha256: sha256(text) };
+/** One table as sorted NDJSON plus the digest of its record texts (call inside a transaction that ran SESSION_SETTINGS). */
+export async function exportTable(client: Q, qualified: string): Promise<{ text: string; rows: number; sha256: string; recordSha256: string }> {
+  const { rows } = await client.query<{ j: string; r: string }>(
+    `SELECT j, r FROM (SELECT row_to_json(t)::text AS j, t::text AS r FROM ${quoteTable(qualified)} t) s ORDER BY j COLLATE "C", r COLLATE "C"`,
+  );
+  const join = (xs: string[]) => (xs.length ? xs.join("\n") + "\n" : "");
+  const text = join(rows.map((r) => r.j));
+  return { text, rows: rows.length, sha256: sha256(text), recordSha256: sha256(join(rows.map((r) => r.r))) };
+}
+
+/**
+ * JSON `null` stored in a jsonb column cannot survive the JSON round trip (it would come back as SQL NULL): the
+ * backup refuses such a value by name instead of writing a file that cannot be restored exactly (G6 review C3).
+ */
+async function assertNoJsonNull(client: Q, qualified: string): Promise<void> {
+  const [schema, name] = qualified.split(".");
+  const { rows: cols } = await client.query<{ c: string }>(
+    `SELECT a.attname AS c FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class k ON k.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = k.relnamespace
+      WHERE n.nspname = $1 AND k.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped AND a.atttypid = 'jsonb'::regtype`,
+    [schema, name],
+  );
+  for (const { c } of cols) {
+    const col = `"${c.replace(/"/g, '""')}"`;
+    const [n] = (await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${quoteTable(qualified)} WHERE ${col} = 'null'::jsonb`)).rows;
+    if (n!.n > 0) throw new Error(`${qualified}.${c} holds ${n!.n} JSON null value(s), which a backup cannot restore exactly: store SQL NULL instead.`);
+  }
 }
 
 const isExcluded = (qualified: string) => (EXCLUDED_DATA as readonly string[]).includes(qualified.replace(/^gtm\./, "")) && qualified.startsWith("gtm.");
@@ -90,12 +118,13 @@ export async function backupDatabase(client: Q, opts: { now?: Date; host?: strin
     const data: Record<string, string> = {};
     for (const t of await listTables(client)) {
       if (isExcluded(t)) {
-        tables.push({ table: t, rows: 0, sha256: sha256(""), excluded: true });
+        tables.push({ table: t, rows: 0, sha256: sha256(""), recordSha256: sha256(""), excluded: true });
         data[t] = "";
         continue;
       }
+      await assertNoJsonNull(client, t);
       const e = await exportTable(client, t);
-      tables.push({ table: t, rows: e.rows, sha256: e.sha256, excluded: false });
+      tables.push({ table: t, rows: e.rows, sha256: e.sha256, recordSha256: e.recordSha256, excluded: false });
       data[t] = e.text;
     }
     const mig = (await client.query<{ hash: string; created_at: string }>("SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 1")).rows[0];
@@ -134,6 +163,7 @@ export function backupProblems(b: Backup): string[] {
     if (text !== "" && !text.endsWith("\n")) problems.push(`${e.table}: truncated`);
     if (lines !== e.rows) problems.push(`${e.table}: ${lines} rows, manifest says ${e.rows}`);
     if (sha256(text) !== e.sha256) problems.push(`${e.table}: sha256 differs from the manifest`);
+    if (typeof e.recordSha256 !== "string" || !/^[0-9a-f]{64}$/.test(e.recordSha256)) problems.push(`${e.table}: record digest missing`);
   }
   for (const t of Object.keys(b.data)) if (!listed.has(t)) problems.push(`${t}: data not in the manifest`);
   if (!listed.has(MIGRATIONS_TABLE)) problems.push(`${MIGRATIONS_TABLE}: missing`);
@@ -145,6 +175,7 @@ export function serializeBackup(b: Backup): Uint8Array {
 }
 
 export function parseBackup(bytes: Uint8Array): Backup {
+  if (bytes.byteLength > MAX_BACKUP_FILE_BYTES) throw new Error("The backup is larger than 256 MB: refusing it.");
   let json: string;
   try {
     json = gunzipSync(bytes, { maxOutputLength: MAX_BACKUP_BYTES }).toString("utf8");

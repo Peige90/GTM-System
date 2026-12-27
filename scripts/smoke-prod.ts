@@ -125,6 +125,16 @@ async function main(): Promise<number> {
           const moved = Object.entries(after.counts).filter(([t, n]) => n !== (before!.counts[t] ?? 0) + (t === "import_batches" && p.stageMs !== undefined && p.verdict !== "BLOCKED" && p.verdict !== "FAILED" ? 1 : 0)).map(([t, n]) => `${t} ${before!.counts[t]} → ${n}`);
           if (after.dataVersion !== before!.dataVersion) moved.push(`data_version ${before!.dataVersion} → ${after.dataVersion}`);
           results.push({ name: "import probe wrote nothing (only its discarded batch row)", ok: moved.length === 0, ...(moved.length ? { detail: moved.join("; ") } : { detail: "every business table unchanged" }) });
+          if (p.batchId) {
+            // Read the batch back (read-only): discarded, its staged rows gone (G6 review S5).
+            const c = await target.pool.connect();
+            try {
+              const [b] = await readOnly(c, (sql) => sql<{ status: string; cleared: boolean }>("SELECT status, staged_rows IS NULL AS cleared FROM gtm.import_batches WHERE id = $1", [p.batchId]));
+              results.push({ name: "import probe batch discarded (expired, staged rows dropped)", ok: b?.status === "expired" && b.cleared === true, detail: b ? `${b.status}${b.cleared ? "" : ", staged rows still there: press Discard on /import/<batch>"}` : "batch not found" });
+            } finally {
+              c.release();
+            }
+          }
         }
         await context.close();
       }

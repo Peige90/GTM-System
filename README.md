@@ -94,10 +94,12 @@ Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refus
   app-made backup (`src/server/backup/`): one REPEATABLE READ snapshot read as `gtm_backup`
   (`GTM_BACKUP_DATABASE_URL`, direct host), every gtm table as sorted `row_to_json` NDJSON + manifest (rows and
   sha256 per table; session/verification/rate-limit/failure/trusted-IP data left out), gzip, encrypted with
-  `GTM_BACKUP_PUBLIC_KEY` (RSA-OAEP-256 wrapping a per-file AES-256-GCM key), into the private Blob store
+  `GTM_BACKUP_PUBLIC_KEY` (RSA-OAEP-256 wrapping a per-file AES-256-GCM key) and signed with
+  `GTM_BACKUP_SIGNING_KEY` (Ed25519; readers accept only the signers pinned in `src/server/backup/trust.ts`), into the private Blob store
   (`gtm-backups/gtm-YYYY-MM-DD.gtmbak`, no overwrite, 14 daily + 8 weekly kept). Vercel can write backups, never read them.
 - `pnpm backup:now [--host <child branch direct host>]` — the same backup from the Mac into `~/GTM-backups`
   (FileVault, mode 600); run first by `db:migrate:prod` and `migrate-excel --target production`.
+- `pnpm backup:status` — weekly: count and newest date of the daily files in Blob (FAIL when older than 2 days); the doctor reads the result.
 - `pnpm backup:pull [--date YYYY-MM-DD]` — fetch a daily backup from Blob (Keychain `gtm-blob-token`), decrypt
   (Keychain `gtm-backup-private-key`, asks), check it whole.
 - `pnpm restore <file> [--scratch | --target local|production] [--business-only]` — into an empty database

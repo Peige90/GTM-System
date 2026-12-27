@@ -26,6 +26,7 @@ export async function GET(request: Request): Promise<Response> {
     const result = await runDailyBackup({
       connectionString: process.env.GTM_BACKUP_DATABASE_URL,
       publicKey: process.env.GTM_BACKUP_PUBLIC_KEY,
+      signingKey: process.env.GTM_BACKUP_SIGNING_KEY,
       store: blobStore({ token: process.env.BLOB_READ_WRITE_TOKEN }),
       vercelEnv: process.env.VERCEL_ENV,
     });

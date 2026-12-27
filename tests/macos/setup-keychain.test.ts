@@ -101,7 +101,15 @@ describe("setup:keychain", () => {
     const services = keychainServices(`gtm-test-${randomBytes(3).toString("hex")}-`);
     const { d, log } = deps(services, "not a token");
     const first = await setupBackupKey(d);
-    expect(first.created).toEqual([services.backupPrivateKey, services.backupPublicKey]);
+    expect(first.created).toEqual([services.backupPrivateKey, services.backupPublicKey, services.backupCronSigningKey, services.backupCronVerifyKey, services.backupMacSigningKey, services.backupMacVerifyKey]);
+    // trust.ts pins exactly these public values (signer ids of the two verify keys, the encryption key id).
+    const { renderTrustFile } = await import("../../scripts/setup/keychain-core");
+    const { signerIdOf } = await import("../../src/server/backup/envelope");
+    const text = renderTrustFile(first.trust);
+    expect(text).toContain(`BACKUP_ENCRYPTION_KEY_ID: string | null = "${first.keyId}"`);
+    expect(signerIdOf(first.trust.cronVerifyKey)).not.toBe(signerIdOf(first.trust.macVerifyKey));
+    expect(text).toContain(first.trust.cronVerifyKey);
+    expect(text).not.toMatch(/PRIVATE|MC4CAQAw/);
     const pub = keychainPassword(services.backupPublicKey, { keychain: kc.file });
     expect(keyIdOfPublicKey(pub)).toBe(first.keyId);
     expect(log.join("\n")).toMatch(/OFFLINE copy/);
@@ -109,8 +117,8 @@ describe("setup:keychain", () => {
     const again = await setupBackupKey(d);
     expect(again).toMatchObject({ created: [], keyId: first.keyId });
     expect(keychainPassword(services.backupPublicKey, { keychain: kc.file })).toBe(pub);
-    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.backupPrivateKey]);
-    expect(acl[services.backupPrivateKey]).toEqual([]);
+    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.backupPrivateKey, services.backupCronSigningKey, services.backupMacSigningKey, services.backupCronVerifyKey]);
+    expect(acl).toEqual({ [services.backupPrivateKey]: [], [services.backupCronSigningKey]: [], [services.backupMacSigningKey]: [], [services.backupCronVerifyKey]: ["/usr/bin/security"] });
     // Blob token: anything but vercel_blob_rw_… is refused and the clipboard cleared.
     await expect(setupBlobToken(d)).rejects.toThrow(/clipboard was cleared/);
     expect(await d.store.has(services.blobToken)).toBe(false);

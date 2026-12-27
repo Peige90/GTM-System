@@ -235,3 +235,42 @@ export function checkProdEnv(error: string | null): Row {
 export function formatRows(rows: Row[]): string[] {
   return rows.map((r) => `${r.status.padEnd(4)}  ${r.check}${r.detail ? ` — ${r.detail}` : ""}${r.status !== "PASS" && r.fix ? `\n      fix: ${r.fix}` : ""}`);
 }
+
+/** Backup keys in Keychain vs the ids pinned in src/server/backup/trust.ts (G6 security S3). Public values only. */
+export function checkBackupPins(
+  keychain: { encryptionKeyId: string | null; cronSignerId: string | null; macSignerId: string | null },
+  pinned: { encryptionKeyId: string | null; signerIds: string[] },
+): Row {
+  const name = "Backup keys pinned in src/server/backup/trust.ts (encryption key id, cron and Mac signers)";
+  if (!pinned.encryptionKeyId || pinned.signerIds.length === 0) return row(name, "TODO", "nothing pinned yet", "pnpm setup:keychain --backup-key, then commit src/server/backup/trust.ts and deploy");
+  const bad: string[] = [];
+  if (keychain.encryptionKeyId !== pinned.encryptionKeyId) bad.push(`encryption key id ${keychain.encryptionKeyId ?? "missing"} ≠ pinned ${pinned.encryptionKeyId}`);
+  for (const [who, id] of [["cron", keychain.cronSignerId], ["mac", keychain.macSignerId]] as const) if (!id || !pinned.signerIds.includes(id)) bad.push(`${who} signer ${id ?? "missing"} not pinned`);
+  return bad.length ? row(name, "FAIL", bad.join("; "), "The Keychain keys and trust.ts disagree: never replace a key silently; see SETUP.md phase 4.") : row(name, "PASS", `key id ${pinned.encryptionKeyId}`);
+}
+
+/** Result of the last `pnpm backup:status` (G6 review S4/C1). */
+export function checkBackupStatus(s: { ok: boolean; count: number; newest: string | null; ageDays: number | null; checkedAt: string } | null, now: Date, recordMaxAgeDays: number): Row {
+  const name = "Daily backups in the Blob store (last pnpm backup:status)";
+  if (!s) return row(name, "TODO", "never checked", "pnpm backup:status (weekly)");
+  const recordAge = (now.getTime() - Date.parse(s.checkedAt)) / 86_400_000;
+  if (!s.ok) return row(name, "FAIL", `${s.count} file(s), newest ${s.newest ?? "none"} (checked ${s.checkedAt.slice(0, 10)})`, "Vercel logs: cron_backup_failed; SETUP.md phase 5b");
+  if (recordAge > recordMaxAgeDays) return row(name, "WARN", `last check ${s.checkedAt.slice(0, 10)} is older than ${recordMaxAgeDays} days`, "pnpm backup:status");
+  return row(name, "PASS", `${s.count} file(s), newest ${s.newest}`);
+}
+
+/** Newest encrypted copy on this Mac (~/GTM-backups): a WARN only (the daily copies live in Blob). */
+export function checkLocalBackupCopy(ageDays: number | null, maxAgeDays: number): Row {
+  const name = `Local backup copy in ~/GTM-backups (newest within ${maxAgeDays} days)`;
+  if (ageDays === null) return row(name, "WARN", "none", "pnpm backup:pull (keeps a copy on this Mac in case the Blob store is lost)");
+  return ageDays > maxAgeDays ? row(name, "WARN", `newest is ${Math.floor(ageDays)} days old`, "pnpm backup:pull") : row(name, "PASS", `${ageDays.toFixed(1)} days old`);
+}
+
+/** The backup store's token is connected to Production (integration variable, name only). */
+export function checkBlobTokenVar(entries: VercelEnvEntry[]): Row {
+  const name = "BLOB_READ_WRITE_TOKEN (backup store) connected to Production";
+  const e = entries.find((x) => x.key === "BLOB_READ_WRITE_TOKEN");
+  if (!e || !e.targets.includes("production")) return row(name, "TODO", "not in Production", "SETUP.md phase 5b: connect the private Blob store to the project (Production only)");
+  const others = e.targets.filter((t) => t !== "production");
+  return others.length ? row(name, "FAIL", `also in ${others.join(", ")}`, "Blob store > Projects: Production only") : row(name, "PASS");
+}

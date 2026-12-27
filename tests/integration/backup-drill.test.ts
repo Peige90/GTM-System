@@ -27,8 +27,8 @@ import { dbSmoke } from "../../scripts/lib/smoke-core";
 import { generateDataset } from "../../scripts/lib/synthetic/dataset";
 import { syntheticWorkbookBuffer } from "../../scripts/lib/synthetic/workbook";
 import { runDailyBackup } from "@/server/backup/daily";
-import { decryptBackup, generateBackupKeyPair } from "@/server/backup/envelope";
-import { type Backup, EXCLUDED_DATA, SESSION_SETTINGS, exportTable, listTables, parseBackup, sha256 } from "@/server/backup/logical";
+import { decryptBackup, encryptBackup, generateBackupKeyPair, generateSigningKeyPair } from "@/server/backup/envelope";
+import { type Backup, EXCLUDED_DATA, SESSION_SETTINGS, backupDatabase, exportTable, listTables, parseBackup, sha256 } from "@/server/backup/logical";
 import { BACKUP_PREFIX, memoryStore } from "@/server/backup/store";
 import { createDb } from "@/server/db/safe-db";
 import { createEntry } from "@/server/services/notes";
@@ -53,6 +53,10 @@ const url = (base: string, db: string, user?: { name: string; password: string }
 const backupPassword = decodeURIComponent(new URL(inject("backupUrl")).password);
 const appPassword = decodeURIComponent(new URL(inject("appUrl")).password);
 const keys = generateBackupKeyPair();
+const cronSigner = generateSigningKeyPair();
+const pinnedSigners = [{ name: "cron", publicKey: cronSigner.verifyKey }];
+/** What the cron gets in production: the public key with the pinned id, and its signing key. */
+const signed = { signingKey: cronSigner.signingKey, pinnedKeyId: keys.keyId };
 const authSecret = randomBytes(32).toString("hex");
 const adminEmail = `drill-admin-${suffix}@example.test`;
 let src: Pool;
@@ -144,13 +148,14 @@ beforeAll(async () => {
   const r = await runDailyBackup({
     connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }),
     publicKey: keys.publicKey,
+    ...signed,
     store,
     vercelEnv: undefined,
     now: new Date("2027-03-16T19:05:00Z"),
   });
   expect(r).toMatchObject({ status: "written", pathname: `${BACKUP_PREFIX}gtm-2027-03-16.gtmbak` });
   encrypted = (await store.get(`${BACKUP_PREFIX}gtm-2027-03-16.gtmbak`))!;
-  backup = parseBackup(decryptBackup(encrypted, keys.privateKey).plain);
+  backup = parseBackup(decryptBackup(encrypted, keys.privateKey, pinnedSigners).plain);
 }, 300_000);
 
 afterAll(async () => {
@@ -199,6 +204,9 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
       const dvBefore = Number((await pool.query("SELECT data_version FROM gtm.app_meta")).rows[0].data_version);
       const pr = await postRebuild(pool, adminEmail, authSecret);
       expect(pr.dataVersion).toBeGreaterThan(dvBefore);
+      // No session survives and the kept admin has no sign-in method until create-admin sets a fresh password (S1).
+      expect((await pool.query("SELECT count(*)::int AS n FROM gtm.auth_session")).rows[0].n).toBe(0);
+      expect((await pool.query("SELECT count(*)::int AS n FROM gtm.auth_account a JOIN gtm.auth_user u ON u.id = a.user_id WHERE u.email = $1", [adminEmail])).rows[0].n).toBe(0);
       const users = (await pool.query<{ email: string; status: string; banned: boolean }>("SELECT email, status, banned FROM gtm.auth_user")).rows;
       expect(users.filter((u) => u.status === "approved").map((u) => u.email)).toEqual([adminEmail]);
       expect(users.filter((u) => u.email !== adminEmail).every((u) => u.status === "disabled" && u.banned)).toBe(true);
@@ -280,15 +288,88 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
     }
   }, 120_000);
 
+  it("a forged backup (encrypted to our key, own admin inside, signed by an unpinned key) is refused before decrypting", async () => {
+    const attacker = generateSigningKeyPair();
+    const forged = clone();
+    forged.data["gtm.auth_user"] = forged.data["gtm.auth_user"]!.replace(/"email":"[^"]+"/, '"email":"attacker@example.test"');
+    const bytes = encryptBackup(Buffer.from(JSON.stringify(forged)), { publicKey: keys.publicKey, signingKey: attacker.signingKey });
+    expect(() => decryptBackup(bytes, keys.privateKey, pinnedSigners)).toThrow(/not pinned/);
+    // The cron refuses to encrypt to a key other than the pinned one, and refuses when nothing is pinned.
+    const other = generateBackupKeyPair();
+    const conn = url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword });
+    await expect(runDailyBackup({ connectionString: conn, publicKey: other.publicKey, ...signed, store: memoryStore(), vercelEnv: undefined })).rejects.toThrow(/not the pinned backup key/);
+    await expect(runDailyBackup({ connectionString: conn, publicKey: keys.publicKey, signingKey: cronSigner.signingKey, pinnedKeyId: null, store: memoryStore(), vercelEnv: undefined })).rejects.toThrow(/No backup encryption key id is pinned/);
+  });
+
+  it("C4: the restored database keeps the TARGET's environment label; every other app_meta column comes from the backup", async () => {
+    const target = await freshTarget();
+    const pool = new Pool({ connectionString: target.url, max: 2 });
+    try {
+      await restoreBackup(pool, backup, { environment: "local" });
+      const [meta] = (await pool.query("SELECT environment, data_version FROM gtm.app_meta")).rows;
+      expect(meta.environment).toBe("local");
+      expect(JSON.parse(backup.data["gtm.app_meta"]!.split("\n")[0]!)).toMatchObject({ environment: "test", data_version: Number(meta.data_version) });
+    } finally {
+      await pool.end();
+      await target.stop();
+    }
+  }, 120_000);
+
+  it("C5: a schema with a sequence, identity or generated column in gtm is refused (the JSON load cannot fill them)", async () => {
+    const target = await freshTarget();
+    const pool = new Pool({ connectionString: target.url, max: 2 });
+    try {
+      await runMigrations(pool, "test");
+      await pool.query("CREATE SEQUENCE gtm.pp_seq");
+      await expect(restoreBackup(pool, clone(), { environment: "test" })).rejects.toThrow(/sequence, identity or generated column .*pp_seq/);
+      await pool.query("DROP SEQUENCE gtm.pp_seq");
+      await pool.query("ALTER TABLE gtm.campaign_tags ADD COLUMN pp_gen int GENERATED ALWAYS AS (1) STORED");
+      await expect(restoreBackup(pool, clone(), { environment: "test" })).rejects.toThrow(/campaign_tags\.pp_gen/);
+    } finally {
+      await pool.end();
+      await target.stop();
+    }
+  }, 120_000);
+
+  it("C3: JSON null in a jsonb column is refused at backup time by name; the record digest tells it from SQL NULL", async () => {
+    const db = `gtm_bk_jnull_${randomBytes(3).toString("hex")}`;
+    await admin.query(`CREATE DATABASE ${db}`);
+    const pool = new Pool({ connectionString: url(inject("ownerUrl"), db), max: 1 });
+    try {
+      await runMigrations(pool, "test");
+      await pool.query("INSERT INTO gtm.import_batches (status, file_name, rows_read, created_at, preview_summary) VALUES ('expired', 'j.csv', 0, now(), 'null'::jsonb)");
+      const c = await pool.connect();
+      try {
+        await expect(backupDatabase(c)).rejects.toThrow(/gtm\.import_batches\.preview_summary holds 1 JSON null/);
+        await c.query("UPDATE gtm.import_batches SET preview_summary = NULL");
+        const ok = (await backupDatabase(c))!;
+        const e = ok.manifest.tables.find((t) => t.table === "gtm.import_batches")!;
+        // The same row with JSON null would have the same NDJSON but another record digest.
+        await c.query("UPDATE gtm.import_batches SET preview_summary = 'null'::jsonb");
+        await c.query("BEGIN READ ONLY");
+        for (const q of SESSION_SETTINGS) await c.query(q);
+        const now = await exportTable(c, "gtm.import_batches");
+        await c.query("ROLLBACK");
+        expect(now.sha256).toBe(e.sha256);
+        expect(now.recordSha256).not.toBe(e.recordSha256);
+      } finally {
+        c.release();
+      }
+    } finally {
+      await pool.end();
+      await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+    }
+  }, 120_000);
+
   it("the daily backup refuses any role but gtm_backup, never overwrites a day, and keeps retention to backup names", async () => {
     const store = memoryStore();
-    await expect(runDailyBackup({ connectionString: url(inject("ownerUrl"), srcDb), publicKey: keys.publicKey, store, vercelEnv: undefined })).rejects.toThrow(/gtm_backup/);
+    await expect(runDailyBackup({ connectionString: url(inject("ownerUrl"), srcDb), publicKey: keys.publicKey, ...signed, store, vercelEnv: undefined })).rejects.toThrow(/gtm_backup/);
     await store.put("gtm-backups/notes.txt", new Uint8Array([1]));
     // 90 earlier daily files (Nov–Jan): retention keeps 14 daily + the newest of 8 ISO weeks.
     for (let i = 1; i <= 90; i++) await store.put(`${BACKUP_PREFIX}gtm-${new Date(Date.UTC(2027, 1, 1) - i * 86_400_000).toISOString().slice(0, 10)}.gtmbak`, new Uint8Array([i]));
-    const r = await runDailyBackup({ connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }), publicKey: keys.publicKey, store, vercelEnv: undefined, now: new Date("2027-02-01T19:00:00Z") });
+    const r = await runDailyBackup({ connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }), publicKey: keys.publicKey, ...signed, store, vercelEnv: undefined, now: new Date("2027-02-01T19:00:00Z") });
     expect(r.status).toBe("written");
-    const again = await runDailyBackup({ connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }), publicKey: keys.publicKey, store, vercelEnv: undefined, now: new Date("2027-02-01T21:00:00Z") });
+    const again = await runDailyBackup({ connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }), publicKey: keys.publicKey, ...signed, store, vercelEnv: undefined, now: new Date("2027-02-01T21:00:00Z") });
     expect(again.status).toBe("exists");
     const left = [...store.files.keys()].sort();
     expect(left).toContain("gtm-backups/notes.txt");
@@ -297,7 +378,7 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
     expect(kept.length).toBeLessThanOrEqual(14 + 8);
     expect(kept).not.toContain(`${BACKUP_PREFIX}gtm-2026-11-03.gtmbak`);
     expect(left).toContain(`${BACKUP_PREFIX}gtm-2027-02-01.gtmbak`);
-    expect(await runDailyBackup({ connectionString: undefined, publicKey: undefined, store, vercelEnv: undefined })).toEqual({ status: "not_configured" });
-    await expect(runDailyBackup({ connectionString: undefined, publicKey: keys.publicKey, store, vercelEnv: "production" })).rejects.toThrow(/not configured/);
+    expect(await runDailyBackup({ connectionString: undefined, publicKey: undefined, signingKey: undefined, store, vercelEnv: undefined })).toEqual({ status: "not_configured" });
+    await expect(runDailyBackup({ connectionString: undefined, publicKey: keys.publicKey, ...signed, store, vercelEnv: "production" })).rejects.toThrow(/not configured/);
   }, 120_000);
 });

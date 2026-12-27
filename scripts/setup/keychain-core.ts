@@ -5,7 +5,7 @@ import type { GoogleKeychainServices, KeychainServices } from "../lib/keychain";
 import type { Ask } from "../lib/prompt";
 import type { SecretStore } from "./keychain-write";
 import { generatePassword } from "./password";
-import { generateBackupKeyPair, keyIdOfPublicKey, publicKeyFromPrivate } from "../../src/server/backup/envelope";
+import { generateBackupKeyPair, generateSigningKeyPair, keyIdOfPublicKey, publicKeyFromPrivate } from "../../src/server/backup/envelope";
 
 export type KeychainSetupDeps = {
   store: SecretStore;
@@ -32,12 +32,17 @@ function generatedItems(s: KeychainServices) {
   ];
 }
 
+/** What src/server/backup/trust.ts pins: the encryption key id and the two writers' verify keys. */
+export type BackupTrust = { encryptionKeyId: string; cronVerifyKey: string; macVerifyKey: string };
+
 /**
- * Backup key pair (user decision 27/12): the private key (asks on every read) never leaves this Mac; the public
- * key (silent, not secret) goes to Vercel as GTM_BACKUP_PUBLIC_KEY. Never overwritten: a new key would make the
- * existing backups unreadable. A missing public half is rebuilt from the private key.
+ * Backup keys (user decision 27/12; G6 security S1): the RSA encryption pair — the private key (asks on every read)
+ * never leaves this Mac, the public key goes to Vercel as GTM_BACKUP_PUBLIC_KEY — and two Ed25519 signing pairs, one
+ * for the daily cron (its signing key goes to Vercel as GTM_BACKUP_SIGNING_KEY) and one for pnpm backup:now (stays
+ * here). Signing keys ask on every read; public halves are silent. Never overwritten: a new encryption key would
+ * make the existing backups unreadable, a new signing key would make them untrusted. Returns what trust.ts pins.
  */
-export async function setupBackupKey(deps: Pick<KeychainSetupDeps, "store" | "services" | "log">, result: KeychainSetupResult = { created: [], existing: [] }): Promise<KeychainSetupResult & { keyId: string }> {
+export async function setupBackupKey(deps: Pick<KeychainSetupDeps, "store" | "services" | "log">, result: KeychainSetupResult = { created: [], existing: [] }): Promise<KeychainSetupResult & { keyId: string; trust: BackupTrust }> {
   const { store, services, log } = deps;
   let keyId: string;
   if (await store.has(services.backupPrivateKey)) {
@@ -53,21 +58,61 @@ export async function setupBackupKey(deps: Pick<KeychainSetupDeps, "store" | "se
       keyId = pub.keyId;
     }
     log(`${services.backupPrivateKey}: already present, left unchanged (key id ${keyId})`);
-    return { ...result, keyId };
+  } else {
+    const pair = generateBackupKeyPair();
+    await store.add(services.backupPrivateKey, pair.privateKey, { askOnRead: true });
+    if (await store.has(services.backupPublicKey)) await store.remove(services.backupPublicKey);
+    await store.add(services.backupPublicKey, pair.publicKey);
+    result.created.push(services.backupPrivateKey, services.backupPublicKey);
+    keyId = pair.keyId;
+    log(
+      [
+        `${services.backupPrivateKey}: created (RSA 4096, key id ${pair.keyId}). Backups can only be decrypted with it.`,
+        "  Keep an OFFLINE copy now (SETUP.md): Keychain Access > gtm-backup-private-key > Show password > paste into your password manager.",
+        "  Without this key no backup can be read; nobody (Vercel included) can recover it.",
+      ].join("\n"),
+    );
   }
-  const pair = generateBackupKeyPair();
-  await store.add(services.backupPrivateKey, pair.privateKey, { askOnRead: true });
-  if (await store.has(services.backupPublicKey)) await store.remove(services.backupPublicKey);
-  await store.add(services.backupPublicKey, pair.publicKey);
-  result.created.push(services.backupPrivateKey, services.backupPublicKey);
-  log(
-    [
-      `${services.backupPrivateKey}: created (RSA 4096, key id ${pair.keyId}). Backups can only be decrypted with it.`,
-      "  Keep an OFFLINE copy now (SETUP.md): Keychain Access > gtm-backup-private-key > Show password > paste into your password manager.",
-      "  Without this key no backup can be read; nobody (Vercel included) can recover it.",
-    ].join("\n"),
-  );
-  return { ...result, keyId: pair.keyId };
+  const verifyKeys: string[] = [];
+  for (const [signing, verifying, who] of [
+    [services.backupCronSigningKey, services.backupCronVerifyKey, "the daily cron"],
+    [services.backupMacSigningKey, services.backupMacVerifyKey, "pnpm backup:now"],
+  ] as const) {
+    if ((await store.has(signing)) && (await store.has(verifying))) {
+      result.existing.push(signing, verifying);
+      verifyKeys.push(await store.get(verifying));
+      continue;
+    }
+    if (await store.has(signing)) throw new Error(`${signing} exists without ${verifying}: delete ${signing} in Keychain Access and run again (the backups it signed stay readable only if you keep its verify key pinned).`);
+    const pair = generateSigningKeyPair();
+    if (await store.has(verifying)) await store.remove(verifying);
+    await store.add(signing, pair.signingKey, { askOnRead: true });
+    await store.add(verifying, pair.verifyKey);
+    result.created.push(signing, verifying);
+    verifyKeys.push(pair.verifyKey);
+    log(`${signing}: created (Ed25519, signer ${pair.signerId}) for ${who}.`);
+  }
+  return { ...result, keyId, trust: { encryptionKeyId: keyId, cronVerifyKey: verifyKeys[0]!, macVerifyKey: verifyKeys[1]! } };
+}
+
+/** The text of src/server/backup/trust.ts for these keys (public values only). */
+export function renderTrustFile(t: BackupTrust): string {
+  for (const v of [t.cronVerifyKey, t.macVerifyKey]) if (!/^[A-Za-z0-9+/=]{40,100}$/.test(v)) throw new Error("not a base64 verify key");
+  if (!/^[0-9a-f]{16}$/.test(t.encryptionKeyId)) throw new Error("not a key id");
+  return `// Pinned trust anchors of the backups (G6 security S1, S3). PUBLIC keys only, nothing secret.
+// Written by \`pnpm setup:keychain --backup-key\` from the keys it made in Keychain; commit and
+// deploy this file. Until it is filled the cron writes no backup and every restore refuses.
+//   BACKUP_ENCRYPTION_KEY_ID  key id of gtm-backup-public-key: the cron refuses to encrypt to any other key
+//   BACKUP_SIGNERS            Ed25519 verify keys of the two writers: the cron (Vercel) and backup:now (Mac)
+import type { TrustedSigner } from "./envelope";
+
+export const BACKUP_ENCRYPTION_KEY_ID: string | null = ${JSON.stringify(t.encryptionKeyId)};
+
+export const BACKUP_SIGNERS: readonly TrustedSigner[] = [
+  { name: "cron", publicKey: ${JSON.stringify(t.cronVerifyKey)} },
+  { name: "mac", publicKey: ${JSON.stringify(t.macVerifyKey)} },
+];
+`;
 }
 
 /** Vercel Blob token pattern (vercel_blob_rw_…). */
@@ -138,9 +183,9 @@ export async function setupGoogleKeychain(deps: Omit<KeychainSetupDeps, "service
   return result;
 }
 
-export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSetupResult> {
+export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSetupResult & { trust?: BackupTrust }> {
   const { store, services, log } = deps;
-  const result: KeychainSetupResult = { created: [], existing: [] };
+  const result: KeychainSetupResult & { trust?: BackupTrust } = { created: [], existing: [] };
 
   for (const item of generatedItems(services)) {
     if (await store.has(item.service)) {
@@ -152,7 +197,7 @@ export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSe
     result.created.push(item.service);
     log(`${item.service}: created (random ${item.length} characters)`);
   }
-  await setupBackupKey(deps, result);
+  result.trust = (await setupBackupKey(deps, result)).trust;
 
   if (await store.has(services.admin)) {
     result.existing.push(services.admin);

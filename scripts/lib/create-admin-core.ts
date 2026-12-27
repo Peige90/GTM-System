@@ -33,9 +33,19 @@ export async function createAdmin(pool: Pool, input: NewAdmin, hashKey: string):
   const passwordHash = await hashPassword(input.password);
   const db = createDb(pool);
   return db.transaction(async (tx) => {
-    const existing = await tx.select({ id: auth_user.id }).from(auth_user).where(eq(auth_user.email, email));
-    if (existing.length > 0) throw new Error("A user with this email already exists.");
+    const existing = await tx.select({ id: auth_user.id, role: auth_user.role, status: auth_user.status, banned: auth_user.banned }).from(auth_user).where(eq(auth_user.email, email));
     const now = new Date();
+    if (existing.length > 0) {
+      // After post-rebuild (G6 security S1): the kept admin has no sign-in method left and gets a fresh password here.
+      const u = existing[0]!;
+      const methods = await tx.select({ id: auth_account.id }).from(auth_account).where(eq(auth_account.userId, u.id));
+      if (u.role !== "admin" || u.status !== "approved" || u.banned || methods.length > 0) throw new Error("A user with this email already exists.");
+      await tx.insert(auth_account).values({ accountId: u.id, providerId: "credential", userId: u.id, password: passwordHash, createdAt: now, updatedAt: now });
+      await tx.update(auth_user).set({ emailVerified: true, mustChangePassword: false, updatedAt: now }).where(eq(auth_user.id, u.id));
+      await tx.insert(userAudit).values({ actorKind: "script", actorUserId: null, action: "create_admin_password", targetUserId: u.id, targetLabel: email, detail: { script: "create-admin", after: "post-rebuild" } });
+      await clearFailures(tx, email, hashKey);
+      return { userId: u.id };
+    }
     const [user] = await tx
       .insert(auth_user)
       .values({
