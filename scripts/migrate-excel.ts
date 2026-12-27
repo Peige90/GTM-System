@@ -3,8 +3,10 @@
 //   --synthetic                the synthetic 6-sheet workbook instead (counts and digest of
 //                              tests/oracle/synthetic/expected-counts.json); never real data
 //   --dry-run                  everything in one transaction, rolled back; prints counts
-//   --target <local|production>  production: needs the G-PII decision and a fresh
-//                              check:db --pre-pii PASS for that database (scripts/lib/pii-gate.ts)
+//   --target <local|production>  production: needs the G-PII decision and a fresh, signed
+//                              check:db --pre-pii PASS for that database (scripts/lib/pii-gate.ts),
+//                              then takes a production backup (tools/backup) before loading;
+//                              no pg_dump or a failed backup ⇒ refused, nothing loaded (G6)
 //   --reset --confirm          empties the business tables first; local/test databases only,
 //                              never with --target production
 // Output: counts and code labels only (scripts/lib/diagnostics.ts); evidence in ~/GTM-evidence.
@@ -16,6 +18,7 @@ import { count, createDiagnostics, label } from "./lib/diagnostics";
 import { readEnvironmentLabel } from "./lib/migrate";
 import { PINNED_COUNTS, PINNED_WORKBOOK_SHA, blockingCount, migrateWorkbook, preflight, printCounts, readWorkbook } from "./lib/migrate-excel-core";
 import { assertPiiGate } from "./lib/pii-gate";
+import { backupBeforeLoad, productionBackup } from "./lib/production-backup";
 import { generateDataset } from "./lib/synthetic/dataset";
 import { readWorkbookGrids, rowsDigest, syntheticWorkbookBuffer } from "./lib/synthetic/workbook";
 import { openTarget } from "./lib/target-db";
@@ -68,6 +71,12 @@ async function main(argv: string[]): Promise<number> {
     const env = await readEnvironmentLabel(target.pool);
     const want = target.kind === "production" ? ["production"] : ["local", "test"];
     if (!env || !want.includes(env)) throw Object.assign(new Error(`app_meta.environment is ${env ?? "(empty)"}; refusing.`), { code: "ENVIRONMENT_REFUSED" });
+    // Backup right before the load (PLAN M7.4); a dry run writes nothing, so it needs none.
+    if (target.kind === "production" && !dryRun) {
+      const prod = target.env;
+      await backupBeforeLoad({ runBackup: () => productionBackup(prod) });
+      d.line("backup", { before_load: label("ok") });
+    }
     const client = await target.pool.connect();
     try {
       if (reset && env !== "local" && env !== "test") throw Object.assign(new Error("--reset only runs on local or test databases."), { code: "ENVIRONMENT_REFUSED" });

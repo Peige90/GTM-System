@@ -35,11 +35,16 @@ export function sha256File(file: string): Promise<string> {
   });
 }
 
+/** What to do when a Postgres client tool is missing (SETUP phase 1, U6). */
+export const PG_TOOLS_HINT = "Install libpq / postgresql@17: brew install libpq postgresql@17 (SETUP U6).";
+
 export function tool(name: "pg_dump" | "pg_restore" | "psql"): string {
   const candidates = [
     process.env[`GTM_${name.toUpperCase()}`],
     `/opt/homebrew/opt/libpq/bin/${name}`,
     `/usr/local/opt/libpq/bin/${name}`,
+    `/opt/homebrew/opt/postgresql@17/bin/${name}`,
+    `/usr/local/opt/postgresql@17/bin/${name}`,
   ].filter((p): p is string => !!p);
   for (const c of candidates) {
     try {
@@ -49,7 +54,7 @@ export function tool(name: "pg_dump" | "pg_restore" | "psql"): string {
       /* try next */
     }
   }
-  throw new Error(`${name} not found. Install it with: brew install libpq (plan U6).`);
+  throw new Error(`${name} not found. ${PG_TOOLS_HINT}`);
 }
 
 export function toolVersion(bin: string): string {
