@@ -151,7 +151,9 @@ export function checkGoogleVercelEnv(entries: VercelEnvEntry[]): Row {
   const name = "Vercel: Google sign-in variables (optional)";
   const present = new Set(entries.filter((e) => e.targets.includes("production")).map((e) => e.key));
   const missing = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"].filter((k) => !present.has(k));
-  if (!missing.length) return row(name, "PASS");
+  if (!missing.length) {
+    return row(name, "PASS", present.has("GOOGLE_ADMIN_SUBS") ? "GOOGLE_ADMIN_SUBS set" : "GOOGLE_ADMIN_SUBS not set: Google links into an admin only for @gmail.com emails");
+  }
   return row(name, "WARN", `missing ${missing.join(", ")}: the Google button stays hidden`, "SETUP.md (Google sign-in): pnpm setup:keychain --google, then pnpm setup:vercel-env --target production");
 }
 

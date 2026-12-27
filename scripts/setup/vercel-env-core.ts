@@ -63,10 +63,12 @@ export function buildProductionVars(
 /** "Sign in with Google" (optional): pushed only when both Keychain items exist; without them the app hides the button. */
 export const GOOGLE_VAR_NAMES = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as const;
 
-export function buildGoogleVars(google: { clientId: string; clientSecret: string }): EnvVar[] {
+export function buildGoogleVars(google: { clientId: string; clientSecret: string; adminSubs?: string }): EnvVar[] {
   return [
     { name: "GOOGLE_CLIENT_ID", value: google.clientId, type: "config" },
     { name: "GOOGLE_CLIENT_SECRET", value: google.clientSecret, type: "secret" },
+    // Optional allowlist for linking Google into a non-@gmail.com admin (prod.env GTM_GOOGLE_ADMIN_SUBS).
+    ...(google.adminSubs ? [{ name: "GOOGLE_ADMIN_SUBS", value: google.adminSubs, type: "config" as const }] : []),
   ];
 }
 

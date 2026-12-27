@@ -51,6 +51,11 @@ describe("vercel-env.ts (S-7)", () => {
       ["GOOGLE_CLIENT_ID", "config"],
       ["GOOGLE_CLIENT_SECRET", "secret"],
     ]);
+    expect(buildGoogleVars({ clientId: "1-a.apps.googleusercontent.com", clientSecret: "s".repeat(24), adminSubs: "123456789" }).at(-1)).toEqual({
+      name: "GOOGLE_ADMIN_SUBS",
+      value: "123456789",
+      type: "config",
+    });
   });
 
   const env: ProdEnv = {

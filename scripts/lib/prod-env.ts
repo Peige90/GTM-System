@@ -29,6 +29,12 @@ export type ProdEnv = {
   /** Canonical production origin, also BETTER_AUTH_URL. */
   url: string;
   pgMajor: number;
+  /**
+   * Optional GTM_GOOGLE_ADMIN_SUBS: comma-separated Google account ids (`sub`)
+   * that may be linked into an admin whose email is not @gmail.com (pushed as
+   * GOOGLE_ADMIN_SUBS by setup:vercel-env). Not secret.
+   */
+  googleAdminSubs?: string;
 };
 
 /** `GTM_PROD_ENV_FILE` lets a parent script hand the same file to a child; default ~/.config/gtm/prod.env. */
@@ -84,6 +90,10 @@ export function validateProdEnv(values: Record<string, string>, file: string): P
   }
   const pgMajor = Number(v("GTM_PROD_PG_MAJOR"));
   if (!Number.isInteger(pgMajor) || pgMajor < 14 || pgMajor > 40) throw new Error("GTM_PROD_PG_MAJOR must be a Postgres major version, e.g. 17.");
+  const subs = values.GTM_GOOGLE_ADMIN_SUBS?.trim();
+  if (subs && !/^\d{5,40}(,\d{5,40})*$/.test(subs.replace(/\s+/g, ""))) {
+    throw new Error("GTM_GOOGLE_ADMIN_SUBS must be comma-separated Google account ids (digits).");
+  }
   return {
     file,
     poolerHost: v("GTM_PROD_POOLER_HOST"),
@@ -92,6 +102,7 @@ export function validateProdEnv(values: Record<string, string>, file: string): P
     ownerRole: v("GTM_PROD_OWNER_ROLE"),
     url: url.origin,
     pgMajor,
+    ...(subs ? { googleAdminSubs: subs.replace(/\s+/g, "") } : {}),
   };
 }
 

@@ -6,6 +6,7 @@
 //   BETTER_AUTH_URL     GTM_PROD_URL; APP_TIMEZONE; ENABLE_EXPERIMENTAL_COREPACK (config)
 //   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  Keychain gtm-google-client-id / -secret, only when both exist
 //                       (pnpm setup:keychain --google; config / secret). Optional: Google sign-in.
+//   GOOGLE_ADMIN_SUBS   prod.env GTM_GOOGLE_ADMIN_SUBS, when set (config).
 // Values go through stdin only. Needs --target production and you retype the
 // database name (GTM_PROD_DATABASE) first. Redeploy production afterwards (phase 7).
 import { KEYCHAIN, assertProductionPrefix, googleKeychainServices, keychainHas, keychainPassword } from "../lib/keychain";
@@ -39,7 +40,7 @@ async function main() {
   }
   const google = googleKeychainServices();
   if (keychainHas(google.clientId) && keychainHas(google.clientSecret)) {
-    for (const v of buildGoogleVars({ clientId: keychainPassword(google.clientId), clientSecret: keychainPassword(google.clientSecret) })) {
+    for (const v of buildGoogleVars({ clientId: keychainPassword(google.clientId), clientSecret: keychainPassword(google.clientSecret), adminSubs: env.googleAdminSubs })) {
       await addProductionVar(v);
       console.log(`${v.name}: set in Production (${v.type})`);
     }

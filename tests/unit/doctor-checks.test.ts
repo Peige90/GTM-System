@@ -281,7 +281,8 @@ describe("Google sign-in rows (optional, user decision 27/12)", () => {
     const rowsMissing = checkGoogleVercelEnv(ALL_PROD);
     expect(rowsMissing).toMatchObject({ status: "WARN", detail: expect.stringContaining("GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET") });
     const both = [...ALL_PROD, { key: "GOOGLE_CLIENT_ID", targets: ["production"] }, { key: "GOOGLE_CLIENT_SECRET", targets: ["production"] }];
-    expect(checkGoogleVercelEnv(both).status).toBe("PASS");
+    expect(checkGoogleVercelEnv(both)).toMatchObject({ status: "PASS", detail: expect.stringContaining("only for @gmail.com") });
+    expect(checkGoogleVercelEnv([...both, { key: "GOOGLE_ADMIN_SUBS", targets: ["production"] }]).detail).toBe("GOOGLE_ADMIN_SUBS set");
     expect(checkGoogleVercelEnv([...ALL_PROD, { key: "GOOGLE_CLIENT_SECRET", targets: ["preview"] }]).detail).toMatch(/GOOGLE_CLIENT_SECRET/);
     expect(checkGoogleKeychain({ [google.clientId]: true, [google.clientSecret]: false })).toMatchObject({ status: "WARN", detail: `missing ${google.clientSecret}` });
     expect(checkGoogleKeychain({ [google.clientId]: true, [google.clientSecret]: true }).status).toBe("PASS");

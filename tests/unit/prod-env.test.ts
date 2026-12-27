@@ -79,6 +79,12 @@ describe("loadProdEnv", () => {
     expect(() => loadProdEnv(file({ ...GOOD, GTM_PROD_PG_MAJOR: "seventeen" }))).toThrow(/major/);
   });
 
+  it("GTM_GOOGLE_ADMIN_SUBS is optional; when set it must be comma-separated digits", () => {
+    expect(loadProdEnv(file(GOOD)).googleAdminSubs).toBeUndefined();
+    expect(loadProdEnv(file({ ...GOOD, GTM_GOOGLE_ADMIN_SUBS: "111111111111, 222222222222" })).googleAdminSubs).toBe("111111111111,222222222222");
+    expect(() => loadProdEnv(file({ ...GOOD, GTM_GOOGLE_ADMIN_SUBS: "me@gmail.com" }))).toThrow(/Google account ids/);
+  });
+
   it("hands children only PATH, HOME and the file path", () => {
     const env = loadProdEnv(file(GOOD));
     const child = childEnvFor(env);
