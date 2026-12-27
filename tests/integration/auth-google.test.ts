@@ -2,9 +2,12 @@
 // handler as gtm_app. Google's token endpoint is mocked (no network): the
 // callback receives an ID token the test builds for each profile.
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAccess } from "@/server/auth/apply-access";
 import { SESSION_EXPIRES_IN_S } from "@/server/auth/policy";
+import { createAdmin } from "../../scripts/lib/create-admin-core";
 import {
   BASE_URL,
   TEST_GOOGLE,
@@ -20,10 +23,13 @@ import {
   userRow,
 } from "./helpers";
 
+const ALLOWED_ADMIN_SUB = "100000000000000000042";
 const h = harness({ google: true });
+const allow = harness({ google: true, googleAdminSubs: [ALLOWED_ADMIN_SUB] });
 const off = harness();
 afterAll(async () => {
   await h.close();
+  await allow.close();
   await off.close();
 });
 
@@ -86,16 +92,16 @@ const startBody = (rememberMe?: boolean) => ({
 });
 
 /** The whole round trip: start, "Google" redirects back with a code, callback. */
-async function googleSignIn(p: Profile, rememberMe?: boolean) {
+async function googleSignIn(p: Profile, rememberMe?: boolean, auth = h.auth) {
   const ip = freshIp();
-  const start = await raw(h.auth, "POST", "/sign-in/social", { body: startBody(rememberMe), ip });
+  const start = await raw(auth, "POST", "/sign-in/social", { body: startBody(rememberMe), ip });
   expect(start.status, JSON.stringify(start.body)).toBe(200);
   const url = new URL(String(start.body?.url));
   expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
   expect(url.searchParams.get("redirect_uri")).toBe(`${BASE_URL}/api/auth/callback/google`);
   expect(url.searchParams.get("scope")?.split(" ").sort()).toEqual(["email", "openid", "profile"]);
   tokenProfile = p;
-  const cb = await raw(h.auth, "GET", `/callback/google?code=test-code&state=${encodeURIComponent(url.searchParams.get("state")!)}`, { ip, cookies: jar(start.setCookies) });
+  const cb = await raw(auth, "GET", `/callback/google?code=test-code&state=${encodeURIComponent(url.searchParams.get("state")!)}`, { ip, cookies: jar(start.setCookies) });
   const session = cb.setCookies.find((c) => c.startsWith("better-auth.session_token=") && !/max-age=0/i.test(c)) ?? null;
   return { start, cb, session, sessionPair: session?.split(";")[0] ?? null, error: cb.location ? new URL(cb.location, BASE_URL).searchParams.get("error") : null };
 }
@@ -161,36 +167,95 @@ describe("Google sign-in: new user", () => {
 });
 
 describe("Google sign-in: linking", () => {
-  it("links to an existing email/password account with the same verified email: same user, role kept, password still works", async () => {
-    const { email, password } = await registeredApprovedUser(h, "g-link");
-    await h.ownerPool.query("UPDATE gtm.auth_user SET role = 'admin' WHERE email = $1", [email]);
+  async function sessionCount(userId: string) {
+    const { rows } = await h.ownerPool.query("SELECT count(*)::int AS n FROM gtm.auth_session WHERE user_id = $1", [userId]);
+    return rows[0].n as number;
+  }
+
+  it("an approved email/password squatter: the real owner's Google sign-in links, removes the password and every old session", async () => {
+    const { email, password } = await registeredApprovedUser(h, "g-squat-approved");
+    const squatter = await signIn(h, email, password);
+    expect(squatter.status).toBe(200);
     const before = await userRow(h, email);
+    const id = String(before!.id);
+    expect(before).toMatchObject({ email_verified: false });
+
     const res = await googleSignIn(profile(email.toUpperCase()));
     expect(res.cb.location).toBe("/");
     const user = await sessionUser(res.sessionPair);
-    expect(user?.id).toBe(before!.id);
-    expect(await applyAccess(h.appDb, user, { admin: true })).toEqual({ kind: "ok", role: "admin" });
+    expect(user?.id).toBe(id);
+    expect(await applyAccess(h.appDb, user, {})).toEqual({ kind: "ok", role: "viewer" });
     const { rows } = await h.ownerPool.query("SELECT count(*)::int AS n FROM gtm.auth_user WHERE lower(email) = lower($1)", [email]);
     expect(rows[0].n).toBe(1);
-    expect((await accounts(String(before!.id))).map((a) => a.provider_id)).toEqual(["credential", "google"]);
-    expect(await userRow(h, email)).toMatchObject({ role: "admin", status: "approved" });
-    expect((await audits(String(before!.id))).map((a) => a.action)).toEqual(["link_google"]);
-    expect((await signIn(h, email, password)).status).toBe(200);
+    expect((await accounts(id)).map((a) => a.provider_id)).toEqual(["google"]);
+    expect(await userRow(h, email)).toMatchObject({ role: "viewer", status: "approved", email_verified: true });
+    expect(await audits(id)).toEqual([expect.objectContaining({ action: "link_google", detail: { provider: "google", status: "approved", passwordRemoved: true, sessionsRevoked: 1 } })]);
+    // The squatter's password and session no longer work; the owner's Google session does.
+    expect((await signIn(h, email, password)).status).toBe(401);
+    expect(await sessionUser(squatter.cookie)).toBeNull();
+    expect(await sessionCount(id)).toBe(1);
   });
 
-  it("links the admin made by create-admin (credential row, emailVerified false)", async () => {
-    const email = uniqueEmail("g-admin");
-    const { rows } = await h.ownerPool.query(
-      `INSERT INTO gtm.auth_user (name, email, email_verified, role, status, banned, must_change_password, created_at, updated_at)
-       VALUES ('Script Admin', $1, false, 'admin', 'approved', false, false, now(), now()) RETURNING id`,
-      [email],
-    );
-    const id = rows[0].id as string;
-    await h.ownerPool.query("INSERT INTO gtm.auth_account (account_id, provider_id, user_id, password, created_at, updated_at) VALUES ($1::text, 'credential', $2::uuid, 'x', now(), now())", [id, id]);
+  it("a user whose email is already verified (create-admin, @gmail.com) is linked keeping the password and sessions", async () => {
+    const email = `g-admin-${randomBytes(4).toString("hex")}@gmail.com`;
+    const password = strongPassword();
+    const { userId } = await createAdmin(h.ownerPool, { email, name: "Script Admin", password }, h.secret);
+    expect(await userRow(h, email)).toMatchObject({ email_verified: true, role: "admin" });
+    const pw = await signIn(h, email, password);
+    expect(pw.status).toBe(200);
     const res = await googleSignIn(profile(email));
     const user = await sessionUser(res.sessionPair);
-    expect(user?.id).toBe(id);
-    expect(user?.role).toBe("admin");
+    expect(user?.id).toBe(userId);
+    expect(await applyAccess(h.appDb, user, { admin: true })).toEqual({ kind: "ok", role: "admin" });
+    expect((await accounts(userId)).map((a) => a.provider_id)).toEqual(["credential", "google"]);
+    expect((await signIn(h, email, password)).status).toBe(200);
+    expect(await sessionUser(pw.cookie)).not.toBeNull();
+    expect((await audits(userId)).map((a) => [a.action, a.detail.passwordRemoved ?? null])).toEqual([
+      ["create_admin", null],
+      ["link_google", false],
+    ]);
+  });
+
+  it("an admin outside @gmail.com is not linked unless its Google sub is on GOOGLE_ADMIN_SUBS", async () => {
+    const email = uniqueEmail("g-admin-workspace");
+    const password = strongPassword();
+    const { userId } = await createAdmin(h.ownerPool, { email, name: "Workspace Admin", password }, h.secret);
+    const refused = await googleSignIn({ ...profile(email), sub: ALLOWED_ADMIN_SUB });
+    expect(refused.error).toBe("GOOGLE_ADMIN_LINK_REFUSED");
+    expect(refused.session).toBeNull();
+    expect((await accounts(userId)).map((a) => a.provider_id)).toEqual(["credential"]);
+    expect((await audits(userId)).map((a) => [a.action, a.actor_kind])).toEqual([
+      ["create_admin", "script"],
+      ["google_admin_link_refused", "system"],
+    ]);
+    expect((await signIn(h, email, password)).status).toBe(200);
+
+    // A different sub is refused even where an allowlist exists; the listed one is linked.
+    expect((await googleSignIn(profile(email), undefined, allow.auth)).error).toBe("GOOGLE_ADMIN_LINK_REFUSED");
+    const ok = await googleSignIn({ ...profile(email), sub: ALLOWED_ADMIN_SUB }, undefined, allow.auth);
+    expect(ok.cb.location).toBe("/");
+    // The allowlist harness signs cookies with its own secret.
+    expect(((await call(allow.auth, "GET", "/get-session", { cookie: ok.sessionPair })).body?.user as { role?: string } | undefined)?.role).toBe("admin");
+    expect((await accounts(userId)).map((a) => a.provider_id)).toEqual(["credential", "google"]);
+  });
+
+  it("a failure inside the link step links nothing and removes nothing (one transaction, before the insert)", async () => {
+    const { email, password } = await registeredApprovedUser(h, "g-fail");
+    const squatter = await signIn(h, email, password);
+    const id = String((await userRow(h, email))!.id);
+    // The audit insert at the end of the link transaction fails.
+    await h.ownerPool.query("REVOKE INSERT ON gtm.user_audit FROM gtm_app");
+    let res: Awaited<ReturnType<typeof googleSignIn>>;
+    try {
+      res = await googleSignIn(profile(email));
+    } finally {
+      await h.ownerPool.query("GRANT INSERT ON gtm.user_audit TO gtm_app");
+    }
+    expect(res.session).toBeNull();
+    expect(res.error).toBeTruthy();
+    expect((await accounts(id)).map((a) => a.provider_id)).toEqual(["credential"]);
+    expect(await sessionUser(squatter.cookie)).not.toBeNull();
+    expect((await signIn(h, email, password)).status).toBe(200);
   });
 
   it("does not link, and refuses, when Google has not verified the email", async () => {
@@ -211,9 +276,24 @@ describe("Google sign-in: linking", () => {
     const row = await userRow(h, email);
     expect(row).toMatchObject({ status: "pending", banned: true });
     expect((await accounts(String(row!.id))).map((a) => a.provider_id)).toEqual(["google"]);
-    expect(await audits(String(row!.id))).toEqual([expect.objectContaining({ action: "link_google", detail: { provider: "google", status: "pending", passwordRemoved: true } })]);
+    expect(await audits(String(row!.id))).toEqual([expect.objectContaining({ action: "link_google", detail: { provider: "google", status: "pending", passwordRemoved: true, sessionsRevoked: 0 } })]);
     await approve(h, email);
     expect((await signIn(h, email, password)).status).toBe(401);
+  });
+
+  it("migration 0008 marks only admins made by create-admin as verified", async () => {
+    const sql = readFileSync(path.resolve(import.meta.dirname, "../../drizzle/0008_script_admins_email_verified.sql"), "utf8").split("--> statement-breakpoint")[0]!;
+    const scriptAdmin = `m-script-${randomBytes(4).toString("hex")}@example.test`;
+    const { userId } = await createAdmin(h.ownerPool, { email: scriptAdmin, name: "Old Script Admin", password: strongPassword() }, h.secret);
+    await h.ownerPool.query("UPDATE gtm.auth_user SET email_verified = false WHERE id = $1", [userId]);
+    const promoted = await registeredApprovedUser(h, "m-promoted");
+    await h.ownerPool.query("UPDATE gtm.auth_user SET role = 'admin' WHERE email = $1", [promoted.email]);
+    const viewer = await registeredApprovedUser(h, "m-viewer");
+    await h.ownerPool.query(sql);
+    await h.ownerPool.query(sql);
+    expect(await userRow(h, scriptAdmin)).toMatchObject({ email_verified: true });
+    expect(await userRow(h, promoted.email)).toMatchObject({ email_verified: false });
+    expect(await userRow(h, viewer.email)).toMatchObject({ email_verified: false });
   });
 });
 

@@ -9,7 +9,7 @@ import { count, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { authSchema, auth_user } from "../db/schema";
 import { isEmailLocked, recordFailure, recordSuccessfulSignIn } from "./failures";
-import { recordGoogleAccount } from "./google";
+import { prepareGoogleLink, recordGoogleSignUp } from "./google";
 import {
   DONT_REMEMBER_SESSION_S,
   ERROR_CODES,
@@ -138,11 +138,12 @@ export function createAuth(db: Db, env: AuthEnv) {
       modelName: "auth_account",
       // A Google sign-in whose verified email matches an existing account (the
       // create-admin admin included) joins that account: same user, same role
-      // and status. No provider is trusted without `email_verified`. Local rows
-      // never have emailVerified (the app sends no email), so the local check
-      // is off; the pre-registration risk it guards against is closed in
-      // recordGoogleAccount (a pending row loses its password on linking) and
-      // by admin approval of every account.
+      // and status. No provider is trusted without `email_verified`. Email/
+      // password rows never have emailVerified (the app sends no email), so
+      // Better Auth's local check is off; the pre-registration takeover it
+      // guards against is closed in prepareGoogleLink, before the link: an
+      // unverified row loses its password and every session, and an admin
+      // outside @gmail.com needs GOOGLE_ADMIN_SUBS.
       accountLinking: {
         enabled: true,
         trustedProviders: [],
@@ -249,6 +250,9 @@ export function createAuth(db: Db, env: AuthEnv) {
     databaseHooks: {
       user: {
         create: {
+          after: async (user, ctx) => {
+            if (ctx?.path === "/callback/:id") await recordGoogleSignUp(db, user);
+          },
           // Gate M0.3: every self-registered user (email or Google) starts pending and banned.
           before: async (user, ctx) => {
             if (ctx?.path === "/callback/:id") {
@@ -274,10 +278,10 @@ export function createAuth(db: Db, env: AuthEnv) {
       },
       account: {
         create: {
-          before: async (account) => ({ data: withoutTokens(account) }),
-          // user_audit: sign-up via Google, or Google linked to an existing account.
-          after: async (account) => {
-            if (account.providerId === GOOGLE_PROVIDER_ID) await recordGoogleAccount(db, account.userId);
+          // Google: checks and cleanup run before the row is inserted; a throw means no link.
+          before: async (account) => {
+            if (account.providerId === GOOGLE_PROVIDER_ID) await prepareGoogleLink(db, account, google?.adminSubs ?? []);
+            return { data: withoutTokens(account) };
           },
         },
         update: {

@@ -28,13 +28,40 @@ export const GOOGLE_PROVIDER_ID = "google";
 export const GOOGLE_CALLBACK_URL = "/";
 export const GOOGLE_ERROR_URL = "/login";
 
-export type GoogleEnv = { clientId: string; clientSecret: string };
+export type GoogleEnv = {
+  clientId: string;
+  clientSecret: string;
+  /** Google account ids (`sub`) allowed to be linked into an admin whose email is not @gmail.com. */
+  adminSubs?: readonly string[];
+};
+
+/** A Google `sub`: digits only. */
+export const GOOGLE_SUB_RE = /^\d{5,40}$/;
+
+/** GOOGLE_ADMIN_SUBS: comma-separated Google `sub` values; anything that is not one is dropped. */
+export function parseGoogleAdminSubs(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => GOOGLE_SUB_RE.test(s));
+}
 
 /** Google sign-in is on only when both variables are set (server-only, never sent to the browser). */
 export function readGoogleEnv(env: Record<string, string | undefined>): GoogleEnv | null {
   const clientId = env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
-  return clientId && clientSecret ? { clientId, clientSecret } : null;
+  return clientId && clientSecret ? { clientId, clientSecret, adminSubs: parseGoogleAdminSubs(env.GOOGLE_ADMIN_SUBS) } : null;
+}
+
+/**
+ * Implicit linking of Google into an admin account (security review 27/12):
+ * a consumer Gmail address is owned by that Google account, so its verified
+ * email is proof enough; any other domain (e.g. a Workspace domain whose
+ * mailbox could be recreated by its owner) needs the Google `sub` on the
+ * GOOGLE_ADMIN_SUBS allowlist.
+ */
+export function mayLinkGoogleToAdmin(email: string, sub: string, adminSubs: readonly string[] = []): boolean {
+  return normalizeEmail(email).endsWith("@gmail.com") || adminSubs.includes(sub);
 }
 
 export const USER_STATUSES = ["pending", "approved", "disabled"] as const;
@@ -55,6 +82,7 @@ export const MESSAGES = {
   registrationPaused: "Registration is temporarily paused. Please try again later.",
   passwordChangeLocked: "Too many wrong current passwords. Try again in 15 minutes.",
   googleEmailNotVerified: "Google has not verified this email address.",
+  googleAdminLinkRefused: "This Google account cannot be linked to an admin account. Sign in with your password.",
 } as const;
 
 /** Error codes returned in Better Auth error bodies. */
@@ -64,6 +92,7 @@ export const ERROR_CODES = {
   temporarilyLocked: "TEMPORARILY_LOCKED",
   registrationPaused: "REGISTRATION_PAUSED",
   googleEmailNotVerified: "GOOGLE_EMAIL_NOT_VERIFIED",
+  googleAdminLinkRefused: "GOOGLE_ADMIN_LINK_REFUSED",
 } as const;
 
 export function normalizeEmail(email: string): string {
