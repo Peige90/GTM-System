@@ -35,25 +35,48 @@ export function sha256File(file: string): Promise<string> {
   });
 }
 
-/** What to do when a Postgres client tool is missing (SETUP phase 1, U6). */
-export const PG_TOOLS_HINT = "Install libpq / postgresql@17: brew install libpq postgresql@17 (SETUP U6).";
+/** What to do when a Postgres client tool is missing (SETUP phase 1, U6): Homebrew, or Postgres.app (no sudo). */
+export const PG_TOOLS_HINT =
+  "Install libpq / postgresql@17: brew install libpq postgresql@17, or Postgres.app from postgresapp.com dragged to Applications (SETUP U6).";
 
-export function tool(name: "pg_dump" | "pg_restore" | "psql"): string {
-  const candidates = [
-    process.env[`GTM_${name.toUpperCase()}`],
+export type PgTool = "pg_dump" | "pg_restore" | "psql";
+
+/**
+ * The one list of places a Postgres client tool may live, in order: GTM_<TOOL> (tests, CI), Homebrew libpq and
+ * postgresql@17 (Apple silicon and Intel prefixes), then Postgres.app in /Applications and ~/Applications
+ * (its `latest` link points at the newest bundled major). Used by the backup and restore tools, the P-11
+ * drill, migrate-excel's backup step and setup:doctor.
+ */
+export function pgToolCandidates(name: PgTool, env: Record<string, string | undefined> = process.env, home: string = env.HOME ?? ""): string[] {
+  return [
+    env[`GTM_${name.toUpperCase()}`],
     `/opt/homebrew/opt/libpq/bin/${name}`,
     `/usr/local/opt/libpq/bin/${name}`,
     `/opt/homebrew/opt/postgresql@17/bin/${name}`,
     `/usr/local/opt/postgresql@17/bin/${name}`,
+    `/Applications/Postgres.app/Contents/Versions/latest/bin/${name}`,
+    ...(home ? [path.join(home, "Applications/Postgres.app/Contents/Versions/latest/bin", name)] : []),
   ].filter((p): p is string => !!p);
-  for (const c of candidates) {
-    try {
-      execFileSync(c, ["--version"], { stdio: "ignore" });
-      return c;
-    } catch {
-      /* try next */
-    }
-  }
+}
+
+/** The first candidate that runs `--version`, or null. `runs` is injectable for tests. */
+export function findPgTool(name: PgTool, opts: { env?: Record<string, string | undefined>; runs?: (bin: string) => boolean } = {}): string | null {
+  const runs =
+    opts.runs ??
+    ((bin: string) => {
+      try {
+        execFileSync(bin, ["--version"], { stdio: "ignore" });
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  return pgToolCandidates(name, opts.env).find(runs) ?? null;
+}
+
+export function tool(name: PgTool): string {
+  const found = findPgTool(name);
+  if (found) return found;
   throw new Error(`${name} not found. ${PG_TOOLS_HINT}`);
 }
 

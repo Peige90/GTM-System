@@ -23,6 +23,7 @@ import {
   parseVercelEnvList,
 } from "./checks";
 import { PRODUCTION_VAR_NAMES, VERCEL_BASE, VERCEL_CLI_VERSION } from "./vercel-env-core";
+import { pgToolCandidates } from "../../tools/backup/lib";
 
 export type DoctorProbes = {
   nodeVersion: string;
@@ -110,8 +111,9 @@ export function realProbes(opts: { repoDir: string; keychain?: string; prodEnvFi
   return {
     nodeVersion: process.version,
     fileVault: () => out("/usr/bin/fdesetup", ["status"]),
+    // Same lookup as the backup tools (Homebrew libpq / postgresql@17, Postgres.app).
     pgDumpVersion: () => {
-      for (const bin of ["/opt/homebrew/opt/libpq/bin/pg_dump", "/usr/local/opt/libpq/bin/pg_dump"]) {
+      for (const bin of pgToolCandidates("pg_dump")) {
         const v = out(bin, ["--version"]);
         if (v !== null) return v;
       }

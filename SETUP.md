@@ -40,11 +40,12 @@ Quyết định của bạn ngày 17/12 (đã ghi vào plan): (1) tích hợp Ne
 | U1: bật MFA cho GitHub, Vercel, email | trang bảo mật của từng tài khoản | bạn tự xác nhận (doctor ghi TODO "MFA") |
 | U2: bật FileVault | System Settings → Privacy & Security → FileVault | doctor: `FileVault on` PASS |
 | Homebrew | https://brew.sh | `brew --version` |
-| U6: công cụ Postgres | `brew install libpq postgresql@17` (major ≥ bản của Neon, ghi ở phase 2) | doctor: `pg_dump … major >= GTM_PROD_PG_MAJOR` PASS |
+| U6: công cụ Postgres | `brew install libpq postgresql@17` (major ≥ bản của Neon, ghi ở phase 2) — hoặc **Postgres.app** (không cần Homebrew/sudo, xem dưới bảng) | doctor: `pg_dump … major >= GTM_PROD_PG_MAJOR` PASS |
 | Cài Vercel CLI bản pin (thư mục riêng, có lockfile) | `pnpm vercel:install` | — |
 | Đăng nhập Vercel CLI | `pnpm vercel login` | — |
 | Nối thư mục với project | `pnpm vercel link` (**không** thêm `--yes`) → chọn **đúng** project GTM (tạo `.vercel/`, đã gitignore). Cuối cùng CLI 69.2.0 hỏi *"Pull development environment variables into .env.local?"* với mặc định **Yes**: gõ **`n`** rồi Enter (Enter trống = Yes = kéo biến về đĩa; `--yes` thì kéo luôn không hỏi) | doctor: `Vercel CLI 69.2.0`, `Vercel project linked` và `No env files written by the Vercel CLI` PASS |
 
+- **U6 bằng Postgres.app (thay Homebrew, khi Homebrew hỏi mật khẩu sudo mà không gõ được):** tải từ https://postgresapp.com (bản có PostgreSQL ≥ 17), **kéo vào Applications** (hoặc `~/Applications`), **mở một lần** để macOS cho phép chạy. **Không cần bấm Start / chạy server**: backup, restore và diễn tập chỉ dùng `pg_dump`, `pg_restore`, `psql` trong `Postgres.app/Contents/Versions/latest/bin`, mọi script (doctor, backup/restore, `test:drill`, `migrate-excel --target production`, job backup hằng tuần) tự tìm ở đó sau các đường Homebrew. Kiểm: `pnpm setup:doctor` → dòng `pg_dump … major >= GTM_PROD_PG_MAJOR` PASS. Phase 3 vẫn cần một Postgres chạy trong máy: với Postgres.app thì bấm **Start** khi làm phase 3 (hoặc dùng `pnpm test:drill`, tự dựng Postgres tạm).
 - **Cấm:** cài `vercel` global hay thêm vào `package.json` của app; chỉ dùng `pnpm vercel …` (bản pin `69.2.0` trong `tools/vercel-cli/`). Xong setup có thể `pnpm vercel logout`.
 - **Cấm:** `vercel env pull`, `vercel pull`, `vercel build`, `vercel dev` (kể cả qua `pnpm vercel …`): cả bốn có thể ghi biến môi trường — gồm chuỗi kết nối role chủ của tích hợp Neon — ra file trên đĩa (`.env.local`, `.vercel/.env.*.local`). Lỡ chạy: xoá ngay các file đó; doctor FAIL khi thấy chúng.
 

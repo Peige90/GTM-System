@@ -4,6 +4,8 @@
 # backup.ts reads it itself).
 set -euo pipefail
 REPO="${0:A:h:h:h}"
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# pg_dump itself is found by tools/backup/lib.ts (Homebrew libpq/postgresql@17 or Postgres.app);
+# Postgres.app is on PATH too for anything run from here.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/Applications/Postgres.app/Contents/Versions/latest/bin:$HOME/Applications/Postgres.app/Contents/Versions/latest/bin:$PATH"
 cd "$REPO"
 exec pnpm --silent exec tsx tools/backup/backup.ts --target production

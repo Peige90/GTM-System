@@ -32,13 +32,13 @@ export function checkFileVault(output: string | null): Row {
 /** `pg_dump --version` output (null: not installed); requiredMajor from prod.env (null: prod.env not ready). */
 export function checkPgDump(output: string | null, requiredMajor: number | null): Row {
   const name = "pg_dump (libpq) major >= GTM_PROD_PG_MAJOR (U6)";
-  if (output === null) return row(name, "TODO", "pg_dump not found", "brew install libpq postgresql@17");
+  if (output === null) return row(name, "TODO", "pg_dump not found", "brew install libpq postgresql@17, or install Postgres.app (postgresapp.com, drag to Applications, open once) — SETUP U6");
   const major = Number(/(\d+)(?:\.\d+)?/.exec(output)?.[1]);
   if (!Number.isFinite(major)) return row(name, "FAIL", "cannot read the pg_dump version");
   if (requiredMajor === null) return row(name, "TODO", `pg_dump ${major}; prod.env not ready, cannot compare`);
   return major >= requiredMajor
     ? row(name, "PASS", `pg_dump ${major} >= ${requiredMajor}`)
-    : row(name, "FAIL", `pg_dump ${major} < ${requiredMajor}`, `brew install postgresql@${requiredMajor} and upgrade libpq.`);
+    : row(name, "FAIL", `pg_dump ${major} < ${requiredMajor}`, `brew install postgresql@${requiredMajor} and upgrade libpq, or update Postgres.app (its latest version bundles a newer pg_dump).`);
 }
 
 export function checkVercelCli(output: string | null, pin: string): Row {
