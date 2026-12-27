@@ -1,8 +1,8 @@
 // Core of `pnpm smoke:prod` (PLAN M7.3 / M7.5, build plan G6/G7), separate from the
 // terminal so the e2e suite runs it against a local production build. Read-only
-// towards business data: it never creates, edits or deletes a record, except the
-// opt-in import probe (synthetic rows only, refused on a database that may hold
-// customer data). Output: check names, counts, HTTP statuses and timings — never a
+// towards business data: it never creates, edits or deletes a record. The opt-in
+// import probe stages and previews synthetic rows, then discards the batch (never
+// committed; checked by smoke-prod with before/after counts). Output: check names, counts, HTTP statuses and timings — never a
 // row value, an email or a password.
 //
 //   dbSmoke      owner connection in a READ ONLY transaction: environment label, P-6,
@@ -17,9 +17,9 @@
 //                after sign-out the app is closed again (AC-13 short)
 //   navigationTimings  page loads and client-side navigations (G4: CSP nonce ⇒ every
 //                page renders per request), p50/p95 against AC-4's 1 s
-//   importProbe  G5 condition: a synthetic app-export file of N Accounts + Prospects rows
-//                through upload → preview → commit in the real UI, each step against
-//                150 s (half of maxDuration) ⇒ PASS or LOWER-CAP
+//   importProbe  G5 condition (cap 10,000, user decision 27/12): a synthetic app-export file of
+//                N Accounts + Prospects rows through upload → preview in the real UI, then
+//                Discard (never committed), each step against 150 s ⇒ PASS or LOWER-CAP
 import type { BrowserContext, Page } from "@playwright/test";
 import { ACC_COLS, DEAL_COLS, PRO_COLS, PROSPECT_TAGS_COL } from "../../src/domain/fields";
 import { DISABLED_AUTH_PATHS, PAGES } from "../../src/server/auth/registry";
@@ -290,20 +290,30 @@ export async function syntheticAppExport(rows: number, at = new Date()): Promise
 }
 
 export type ProbeVerdict = "PASS" | "LOWER-CAP" | "BLOCKED" | "FAILED";
-export type ProbeResult = { verdict: ProbeVerdict; rows: number; fileBytes: number; stageMs?: number; previewMs?: number; commitMs?: number; budgetMs: number; detail: string };
+export type ProbeResult = { verdict: ProbeVerdict; rows: number; fileBytes: number; stageMs?: number; previewMs?: number; discarded?: boolean; budgetMs: number; detail: string };
 
-/** G5 condition: every step < 150 s ⇒ PASS; any step ≥ 150 s ⇒ LOWER-CAP (rerun with fewer rows, set MAX_APP_EXPORT_ROWS to what passes). */
-export function probeVerdict(steps: { stageMs: number; previewMs: number; commitMs: number }, rows: number, budgetMs = IMPORT_ENGINE_BUDGET_MS): Pick<ProbeResult, "verdict" | "detail"> {
-  const worst = Math.max(steps.stageMs, steps.previewMs, steps.commitMs);
-  if (worst < budgetMs) return { verdict: "PASS", detail: `every step under ${budgetMs / 1000} s at ${rows} rows; keep MAX_APP_EXPORT_ROWS = ${MAX_APP_EXPORT_ROWS}` };
-  const next = Math.max(1_000, Math.floor((rows * budgetMs) / worst / 1_000) * 1_000);
-  return { verdict: "LOWER-CAP", detail: `slowest step ${Math.round(worst / 1000)} s ≥ ${budgetMs / 1000} s at ${rows} rows: rerun with --rows ${Math.min(next, 10_000)} and set MAX_APP_EXPORT_ROWS to the largest row count whose every step passes` };
+/**
+ * G5 condition, user decision 27/12 (cap 10,000): stage and preview each < 150 s ⇒ PASS (and a note when the
+ * preview used under half of that: raising the cap could be considered, after measuring the larger size);
+ * a step ≥ 150 s ⇒ LOWER-CAP. The commit is never run on production (see importProbe); on the Mac it took
+ * about as long as the preview.
+ */
+export function probeVerdict(steps: { stageMs: number; previewMs: number }, rows: number, budgetMs = IMPORT_ENGINE_BUDGET_MS): Pick<ProbeResult, "verdict" | "detail"> {
+  const worst = Math.max(steps.stageMs, steps.previewMs);
+  if (worst >= budgetMs) {
+    const next = Math.max(1_000, Math.floor((rows * budgetMs) / worst / 1_000) * 1_000);
+    return { verdict: "LOWER-CAP", detail: `slowest step ${Math.round(worst / 1000)} s ≥ ${budgetMs / 1000} s at ${rows} rows: rerun with --rows ${next} and set MAX_APP_EXPORT_ROWS to the largest row count whose steps pass` };
+  }
+  const headroom = steps.previewMs < budgetMs / 2 ? `; preview used under half the budget: raising the cap above ${MAX_APP_EXPORT_ROWS} could be considered (measure the larger size first)` : "";
+  return { verdict: "PASS", detail: `stage and preview under ${budgetMs / 1000} s at ${rows} rows (commit not run on production; on the Mac it took about as long as the preview)${headroom}` };
 }
 
 /**
- * Upload → preview → commit of the synthetic file through the app (admin page). The caller must have checked
- * that the target may take synthetic rows (smoke-prod: environment `test`, or every business table empty and
- * no migrate-excel batch). The PII gate of a production database refuses the upload: verdict BLOCKED.
+ * The G5 probe on the deployed app, safe on a database with customer data (it runs after M7.4): upload (stage)
+ * → preview of a synthetic app-export file in the real UI, then **Discard** — the batch's staged rows are dropped
+ * and it ends `expired`; nothing is committed, no business record is written, data_version does not move. The
+ * caller (smoke-prod) checks that afterwards with a read-only count of every business table. Before the data
+ * migration the production import gate refuses the upload: verdict BLOCKED.
  */
 export async function importProbe(page: Page, baseUrl: string, rows: number): Promise<ProbeResult> {
   const bytes = await syntheticAppExport(rows);
@@ -318,7 +328,7 @@ export async function importProbe(page: Page, baseUrl: string, rows: number): Pr
   const stageMs = Date.now() - t;
   const body = (await res.json().catch(() => null)) as { batchId?: string; code?: string } | null;
   if (res.status() !== 201 || !body?.batchId) {
-    if (body?.code === "PII_GATE") return { ...base, stageMs, verdict: "BLOCKED", detail: "the production import gate (PII_GATE) refuses imports until migrate-excel has run" };
+    if (body?.code === "PII_GATE") return { ...base, stageMs, verdict: "BLOCKED", detail: "the production import gate refuses imports until migrate-excel has run: run the probe after M7.4" };
     return { ...base, stageMs, verdict: "FAILED", detail: `upload answered ${res.status()} ${body?.code ?? ""}`.trim() };
   }
   await page.goto(url(`/import/${body.batchId}`));
@@ -327,9 +337,7 @@ export async function importProbe(page: Page, baseUrl: string, rows: number): Pr
   await page.getByTestId("import-preview").click();
   await page.getByTestId("import-summary").waitFor({ timeout: 300_000 });
   const previewMs = Date.now() - t;
-  t = Date.now();
-  await page.getByTestId("import-commit").click();
-  await page.getByText("Import committed.").waitFor({ timeout: 300_000 });
-  const commitMs = Date.now() - t;
-  return { ...base, stageMs, previewMs, commitMs, ...probeVerdict({ stageMs, previewMs, commitMs }, rows) };
+  await page.getByTestId("import-discard").click();
+  await page.waitForURL((u) => new URL(u).pathname === "/import", { timeout: 60_000 });
+  return { ...base, stageMs, previewMs, discarded: true, ...probeVerdict({ stageMs, previewMs }, rows) };
 }

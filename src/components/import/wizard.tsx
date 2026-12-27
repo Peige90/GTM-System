@@ -8,7 +8,7 @@
 // numbers and asks again.
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { commitAction, previewAction } from "@/server/actions/import";
+import { commitAction, discardAction, previewAction } from "@/server/actions/import";
 import type { BatchDetail } from "@/server/queries/imports";
 import type { ImportSummary } from "@/server/services/ingest";
 import { formatInt } from "../ui/format";
@@ -201,6 +201,8 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
       router.refresh();
     }, { refresh: false });
 
+  const runDiscard = () => w.run(() => discardAction(batch.id), () => router.push("/import"), { refresh: false });
+
   const rowsToWrite = summary ? summary.rows - summary.skippedRows.length : 0;
   // A field chosen for two columns of one sheet (the preview would refuse it): said before Next.
   const duplicates = [...new Set(mapping.flatMap((m) => Object.values(m).filter((f, i, all) => f && f !== "ignore" && all.indexOf(f) !== i)))];
@@ -347,6 +349,9 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
               <Icon name="lock" size={16} className="text-leaf" /> All or nothing: if any row fails, nothing is written. Locked fields stay as you set them.
             </p>
             <div className="flex gap-2">
+              <Button onClick={runDiscard} disabled={w.pending} data-testid="import-discard">
+                Discard
+              </Button>
               <Button onClick={() => setStep(appExport ? "source" : "map")} disabled={w.pending}>
                 {appExport ? "Back to source" : "Back to mapping"}
               </Button>

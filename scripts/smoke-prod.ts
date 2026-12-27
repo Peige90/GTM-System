@@ -4,10 +4,11 @@
 //
 //   pnpm smoke:prod --target production --mode pre-data  [--viewer <email>]    M7.3 (schema, no customer data)
 //   pnpm smoke:prod --target production --mode with-data --viewer <email>      M7.5 (AC-13 short, AC-6, AC-20, P-6)
-//   pnpm smoke:prod --target production --perf --admin <email> [--rows 20000] [--no-import]
-//        G4: page timings; G5: synthetic app-export upload → preview → commit (PASS / LOWER-CAP).
-//        The import probe only runs on a database without customer data (every business table empty
-//        except goals/goal_audit, no migrate-excel batch) or one labelled `test`.
+//   pnpm smoke:prod --target production --perf --admin <email> [--rows 10000] [--no-import]
+//        G4: page timings; G5 (user decision 27/12: cap 10,000): synthetic app-export upload → preview,
+//        then Discard — never committed (PASS / LOWER-CAP). Runs AFTER M7.4 (the import gate blocks it
+//        before). Every business table is counted before and after (read-only): anything but the one
+//        discarded import_batches row, or a moved data_version, FAILS the run.
 //   Local: --target local --url http://127.0.0.1:<port> (database: GTM_LOCAL_DATABASE_URL, owner).
 //
 // Passwords of the viewer / admin accounts are asked for (hidden), kept in memory, never printed.
@@ -70,25 +71,29 @@ async function main(): Promise<number> {
 
   const results: CheckResult[] = [];
   const extra: string[] = [];
-  let mayImport = false;
+  type Snap = { counts: Record<string, number>; dataVersion: number; env: string | null };
+  let before: Snap | undefined;
+  const snapshot = async (): Promise<Snap> => {
+    const c = await target.pool.connect();
+    try {
+      return await readOnly(c, async (sql) => ({
+        counts: await businessCounts(sql),
+        dataVersion: Number((await sql<{ v: string }>("SELECT data_version::text AS v FROM gtm.app_meta WHERE id = 1"))[0]!.v),
+        env: (await sql<{ e: string | null }>("SELECT environment AS e FROM gtm.app_meta WHERE id = 1"))[0]!.e,
+      }));
+    } finally {
+      c.release();
+    }
+  };
   try {
     const client = await target.pool.connect();
     try {
       const ownerRole = (await client.query<{ u: string }>("SELECT current_user AS u")).rows[0]!.u;
       if (mode) results.push(...(await readOnly(client, (sql) => dbSmoke(sql, { mode, ownerRole, expectEnvironment: production ? "production" : undefined }))));
-      if (perf) {
-        const [env] = (await client.query<{ environment: string | null }>("SELECT environment FROM gtm.app_meta WHERE id = 1")).rows;
-        const counts = await readOnly(client, businessCounts);
-        const migrated = Number((await client.query<{ n: number }>("SELECT count(*)::int AS n FROM gtm.import_batches WHERE llm_source = 'migrate-excel'")).rows[0]!.n);
-        const empty = Object.entries(counts).every(([t, n]) => n === 0 || t === "goals" || t === "goal_audit");
-        mayImport = env?.environment === "test" || (empty && migrated === 0);
-      }
     } finally {
       client.release();
     }
-  } finally {
-    await target.pool.end();
-  }
+    if (perf && !argv.includes("--no-import")) before = await snapshot();
 
   if (mode) results.push(...(await httpSmoke(baseUrl, { headers })));
 
@@ -111,19 +116,25 @@ async function main(): Promise<number> {
         results.push(...nav.results);
         if (argv.includes("--no-import")) {
           extra.push("IMPORT PROBE skipped (--no-import)");
-        } else if (!mayImport) {
-          results.push({ name: "import probe (G5)", ok: false, detail: "refused: the database may hold customer data (a business table has rows or migrate-excel has run). Synthetic rows only go to an empty database." });
         } else {
           const p = await importProbe(page, baseUrl, rows);
-          extra.push(`IMPORT PROBE ${p.verdict}: ${p.rows} rows, file ${p.fileBytes} bytes, stage ${p.stageMs ?? "-"} ms, preview ${p.previewMs ?? "-"} ms, commit ${p.commitMs ?? "-"} ms (budget ${p.budgetMs} ms per step) — ${p.detail}`);
-          results.push({ name: "import probe (G5): every step under half of maxDuration", ok: p.verdict === "PASS", detail: p.verdict });
-          if (p.verdict === "PASS" && production) extra.push("The probe committed synthetic rows: empty the business tables before migrate-excel (it refuses otherwise).");
+          extra.push(`IMPORT PROBE ${p.verdict}: ${p.rows} rows, file ${p.fileBytes} bytes, stage ${p.stageMs ?? "-"} ms, preview ${p.previewMs ?? "-"} ms, discarded ${p.discarded ? "yes" : "no"} (budget ${p.budgetMs} ms per step) — ${p.detail}`);
+          results.push({ name: "import probe (G5): stage and preview under half of maxDuration", ok: p.verdict === "PASS", detail: p.verdict });
+          // Nothing may have been written but the one discarded batch row (read-only counts, owner connection).
+          const after = await snapshot();
+          const moved = Object.entries(after.counts).filter(([t, n]) => n !== (before!.counts[t] ?? 0) + (t === "import_batches" && p.stageMs !== undefined && p.verdict !== "BLOCKED" && p.verdict !== "FAILED" ? 1 : 0)).map(([t, n]) => `${t} ${before!.counts[t]} → ${n}`);
+          if (after.dataVersion !== before!.dataVersion) moved.push(`data_version ${before!.dataVersion} → ${after.dataVersion}`);
+          results.push({ name: "import probe wrote nothing (only its discarded batch row)", ok: moved.length === 0, ...(moved.length ? { detail: moved.join("; ") } : { detail: "every business table unchanged" }) });
         }
         await context.close();
       }
     } finally {
       await browser.close();
     }
+  }
+
+  } finally {
+    await target.pool.end();
   }
 
   const lines = [...formatResults(results), ...extra];

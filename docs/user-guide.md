@@ -14,7 +14,7 @@ Mở **Export** ở sidebar (hoặc nút Export ở Dashboard, hoặc nút "Expo
 - **Recovery file** (để quay lại quy trình Excel cũ): luôn là toàn bộ database, đủ 6 sheet mà `gtm_merge.py` đọc. Đổi tên thành `GTM_Prospect_Database.xlsx`, đặt vào một thư mục có thư mục `Inbox/` trống, rồi chạy `python3 tools/gtm_merge.py --root=<thư mục>`. File không chứa: timeline ngoài History và Notes, nguồn của mục Research, alias của prospect, khoá trường, người dùng app.
 
 ### Nhập lại file đã export
-Trang Import nhận lại file Data export (sửa trong Excel rồi upload). App nhận ra đây là file export: mỗi cột ghi vào đúng trường cùng tên, sheet Deals bị bỏ qua, file chưa sửa thì không đổi gì. Giới hạn: tối đa 20.000 dòng Accounts + Prospects cho file export (file research thường: 5.000 dòng), 4 MB.
+Trang Import nhận lại file Data export (sửa trong Excel rồi upload). App nhận ra đây là file export: mỗi cột ghi vào đúng trường cùng tên, sheet Deals bị bỏ qua, file chưa sửa thì không đổi gì. Giới hạn: tối đa 10.000 dòng Accounts + Prospects cho file export (file research thường: 5.000 dòng), 4 MB.
 
 ### Lưu ý an toàn
 - Ô có nội dung bắt đầu bằng `=`, `+`, `-`, `@` (ví dụ một ghi chú "=SUM…") được ghi là **chữ**, định dạng Text, nên Excel không chạy nó như công thức, kể cả khi bạn sửa ô đó.

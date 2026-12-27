@@ -1,5 +1,5 @@
-// App-export re-import at the cap the user set on 27/12 (gate G5, C2): 20,000
-// Accounts + Prospects rows (Deals not counted, D9 skips them) through the real
+// App-export re-import at the cap the user set on 27/12 (gate G5, C2; lowered from 20,000 to 10,000 at G6):
+// 10,000 Accounts + Prospects rows (Deals not counted, D9 skips them) through the real
 // upload path (stage → preview → commit) on the real-size synthetic snapshot.
 // The file is the full export of that snapshot plus new accounts, each with one
 // new prospect (new rows are the expensive case: PY's account matching and
@@ -56,7 +56,7 @@ async function appExportFile(target: number): Promise<{ bytes: Uint8Array; count
   return { bytes, counted: accounts.length - 1 + prospects.length - 1 };
 }
 
-describe("app-export re-import at 20,000 rows (C2, user decision 27/12)", () => {
+describe("app-export re-import at the 10,000-row cap (C2, user decisions 27/12)", () => {
   it("stage, preview and commit each stay under half of maxDuration; the zip guard holds; one row more is refused", async () => {
     const { bytes, counted } = await appExportFile(MAX_APP_EXPORT_ROWS);
     expect(counted).toBe(MAX_APP_EXPORT_ROWS);
@@ -76,7 +76,7 @@ describe("app-export re-import at 20,000 rows (C2, user decision 27/12)", () => 
     console.info(
       JSON.stringify({ event: "perf_app_export_import", counted, fileBytes: bytes.byteLength, expandedBytes: expanded, entryCap: XLSX_LIMITS.entryBytes, totalCap: XLSX_LIMITS.totalBytes, accountsNew: summary.accountsNew, prospectsNew: summary.prospectsNew, reviewsNew: summary.reviewsNew, stageMs: Math.round(stageMs), previewMs: Math.round(previewMs), commitMs: Math.round(commitMs), budgetMs: IMPORT_ENGINE_BUDGET_MS }),
     );
-    expect(summary.accountsNew + summary.prospectsNew).toBeGreaterThan(15_000);
+    expect(summary.accountsNew + summary.prospectsNew).toBeGreaterThan(5_000);
     for (const ms of [stageMs, previewMs, commitMs]) expect(ms).toBeLessThan(IMPORT_ENGINE_BUDGET_MS);
     const tooMany = await appExportFile(MAX_APP_EXPORT_ROWS + 1);
     expect(isDomainError(await stageUpload(admin, { name: "too-many.xlsx", bytes: tooMany.bytes }).catch((e: unknown) => e), "IMPORT_TOO_MANY_ROWS")).toBe(true);

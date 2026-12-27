@@ -54,7 +54,7 @@ test("viewer (AC-20, AC-13 short): read pages without write controls, admin page
   expect(results[1]!.detail).toBe("6 pages");
 });
 
-test("perf: page timings and the import probe (synthetic app export, upload → preview → commit)", async ({ browser }) => {
+test("perf: page timings and the import probe (synthetic app export, upload → preview → discard; nothing written)", async ({ browser }) => {
   test.setTimeout(240_000);
   const page = await (await freshContext(browser)).newPage();
   const admin = newCredentials("Smoke Admin");
@@ -66,11 +66,17 @@ test("perf: page timings and the import probe (synthetic app export, upload → 
   const nav = await navigationTimings(page, base, { samples: 2 });
   expect(nav.timings.map((t) => `${t.kind} ${t.page}`)).toEqual(["load /", "load /accounts", "load /accounts?mode=prospects", "load /campaigns", "navigate /accounts", "navigate /campaigns", "navigate /"]);
   for (const t of nav.timings) expect(t.p95).toBeGreaterThan(0);
+  // Preview only, then Discard: nothing committed, no business record, data_version unchanged, staged rows gone.
+  const dv = async () => Number((await owner.query("SELECT data_version FROM gtm.app_meta")).rows[0].data_version);
+  const counts = async () => (await owner.query("SELECT (SELECT count(*) FROM gtm.accounts)::int AS a, (SELECT count(*) FROM gtm.prospects)::int AS p, (SELECT count(*) FROM gtm.timeline_events)::int AS e, (SELECT count(*) FROM gtm.merge_reviews)::int AS r")).rows[0];
+  const [dv0, c0] = [await dv(), await counts()];
   const probe = await importProbe(page, base, 6);
-  expect(probe).toMatchObject({ verdict: "PASS", rows: 6 });
-  expect(probe.previewMs! + probe.commitMs! + probe.stageMs!).toBeGreaterThan(0);
-  const made = await owner.query<{ n: number }>("SELECT count(*)::int AS n FROM gtm.accounts WHERE account_key LIKE 'perf-probe-%.example'");
-  expect(made.rows[0]!.n).toBe(3);
+  expect(probe).toMatchObject({ verdict: "PASS", rows: 6, discarded: true });
+  expect(probe.previewMs! + probe.stageMs!).toBeGreaterThan(0);
+  expect(await dv()).toBe(dv0);
+  expect(await counts()).toEqual(c0);
+  expect((await owner.query("SELECT count(*)::int AS n FROM gtm.accounts WHERE account_key LIKE 'perf-probe-%.example'")).rows[0].n).toBe(0);
+  expect((await owner.query("SELECT status, staged_rows IS NULL AS cleared, error_code FROM gtm.import_batches WHERE file_name = 'perf-probe-app-export.xlsx' ORDER BY created_at DESC LIMIT 1")).rows[0]).toEqual({ status: "expired", cleared: true, error_code: "DISCARDED" });
 });
 
 test("the CLI prints statuses and counts only, and exits 1 when a check fails", async () => {

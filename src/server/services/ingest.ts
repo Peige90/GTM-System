@@ -109,8 +109,8 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   const tables = mode === "app-export" ? read.filter((t) => t.sheet === APP_EXPORT_SHEETS.accounts || t.sheet === APP_EXPORT_SHEETS.prospects) : read;
   const rows = tables.reduce((n, t) => n + t.body.length, 0);
   const mapping: TableMapping[] = tables.map((t) => [...t.mapping]);
-  // Caps: an app export 20,000 Accounts + Prospects rows (user, 27/12); a research file 5,000 rows.
-  if (mode === "app-export" && rows > MAX_APP_EXPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The exported file has more than 20,000 account and prospect rows.", { rows });
+  // Caps: an app export 10,000 Accounts + Prospects rows (user, 27/12, lowered from 20,000); a research file 5,000 rows.
+  if (mode === "app-export" && rows > MAX_APP_EXPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The exported file has more than 10,000 account and prospect rows.", { rows });
   if (mode === "standard" && rows > MAX_IMPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The file has more than 5,000 rows.", { rows });
   const stored: StoredTable[] = tables.map((t) => ({ sheet: t.sheet, headers: t.headers, body: t.body.map((r) => r.map(encode)) }));
   let llm = guessLlm(name);
@@ -365,6 +365,22 @@ async function writeResearch(
 }
 
 /** Data version the batch was previewed at (UI shows "preview is stale" before commit). */
+/**
+ * Discard a staged (or failed) import without committing it (G6): its staged rows are dropped and it becomes
+ * `expired` with error code DISCARDED — the same end state as the daily expiry, so nothing new in the schema.
+ * Writes no business record and does not touch data_version. Used by the wizard's "Discard" and by the
+ * production perf probe (smoke:prod --perf: preview only, then discard).
+ */
+export async function discard(ctx: ServiceCtx, batchId: string): Promise<{ discarded: boolean }> {
+  assertAdmin(ctx);
+  const id = z.uuid().parse(batchId);
+  const { rows } = await ctx.db.execute<{ id: string }>(sql`
+    UPDATE gtm.import_batches SET status = 'expired', staged_rows = NULL, error_code = 'DISCARDED'
+    WHERE id = ${id} AND status IN ('staged', 'failed') RETURNING id`);
+  log.info("import_discarded", { discarded: rows.length });
+  return { discarded: rows.length === 1 };
+}
+
 export async function batchPreviewVersion(ctx: ServiceCtx, batchId: string): Promise<{ preview: number | null; current: number }> {
   assertAdmin(ctx);
   const b = await loadBatch(ctx.db, batchId);

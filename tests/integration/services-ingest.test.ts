@@ -10,7 +10,7 @@ import { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, inject, it } from "vitest";
 import { isDomainError } from "@/domain/errors";
 import { dataHealth } from "@/server/queries/dashboard";
-import { commit, MAX_IMPORT_ROWS, MAX_UPLOAD_BYTES, preview, stageUpload } from "@/server/services/ingest";
+import { commit, discard, MAX_IMPORT_ROWS, MAX_UPLOAD_BYTES, preview, stageUpload } from "@/server/services/ingest";
 import { saveColumns } from "@/server/services/preferences";
 import { setOutcome } from "@/server/services/records";
 import { loadSnapshot } from "@/server/services/snapshot";
@@ -174,6 +174,25 @@ async function xlsx(tables: ReturnType<typeof exportTables>): Promise<Uint8Array
   }
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
+
+describe("discard (G6: wizard Discard, production perf probe)", () => {
+  it("drops the staged rows and ends the batch expired; writes no record, keeps data_version; the batch can no longer commit", async () => {
+    const staged = await stageUpload(admin, { name: "discard-me.csv", bytes: csv("Company,Website\nDiscard Synthetic Co,discard-synthetic.example\n") });
+    const summary = await preview(admin, staged.batchId);
+    const dv = await dataVersion(owner);
+    const before = await one<{ n: number }>(owner, "SELECT count(*)::int AS n FROM gtm.accounts");
+    await expect(discard(serviceCtx(app, "viewer"), staged.batchId)).rejects.toThrow(/admin/);
+    expect(await discard(admin, staged.batchId)).toEqual({ discarded: true });
+    expect(await one(owner, "SELECT status, staged_rows IS NULL AS cleared, error_code FROM gtm.import_batches WHERE id = $1", [staged.batchId])).toEqual({ status: "expired", cleared: true, error_code: "DISCARDED" });
+    expect(await dataVersion(owner)).toBe(dv);
+    expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.accounts")).toEqual(before);
+    const err = await commit(admin, staged.batchId, summary.previewId).catch((e: unknown) => e);
+    expect(isDomainError(err)).toBe(true);
+    expect(await one<{ n: number }>(owner, "SELECT count(*)::int AS n FROM gtm.accounts WHERE account_key = 'discard-synthetic.example'")).toEqual({ n: 0 });
+    // Already expired (or committed): nothing to discard.
+    expect(await discard(admin, staged.batchId)).toEqual({ discarded: false });
+  });
+});
 
 describe("D9 app export (AC-12)", () => {
   it("re-importing an unedited export: recognised, empty ChangeSet, no research, nothing but the batch row written", async () => {

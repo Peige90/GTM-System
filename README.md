@@ -80,7 +80,7 @@ Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refus
 - `pnpm db:migrate:prod` — production backup first (stops if it fails), label check, migrations, label `production`.
 - `pnpm check:db [--target production] [--roles-only | --cron | --hmac-canary <email> | --pre-pii]` — P-6, read-only;
   `--pre-pii` adds the forensic comparison with a freshly migrated baseline and writes the signed G-PII PASS record.
-- `pnpm smoke:prod --target production (--mode pre-data|with-data [--viewer <email>] | --perf --admin <email>)` — M7.3/M7.5 smoke.
+- `pnpm smoke:prod --target production (--mode pre-data|with-data [--viewer <email>] | --perf --admin <email>)` — M7.3/M7.5 smoke; `--perf` previews a synthetic 10,000-row app export and discards it (never committed).
 - `pnpm create-admin --target production`, `pnpm unlock-user [--target production] <email>` — HMAC key from
   Keychain `gtm-auth-secret`; unlock-user clears every failure scope of the email (warns when 0 rows).
 - Table groups (`src/server/db/table-groups.ts`, every gtm table classified; unit-tested) give the explicit,
