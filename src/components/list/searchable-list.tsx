@@ -134,8 +134,8 @@ export function SearchableList(p: Props) {
           Try again, or clear the search box.
         </Notice>
       )}
-      {p.bulk && selected.size > 0 && <BulkTagBar mode={p.mode} ids={[...selected]} allTags={p.bulk.tags} onDone={() => undefined} />}
       <ListTable
+        bulkBar={p.bulk ? <BulkTagBar mode={p.mode} ids={[...selected]} allTags={p.bulk.tags} onDone={() => undefined} /> : undefined}
         resetColumns={p.resetColumns}
         selection={
           p.bulk

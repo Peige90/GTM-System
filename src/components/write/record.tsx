@@ -6,7 +6,7 @@
 // Step 1 writes nothing and returns the collision; step 2 sends the same patch
 // with the collision's data_version; STALE re-runs step 1 and shows the new state.
 import { usePathname, useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   setNextActionAction as accountNextAction,
   setOutcomeAction as accountOutcome,
@@ -26,7 +26,7 @@ import { OUTCOMES, STATUSES } from "@/domain/vocab";
 import { formatDay } from "../ui/format";
 import { Icon } from "../ui/icons";
 import { StatusChip } from "../ui/primitives";
-import { Button, Dialog, EditIcon, ErrorText, inputClass, useWrite } from "./kit";
+import { Button, Dialog, EditIcon, ErrorText, inputClass, useDismiss, useWrite } from "./kit";
 
 export type Entity = "account" | "prospect";
 
@@ -36,6 +36,11 @@ const ACTIONS = {
 } as const;
 
 type UpdateData = { kind: "updated"; dataVersion: number; mergedInto: string | null } | CollisionView;
+
+/** What the merge dialog says moves with the record being edited (D13 step 2). */
+export type MergeInfo = { label: string; prospects?: number; tags: number };
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The lock mark of a field set by hand; admins get an Unlock button next to it. */
 export function LockMark({ entity, id, field, locked, canEdit, label }: { entity: Entity; id: string; field: string; locked: boolean; canEdit: boolean; label: string }) {
@@ -63,7 +68,25 @@ export function LockMark({ entity, id, field, locked, canEdit, label }: { entity
 }
 
 /** D13 step 2: confirm the merge the edit implies, or cancel (nothing was written). */
-function MergeDialog({ entity, id, patch, collision, onClose, onDone }: { entity: Entity; id: string; patch: Record<string, string | null>; collision: CollisionView; onClose: () => void; onDone: (d: UpdateData) => void }) {
+function MergeDialog({
+  entity,
+  id,
+  patch,
+  fieldLabel,
+  info,
+  collision,
+  onClose,
+  onDone,
+}: {
+  entity: Entity;
+  id: string;
+  patch: Record<string, string | null>;
+  fieldLabel: string;
+  info: MergeInfo;
+  collision: CollisionView;
+  onClose: () => void;
+  onDone: (d: UpdateData) => void;
+}) {
   const [c, setC] = useState(collision);
   const [note, setNote] = useState<string | null>(null);
   const w = useWrite();
@@ -87,26 +110,43 @@ function MergeDialog({ entity, id, patch, collision, onClose, onDone }: { entity
         },
       },
     );
+  const target = c.record?.label;
+  const moves =
+    entity === "account"
+      ? `Its ${plural(info.prospects ?? 0, "prospect")}, ${plural(info.tags, "tag")} and its timeline move to ${target}, and its key becomes an alias of ${target}.`
+      : `Its ${plural(info.tags, "tag")} and its timeline move to ${target}; its LinkedIn and email become aliases of ${target}.`;
   return (
-    <Dialog title={c.record ? `Merge into ${c.record.label}?` : "Merge prospects?"} eyebrow="Same key as another record" onClose={onClose} testId="merge-dialog">
-      <p>
-        {c.record
-          ? `With this change the ${entity} gets the same key as ${c.record.label}. Saving merges it into ${c.record.label}: its prospects, tags and timeline move there, and the value you typed is kept and locked.`
-          : "With this change some prospects of this account get the same key. Saving merges them."}
-      </p>
+    <Dialog title={target ? `Merge into ${target}?` : "Merge prospects?"} eyebrow="Same key as another record" onClose={onClose} testId="merge-dialog">
+      {target ? (
+        <>
+          <p className="font-medium text-forest">
+            {info.label} will be merged into {target} and cannot be separated again.
+          </p>
+          <p>{moves}</p>
+          <p>
+            {target} keeps its own values; fields it has empty take the values of {info.label}. The {fieldLabel} you typed is saved on {target} and locked.
+          </p>
+        </>
+      ) : (
+        <p className="font-medium text-forest">With this change some prospects of {info.label} get the same key. Saving merges each pair below; a merged prospect cannot be separated again.</p>
+      )}
       {c.prospects.length > 0 && (
         <div>
-          <p className="eyebrow text-cool-gray">Prospects merged by this change</p>
+          <p className="eyebrow text-cool-gray">Prospects merged by this change · removed → kept</p>
           <ul className="mt-1 space-y-1" data-testid="merge-prospects">
             {c.prospects.map((p) => (
               <li key={p.id} className="rounded-lg bg-admin-bg px-3 py-1.5">
-                {p.label} <span className="text-cool-gray">→</span> <span className="font-medium text-forest">{p.withLabel}</span>
+                <span className="text-cool-gray line-through decoration-cool-gray/50">{p.label}</span> <span className="text-cool-gray">→</span> <span className="font-medium text-forest">{p.withLabel}</span>
               </li>
             ))}
           </ul>
         </div>
       )}
-      {note && <p className="rounded-lg bg-amber-bg px-3 py-2 text-amber">{note}</p>}
+      {note && (
+        <p role="alert" className="rounded-lg bg-amber-bg px-3 py-2 text-amber">
+          {note}
+        </p>
+      )}
       <ErrorText error={w.error} />
       <div className="flex justify-end gap-2 pt-2">
         <Button onClick={onClose} disabled={w.pending}>
@@ -145,6 +185,7 @@ export function InlineField({
   display,
   className = "",
   testId,
+  merge,
 }: {
   entity: Entity;
   id: string;
@@ -158,6 +199,8 @@ export function InlineField({
   display?: ReactNode;
   className?: string;
   testId?: string;
+  /** The record being edited, for the merge dialog (its label, prospect and tag counts). */
+  merge?: MergeInfo;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value ?? "");
@@ -177,6 +220,16 @@ export function InlineField({
       }
     }, { refresh: false });
   };
+  const cancel = () => {
+    setEditing(false);
+    setDraft(value ?? "");
+  };
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      cancel();
+    }
+  };
   const shown = display ?? (value ? (kind === "date" ? formatDay(value) : value) : <span className="text-cool-gray">—</span>);
   return (
     <div className={className} data-testid={testId ?? `field-${field}`}>
@@ -188,7 +241,7 @@ export function InlineField({
         {editing ? (
           <div className="space-y-1">
             {options ? (
-              <select value={draft} onChange={(e) => setDraft(e.target.value)} className={inputClass} aria-label={label} autoFocus>
+              <select value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys} className={inputClass} aria-label={label} autoFocus>
                 <option value="">(empty)</option>
                 {options.map((o) => (
                   <option key={o} value={o}>
@@ -197,7 +250,7 @@ export function InlineField({
                 ))}
               </select>
             ) : kind === "long" ? (
-              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={4} className={inputClass} aria-label={label} autoFocus />
+              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys} rows={4} className={inputClass} aria-label={label} autoFocus />
             ) : (
               <input
                 type={kind === "date" ? "date" : "text"}
@@ -205,7 +258,7 @@ export function InlineField({
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") save();
-                  if (e.key === "Escape") setEditing(false);
+                  else keys(e);
                 }}
                 className={inputClass}
                 aria-label={label}
@@ -216,7 +269,7 @@ export function InlineField({
               <Button size="sm" tone="primary" onClick={save} disabled={w.pending}>
                 Save
               </Button>
-              <Button size="sm" tone="ghost" onClick={() => (setEditing(false), setDraft(value ?? ""))}>
+              <Button size="sm" tone="ghost" onClick={cancel}>
                 Cancel
               </Button>
             </div>
@@ -234,6 +287,8 @@ export function InlineField({
           entity={entity}
           id={id}
           patch={collision.patch}
+          fieldLabel={label}
+          info={merge ?? { label: value ?? "This record", tags: 0 }}
           collision={collision.c}
           onClose={() => {
             // Nothing was written: the field shows its stored value again.
@@ -259,10 +314,12 @@ export function InlineField({
  */
 export function StatusMenu({ entity, id, status, current = status, canEdit, label = "Status" }: { entity: Entity; id: string; status: string; current?: string; canEdit: boolean; label?: string }) {
   const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
   const w = useWrite();
+  useDismiss(open, box, () => setOpen(false));
   if (!canEdit) return <StatusChip status={status} />;
   return (
-    <span className="relative inline-flex flex-col">
+    <span ref={box} className="relative inline-flex flex-col">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`${label}: ${status}. Change`} className="inline-flex items-center gap-1" data-testid={`${entity}-status-button`}>
         <StatusChip status={status} />
         <Icon name="chevron" size={14} className="text-cool-gray" />
@@ -323,14 +380,14 @@ export function OutcomeField({ entity, id, outcome, locked, canEdit, display }: 
 }
 
 /** Next action and its due date, set together (both locked). */
-export function NextActionField({ entity, id, text, due, locked, canEdit, today }: { entity: Entity; id: string; text: string | null; due: string | null; locked: boolean; canEdit: boolean; today: string }) {
+export function NextActionField({ entity, id, text, due, locked, canEdit, today, className = "" }: { entity: Entity; id: string; text: string | null; due: string | null; locked: boolean; canEdit: boolean; today: string; className?: string }) {
   const [editing, setEditing] = useState(false);
   const [t, setT] = useState(text ?? "");
   const [d, setD] = useState(due ?? "");
   const w = useWrite();
   const overdue = due !== null && due <= today;
   return (
-    <div data-testid="field-next-action">
+    <div data-testid="field-next-action" className={className} onKeyDown={(e) => editing && e.key === "Escape" && setEditing(false)}>
       <dt className="eyebrow flex items-center gap-1 text-cool-gray">
         Next action <LockMark entity={entity} id={id} field="next_action" locked={locked} canEdit={canEdit} label="Next action" />
       </dt>

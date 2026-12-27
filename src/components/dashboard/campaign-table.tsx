@@ -1,6 +1,7 @@
 // Campaign results table (SPEC §3.2f, §3.9): In campaign, Contacted, Meetings
 // and QL with "% of contacted". Every number links to the list it counts.
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { listHref } from "../links";
 import { ScrollX } from "../ui/scroll-x";
 import { formatDay, formatInt, formatPercent } from "../ui/format";
@@ -25,6 +26,8 @@ type Props = {
   highlight?: (row: CampaignResultRow) => boolean;
   /** Campaign name link (Campaigns page: open the dashboard with that campaign). */
   nameHref?: (row: CampaignResultRow) => string | undefined;
+  /** A control in the name cell (Campaigns page, admin: edit or give dates). */
+  rowAction?: (row: CampaignResultRow) => ReactNode;
 };
 
 const NUMBER_COLUMNS = [
@@ -36,7 +39,7 @@ const NUMBER_COLUMNS = [
   ["qlRate", "% of contacted"],
 ] as const;
 
-export function CampaignTable({ results, sort, sortHref, highlight, nameHref }: Props) {
+export function CampaignTable({ results, sort, sortHref, highlight, nameHref, rowAction }: Props) {
   const mode = results.count;
   const cell = (row: CampaignResultRow, key: (typeof NUMBER_COLUMNS)[number][0]) => {
     if (key === "meetingRate" || key === "qlRate") return <span className="text-cool-gray">{formatPercent(row[key])}</span>;
@@ -65,6 +68,7 @@ export function CampaignTable({ results, sort, sortHref, highlight, nameHref }: 
             ) : (
               r.smallSample && !total && <span className="text-amber">small sample</span>
             )}
+            {!total && rowAction?.(r)}
           </span>
         </td>
         {NUMBER_COLUMNS.map(([k]) => (

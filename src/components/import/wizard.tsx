@@ -7,7 +7,7 @@
 // new summary and returns it instead of writing (P-3): the wizard shows the new
 // numbers and asks again.
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { commitAction, previewAction } from "@/server/actions/import";
 import type { BatchDetail } from "@/server/queries/imports";
 import type { ImportSummary } from "@/server/services/ingest";
@@ -86,7 +86,7 @@ function SummaryCards({ s }: { s: ImportSummary }) {
     ["Matched existing", s.accountsMatched, `${formatInt(s.prospectsMatched)} prospects matched`, "matched", false],
     ["Need review", s.reviewsNew, "similar records kept separate until you decide", "reviews", true],
     ["Research entries", s.researchNew, s.mode === "app-export" ? "none for an app export (D9)" : "timeline items; repeats are skipped", "research", false],
-    ["Skipped rows", s.skippedRows.length, "listed on the right", "skipped", true],
+    ["Skipped rows", s.skippedRows.length, "see the list of skipped rows", "skipped", true],
   ];
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-5" data-testid="import-summary">
@@ -101,10 +101,12 @@ function SummaryCards({ s }: { s: ImportSummary }) {
   );
 }
 
-function SkippedList({ rows }: { rows: { row: number; reason: string }[] }) {
+function SkippedList({ rows, done = false }: { rows: { row: number; reason: string }[]; done?: boolean }) {
+  const n = rows.length;
+  const heading = n ? `${formatInt(n)} row${n === 1 ? "" : "s"} ${done ? (n === 1 ? "was" : "were") : "will be"} skipped` : done ? "No row was skipped" : "No row is skipped";
   return (
     <Card className="p-5" data-testid="skipped-rows">
-      <h2 className="font-sans text-ui font-semibold text-forest">{rows.length ? `${formatInt(rows.length)} row${rows.length === 1 ? "" : "s"} will be skipped` : "No row is skipped"}</h2>
+      <h2 className="font-sans text-ui font-semibold text-forest">{heading}</h2>
       <ul className="mt-2 max-h-80 divide-y divide-line overflow-y-auto text-meta">
         {rows.slice(0, 200).map((r) => (
           <li key={r.row} className="flex gap-4 py-2">
@@ -114,7 +116,41 @@ function SkippedList({ rows }: { rows: { row: number; reason: string }[] }) {
           </li>
         ))}
       </ul>
-      {rows.length > 200 && <p className="mt-2 text-2xs text-cool-gray">+ {formatInt(rows.length - 200)} more, listed on the batch page after the commit.</p>}
+      {rows.length > 200 && <p className="mt-2 text-2xs text-cool-gray">+ {formatInt(rows.length - 200)} more{done ? "" : ", listed on this batch's page after the commit"}.</p>}
+    </Card>
+  );
+}
+
+/** The mapping the preview used, read-only (Pen frame "Import Preview"). */
+function MappingSummary({ batch, mapping }: { batch: BatchDetail; mapping: Record<string, string>[] }) {
+  return (
+    <Card className="p-5" data-testid="import-mapping-summary">
+      <h2 className="font-sans text-ui font-semibold text-forest">Column mapping</h2>
+      {batch.tables.map((t, ti) => (
+        <table key={ti} className="mt-2 w-full text-meta">
+          <thead>
+            <tr className="text-left">
+              <th className="eyebrow py-1.5 text-cool-gray">{batch.tables.length > 1 ? `Sheet ${t.sheet}` : "File column"}</th>
+              <th className="eyebrow py-1.5 text-cool-gray">Maps to</th>
+              <th className="eyebrow py-1.5 text-cool-gray">Example value</th>
+            </tr>
+          </thead>
+          <tbody>
+            {t.headers.map((h, col) => {
+              const f = mapping[ti]?.[String(col)];
+              return (
+                <tr key={col} className="border-t border-line">
+                  <td className="py-1.5 pr-3 text-forest">{h || "(no header)"}</td>
+                  <td className={`py-1.5 pr-3 ${f && f !== "ignore" ? "font-semibold text-forest" : "text-cool-gray"}`}>→ {f === "ignore" ? "Ignore" : f ? (FIELD_LABEL[f] ?? f) : "Notes"}</td>
+                  <td className="max-w-[220px] truncate py-1.5 text-body" title={t.examples[col] ?? undefined}>
+                    {t.examples[col] ?? "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ))}
     </Card>
   );
 }
@@ -128,7 +164,14 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
   const [source, setSource] = useState(batch.sourceLabel ?? "");
   const [tagId, setTagId] = useState(batch.tagId ?? "");
   const [summary, setSummary] = useState<ImportSummary | null>(batch.previewSummary);
-  const [stale, setStale] = useState(!committed && batch.previewDataVersion !== null && batch.previewDataVersion !== batch.currentDataVersion);
+  // Data written since the stored preview (page load): refresh the preview before a commit is offered.
+  const [outdated, setOutdated] = useState(!committed && batch.previewDataVersion !== null && batch.previewDataVersion !== batch.currentDataVersion);
+  // The commit itself found a newer state and returned the new summary (P-3): confirm again.
+  const [stale, setStale] = useState(false);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (stale || outdated) notice.current?.scrollIntoView({ block: "center" });
+  }, [stale, outdated]);
   const [result, setResult] = useState<{ researchCreated: number; researchSourcesAdded: number } | null>(null);
   const w = useWrite();
 
@@ -142,6 +185,7 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
     w.run(() => previewAction(batch.id, optsNow()), (s) => {
       setSummary(s);
       setStale(false);
+      setOutdated(false);
       setStep("preview");
     }, { refresh: false });
   const runCommit = () =>
@@ -212,7 +256,12 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
               </table>
             </div>
           ))}
-          <div className="mt-4 flex justify-end">
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+            {!mapping.some((m) => Object.values(m).includes("company")) && (
+              <p role="alert" className="text-2xs font-medium text-amber" data-testid="import-no-company">
+                No column maps to Company: every row would be skipped.
+              </p>
+            )}
             <Button tone="primary" onClick={() => setStep("source")} data-testid="import-next-source">
               Next: source &amp; tag
             </Button>
@@ -254,10 +303,22 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
 
       {step === "preview" && summary && (
         <>
+          {outdated && (
+            <div ref={notice} role="alert" data-testid="import-outdated">
+              <Notice title="Data changed since this preview.">
+                Something was written after this preview was computed. Refresh the preview to see the numbers on the current data before committing.
+                <div className="mt-2">
+                  <Button tone="primary" size="sm" onClick={runPreview} disabled={w.pending} data-testid="import-refresh">
+                    {w.pending ? "Refreshing…" : "Refresh preview"}
+                  </Button>
+                </div>
+              </Notice>
+            </div>
+          )}
           {stale && (
-            <Notice title="Something was written since this preview." >
-              The numbers below were computed again on the current data. Check them and commit again.
-            </Notice>
+            <div ref={notice} role="alert" data-testid="import-stale">
+              <Notice title="Something was written since this preview.">The numbers below were computed again on the current data. Check them and commit again.</Notice>
+            </div>
           )}
           <SummaryCards s={summary} />
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
@@ -273,15 +334,16 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
             </Card>
             <SkippedList rows={summary.skippedRows} />
           </div>
+          {!appExport && <MappingSummary batch={batch} mapping={mapping} />}
           <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
             <p className="flex items-center gap-2 text-meta text-body">
               <Icon name="lock" size={16} className="text-leaf" /> All or nothing: if any row fails, nothing is written. Locked fields stay as you set them.
             </p>
             <div className="flex gap-2">
               <Button onClick={() => setStep(appExport ? "source" : "map")} disabled={w.pending}>
-                Back to mapping
+                {appExport ? "Back to source" : "Back to mapping"}
               </Button>
-              <Button tone="primary" onClick={runCommit} disabled={w.pending} data-testid="import-commit">
+              <Button tone="primary" onClick={runCommit} disabled={w.pending || outdated} data-testid="import-commit">
                 <Icon name="check" size={15} /> {w.pending ? "Committing…" : stale ? `Commit again, ${formatInt(rowsToWrite)} rows` : `Commit ${formatInt(rowsToWrite)} rows`}
               </Button>
             </div>
@@ -298,7 +360,7 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
               : "These are the numbers written by the commit."}
           </Notice>
           {summary ? <SummaryCards s={summary} /> : null}
-          <SkippedList rows={summary?.skippedRows ?? batch.skippedRows} />
+          <SkippedList rows={summary?.skippedRows ?? batch.skippedRows} done />
         </>
       )}
     </div>

@@ -64,24 +64,131 @@ export function ErrorText({ error }: { error: WriteError | null }) {
   );
 }
 
-/** Modal dialog: Escape and the backdrop close it; focus moves into it. */
-export function Dialog({ title, eyebrow, children, onClose, testId, wide = false }: { title: ReactNode; eyebrow?: string; children: ReactNode; onClose: () => void; testId?: string; wide?: boolean }) {
+/**
+ * Modal dialog. Focus moves into it once when it opens (not on every render, so
+ * typing is never interrupted), Tab stays inside it, and focus returns to the
+ * element that opened it. Escape and the backdrop close it unless
+ * `dismissable` is false (then only its own buttons do).
+ */
+export function Dialog({
+  title,
+  eyebrow,
+  children,
+  onClose,
+  testId,
+  wide = false,
+  dismissable = true,
+}: {
+  title: ReactNode;
+  eyebrow?: string;
+  children: ReactNode;
+  onClose: () => void;
+  testId?: string;
+  wide?: boolean;
+  dismissable?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  const canDismiss = useRef(dismissable);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    close.current = onClose;
+    canDismiss.current = dismissable;
+  });
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusables = () => [...(box.current?.querySelectorAll<HTMLElement>("input, textarea, select, button, a[href]") ?? [])].filter((e) => !e.hasAttribute("disabled"));
+    focusables()[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && canDismiss.current) {
+        e.preventDefault();
+        close.current();
+      }
+      if (e.key === "Tab") {
+        const f = focusables();
+        if (!f.length) return;
+        const first = f[0]!;
+        const last = f[f.length - 1]!;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
     document.addEventListener("keydown", onKey);
-    box.current?.querySelector<HTMLElement>("input, textarea, select, button")?.focus();
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-forest/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-forest/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && canDismiss.current && close.current()}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} data-testid={testId} className={`max-h-[90dvh] w-full overflow-y-auto rounded-card bg-white p-7 shadow-[0_16px_48px_rgba(0,30,43,0.25)] ${wide ? "max-w-2xl" : "max-w-md"}`}>
-        {eyebrow && <p className="eyebrow text-neon">{eyebrow}</p>}
+        {eyebrow && <p className="eyebrow text-leaf">{eyebrow}</p>}
         <h2 className="mt-1 font-serif text-card-title leading-tight text-forest">{title}</h2>
         <div className="mt-4 space-y-4 text-meta text-body">{children}</div>
       </div>
     </div>
   );
+}
+
+/** A yes/no question before an action that is hard or impossible to take back (`tone` danger for destructive ones). */
+export function Confirm({
+  title,
+  children,
+  confirmLabel,
+  tone = "primary",
+  pending,
+  error,
+  onConfirm,
+  onCancel,
+  testId,
+}: {
+  title: string;
+  children: ReactNode;
+  confirmLabel: string;
+  tone?: "primary" | "danger";
+  pending: boolean;
+  error: WriteError | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+  testId?: string;
+}) {
+  return (
+    <Dialog title={title} onClose={onCancel} testId={testId ?? "confirm-dialog"}>
+      {children}
+      <ErrorText error={error} />
+      <div className="flex justify-end gap-2">
+        <Button onClick={onCancel} disabled={pending}>
+          Cancel
+        </Button>
+        <Button tone={tone} onClick={onConfirm} disabled={pending} data-testid="confirm-yes">
+          {confirmLabel}
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Closes a popover (menu, picker) on Escape and on a click outside `box`. */
+export function useDismiss(open: boolean, box: React.RefObject<HTMLElement | null>, close: () => void) {
+  const fn = useRef(close);
+  useEffect(() => {
+    fn.current = close;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && fn.current();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && fn.current();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, box]);
 }
 
 const INPUT = "w-full rounded-xl border border-line bg-white px-3 py-2 text-meta text-forest outline-none placeholder:text-cool-gray focus:border-leaf-soft focus:ring-2 focus:ring-mint-line";

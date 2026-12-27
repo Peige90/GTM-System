@@ -58,7 +58,7 @@ export default async function GoalsPage({ searchParams }: PageProps<"/goals">) {
           draft ? (
             <span className="flex items-center gap-3">
               <Badge tone="amber">draft targets</Badge>
-              <MarkFinal keys={draftKeys} />
+              <MarkFinal keys={draftKeys} year={year} />
             </span>
           ) : undefined
         }

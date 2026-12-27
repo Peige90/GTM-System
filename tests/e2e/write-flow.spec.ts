@@ -18,6 +18,12 @@ let data: SyntheticDataset;
 let admin: Page;
 let viewer: Page;
 let adminCreds: Credentials;
+/** Console messages about the Content Security Policy (G4 security S5): there must be none. */
+const cspViolations: string[] = [];
+const watchCsp = (page: Page) => {
+  page.on("console", (m) => /content security policy|refused to (load|execute|apply)/i.test(m.text()) && cspViolations.push(`${page.url()}: ${m.text()}`));
+  page.on("pageerror", (e) => /content security policy/i.test(e.message) && cspViolations.push(`${page.url()}: ${e.message}`));
+};
 
 test.describe.configure({ mode: "serial" });
 
@@ -50,6 +56,8 @@ test.beforeAll(async ({ browser }) => {
   await expect(page.getByTestId("dashboard")).toBeVisible();
   admin = page;
   viewer = await signedInPage(browser, "viewer");
+  watchCsp(admin);
+  watchCsp(viewer);
 });
 
 test.afterAll(async () => {
@@ -105,14 +113,25 @@ test("import: upload a synthetic file, map with Ignore, tag, preview, a write in
   await expect(admin.getByTestId("sum-research")).toContainText("2");
   await expect(admin.getByTestId("skipped-rows")).toContainText("Row 3");
   await expect(admin.getByTestId("skipped-rows")).toContainText("No company name");
+  await expect(admin.getByTestId("import-mapping-summary")).toContainText("Ignore");
   await shots(admin, "import-preview");
+  // A write after the preview, seen when the page is opened again: refresh the preview before committing (D3).
+  await bumpDataVersion();
+  await admin.reload({ waitUntil: "networkidle" });
+  await expect(admin.getByTestId("import-outdated")).toContainText("Data changed since this preview.");
+  await expect(admin.getByTestId("import-commit")).toBeDisabled();
+  await shots(admin, "import-outdated");
+  await admin.getByTestId("import-refresh").click();
+  await expect(admin.getByTestId("import-outdated")).toHaveCount(0);
+  await expect(admin.getByTestId("import-commit")).toBeEnabled();
   // Another write lands between the preview and the commit: the commit stores a new summary and asks again.
   await bumpDataVersion();
   await admin.getByTestId("import-commit").click();
-  await expect(admin.getByText("Something was written since this preview.")).toBeVisible();
+  await expect(admin.getByTestId("import-stale")).toContainText("Something was written since this preview.");
   await expect(admin.getByTestId("import-commit")).toContainText("Commit again");
   await admin.getByTestId("import-commit").click();
   await expect(admin.getByText("Import committed.")).toBeVisible();
+  await expect(admin.getByTestId("skipped-rows")).toContainText("1 row was skipped");
   await shots(admin, "import-done");
   const orbit = await one<{ id: string; notes: string | null }>("SELECT id, notes FROM gtm.accounts WHERE account_key = 'orbit-synthetic.example'");
   expect(orbit).toBeTruthy();
@@ -133,6 +152,11 @@ test("review & data: No keeps a pair apart, Yes merges B into A", async () => {
   await expect(admin.getByTestId("pending-reviews")).toHaveText(String(before - 1));
   const b = (await admin.getByTestId("review-b").locator("h2").textContent())!;
   await admin.getByTestId("review-yes").click();
+  // Yes asks first, naming both records, and says it cannot be undone (D4).
+  await expect(admin.getByTestId("review-confirm")).toContainText(b);
+  await expect(admin.getByTestId("review-confirm")).toContainText("cannot be undone");
+  await shots(admin, "review-confirm");
+  await admin.getByTestId("confirm-yes").click();
   await expect(admin.getByTestId("pending-reviews")).toHaveText(String(before - 2));
   expect(await one<{ no: number; yes: number }>("SELECT count(*) FILTER (WHERE decision = 'no')::int AS no, count(*) FILTER (WHERE decision = 'yes')::int AS yes FROM gtm.merge_reviews WHERE decided_at IS NOT NULL")).toEqual({ no: 1, yes: 1 });
   expect(b.length).toBeGreaterThan(0);
@@ -215,7 +239,11 @@ test("notes: add, edit and delete a note; imported research has no controls", as
   const a = pick(() => true);
   await open(admin, `/accounts/${a.id}?tab=timeline`);
   await admin.getByTestId("add-note").click();
-  await admin.getByLabel("Text").fill("Synthetic note: **call on Thursday**");
+  // Typed key by key (D1): focus must stay where the user types, field after field.
+  await admin.getByTestId("entry-dialog").getByLabel("Title (optional)").pressSequentially("Synthetic title");
+  await admin.getByLabel("Text").pressSequentially("Synthetic note: **call on Thursday**");
+  await expect(admin.getByTestId("entry-dialog").getByLabel("Title (optional)")).toHaveValue("Synthetic title");
+  await expect(admin.getByLabel("Text")).toHaveValue("Synthetic note: **call on Thursday**");
   await shots(admin, "note-dialog");
   await admin.getByTestId("entry-save").click();
   const note = admin.getByTestId("timeline-tab").getByTestId("timeline-item").filter({ hasText: "call on Thursday" });
@@ -290,17 +318,19 @@ test("AC-18: each user keeps their own column layout per mode, across a reload a
 test("campaigns: create a campaign, then change its dates", async () => {
   await open(admin, "/campaigns");
   await admin.getByTestId("new-campaign").click();
-  await admin.getByLabel("Campaign name").fill("E2E Synthetic Push");
+  await admin.getByLabel("Campaign name").pressSequentially("E2E Synthetic Push");
+  await expect(admin.getByLabel("Campaign name")).toHaveValue("E2E Synthetic Push");
   await admin.getByLabel("Start date").fill(TODAY);
   await shots(admin, "campaign-new");
   await admin.getByTestId("campaign-create").click();
   await expect(admin.getByTestId("campaign-dialog")).toHaveCount(0);
-  const row = admin.getByTestId("campaign-dates-row").filter({ hasText: "E2E Synthetic Push" });
+  const row = admin.getByTestId("campaign-row").filter({ hasText: "E2E Synthetic Push" });
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: "Edit dates of E2E Synthetic Push" }).click();
-  await row.getByLabel("End date").fill(`${Number(TODAY.slice(0, 4)) + 1}-01-31`);
-  await row.getByTestId("campaign-dates-save").click();
-  await expect(row).toContainText(`31 Jan ${Number(TODAY.slice(0, 4)) + 1}`);
+  await admin.getByTestId("campaign-dates-dialog").getByLabel("End date").fill(`${Number(TODAY.slice(0, 4)) + 1}-01-31`);
+  await admin.getByTestId("campaign-dates-save").click();
+  await expect(admin.getByTestId("campaign-dates-dialog")).toHaveCount(0);
+  await expect(row).toContainText("31 Jan");
   expect(await one<{ n: number }>("SELECT count(*)::int AS n FROM gtm.campaign_audit a JOIN gtm.campaign_tags t ON t.id = a.tag_id WHERE t.name = 'E2E Synthetic Push'")).toEqual({ n: 3 }); // name + start at creation, end later
   await shots(admin, "campaigns-admin");
 });
@@ -315,6 +345,8 @@ test("goals: edit a target, then mark the year's draft goals as final", async ()
   expect(await one("SELECT target::int AS t FROM gtm.goals WHERE period = $1 AND metric = 'calls'", [month])).toEqual({ t: 7 });
   await shots(admin, "goals-admin");
   await admin.getByTestId("goals-final").click();
+  await expect(admin.getByTestId("confirm-dialog")).toContainText("become final");
+  await admin.getByTestId("confirm-yes").click();
   await expect(admin.getByText("draft targets")).toHaveCount(0);
   expect(await one<{ n: number }>("SELECT count(*)::int AS n FROM gtm.goals WHERE period LIKE $1 AND is_draft", [`${TODAY.slice(0, 4)}%`])).toEqual({ n: 0 });
 });
@@ -340,6 +372,10 @@ test("users: approve a registration, set a temporary password (forced change), d
   const temp = (await admin.getByTestId("temp-password-value").textContent())!.trim();
   expect(temp.length).toBeGreaterThanOrEqual(12);
   await shots(admin, "users-temp-password");
+  // Only "Done, I've sent it" closes it (D2): not Escape, not a click beside it.
+  await admin.keyboard.press("Escape");
+  await admin.mouse.click(5, 5);
+  await expect(admin.getByTestId("temp-password-dialog")).toBeVisible();
   await admin.getByTestId("temp-password-done").click();
   await page.getByRole("link", { name: "Accounts", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
@@ -349,6 +385,8 @@ test("users: approve a registration, set a temporary password (forced change), d
   await shots(admin, "users-all");
   // Disable: pushed out at the next request.
   await admin.getByTestId("user-row").filter({ hasText: c.email }).getByTestId("disable-user").click();
+  await expect(admin.getByTestId("confirm-dialog")).toContainText("signed out everywhere");
+  await admin.getByTestId("confirm-yes").click();
   await expect(admin.getByTestId("user-row").filter({ hasText: c.email })).toContainText("disabled");
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
@@ -397,4 +435,22 @@ test("viewer: no write control anywhere; admin pages are not found; a replayed w
   await viewer.getByTestId("column-picker").click();
   await viewer.getByTestId("columns-reset").click();
   await expect(viewer.getByTestId("columns-state")).toHaveText("Kept");
+});
+
+test("S5: pages carry a nonce CSP and nothing on the whole flow was refused by it", async () => {
+  const res = await admin.goto("/accounts");
+  const csp = res!.headers()["content-security-policy"] ?? "";
+  expect(csp).toMatch(/script-src 'self' 'nonce-[^']+' 'strict-dynamic'/);
+  expect(res!.headers()["strict-transport-security"]).toContain("max-age=");
+  // Next.js put the nonce on its scripts: the page hydrated (a client control works).
+  await admin.waitForLoadState("networkidle");
+  await admin.getByTestId("column-picker").click();
+  await expect(admin.getByTestId("columns-reset")).toBeVisible();
+  for (const url of ["/login", "/register", "/pending"]) {
+    const page = await (await freshContext(admin.context().browser()!)).newPage();
+    watchCsp(page);
+    await page.goto(url, { waitUntil: "networkidle" });
+    await page.context().close();
+  }
+  expect(cspViolations).toEqual([]);
 });

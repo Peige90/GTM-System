@@ -2,12 +2,9 @@
 
 // Campaigns (PLAN M5.8, AC-24), admin: create a campaign (a tag with run
 // dates; an existing plain tag of that name gets the dates) and edit the dates
-// of a campaign. Each change is written to campaign_audit.
+// of a campaign from its row. Each change is written to campaign_audit.
 import { useState } from "react";
 import { createCampaignAction, setDatesAction } from "@/server/actions/campaigns";
-import type { Campaign } from "@/server/queries/campaigns";
-import { formatDay } from "../ui/format";
-import { Card } from "../ui/primitives";
 import { Button, Dialog, ErrorText, Field, inputClass, useWrite } from "../write/kit";
 
 function DatesForm({ start, end, setStart, setEnd }: { start: string; end: string; setStart: (v: string) => void; setEnd: (v: string) => void }) {
@@ -58,54 +55,39 @@ export function NewCampaignButton() {
   );
 }
 
-function DatesRow({ c }: { c: Campaign }) {
-  const [editing, setEditing] = useState(false);
-  const [start, setStart] = useState(c.startDate ?? "");
-  const [end, setEnd] = useState(c.endDate ?? "");
+/** "Edit dates" (a campaign) or "Give dates" (a legacy tag) in the campaign's table row. */
+export function CampaignDatesButton({ campaign }: { campaign: { id: string; name: string; startDate: string | null; endDate: string | null } }) {
+  const [open, setOpen] = useState(false);
+  const [start, setStart] = useState(campaign.startDate ?? "");
+  const [end, setEnd] = useState(campaign.endDate ?? "");
   const w = useWrite();
+  const dated = campaign.startDate !== null;
   const save = () =>
-    w.run(() => (c.startDate ? setDatesAction(c.id, { start, end: end || null }) : createCampaignAction(c.name, { start, end: end || null })), () => setEditing(false));
+    w.run(() => (dated ? setDatesAction(campaign.id, { start, end: end || null }) : createCampaignAction(campaign.name, { start, end: end || null })), () => setOpen(false));
   return (
-    <li className="py-2.5" data-testid="campaign-dates-row">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="min-w-0">
-          <span className="font-medium text-forest">{c.name}</span>
-          <span className="ml-2 text-2xs text-cool-gray">{c.startDate ? `${formatDay(c.startDate)} – ${c.endDate ? formatDay(c.endDate) : "open"}` : "no dates (legacy tag)"}</span>
-        </span>
-        {!editing && (
-          <Button size="sm" onClick={() => setEditing(true)} aria-label={`${c.startDate ? "Edit dates of" : "Give dates to"} ${c.name}`}>
-            {c.startDate ? "Edit dates" : "Give dates"}
-          </Button>
-        )}
-      </div>
-      {editing && (
-        <div className="mt-2 max-w-md space-y-2">
+    <>
+      <button
+        type="button"
+        onClick={() => (setStart(campaign.startDate ?? ""), setEnd(campaign.endDate ?? ""), setOpen(true))}
+        className="font-medium text-leaf hover:underline"
+        aria-label={`${dated ? "Edit dates of" : "Give dates to"} ${campaign.name}`}
+        data-testid="campaign-dates"
+      >
+        {dated ? "Edit dates" : "Give dates"}
+      </button>
+      {open && (
+        <Dialog title={dated ? `Run dates · ${campaign.name}` : `Give dates to ${campaign.name}`} eyebrow="Campaigns" onClose={() => setOpen(false)} testId="campaign-dates-dialog">
+          <p>{dated ? "Changing the dates changes which meetings and QL count for this campaign." : "With dates, this tag becomes a campaign: results count only inside its run."} Every change is kept in the campaign history.</p>
           <DatesForm start={start} end={end} setStart={setStart} setEnd={setEnd} />
           <ErrorText error={w.error} />
-          <div className="flex gap-2">
-            <Button size="sm" tone="primary" disabled={w.pending || !start} onClick={save} data-testid="campaign-dates-save">
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button tone="primary" disabled={w.pending || !start} onClick={save} data-testid="campaign-dates-save">
               Save dates
             </Button>
-            <Button size="sm" tone="ghost" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
           </div>
-        </div>
+        </Dialog>
       )}
-    </li>
-  );
-}
-
-export function CampaignDates({ campaigns }: { campaigns: Campaign[] }) {
-  return (
-    <Card className="p-5" data-testid="campaign-dates">
-      <h2 className="font-sans text-ui font-semibold text-forest">Run dates</h2>
-      <p className="text-2xs text-cool-gray">Changing the dates changes which meetings and QL count for the campaign. Every change is kept in the campaign history.</p>
-      <ul className="mt-2 divide-y divide-line">
-        {campaigns.map((c) => (
-          <DatesRow key={c.id} c={c} />
-        ))}
-      </ul>
-    </Card>
+    </>
   );
 }

@@ -35,6 +35,8 @@ type Props = {
   chips?: ReactNode;
   /** The page's default layout (Reset), when `defaultColumns` is the user's saved one. */
   resetColumns: string[];
+  /** Admin: the selection bar, between the filters and the table. */
+  bulkBar?: ReactNode;
   /** Admin: row checkboxes (bulk tag). */
   selection?: { selected: ReadonlySet<string>; toggle: (id: string) => void; toggleAll: (ids: string[], on: boolean) => void };
 };
@@ -113,7 +115,7 @@ function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mod
   }
 }
 
-export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, query, headerFilters, toolbar, chips, resetColumns, selection }: Props) {
+export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, query, headerFilters, toolbar, chips, resetColumns, selection, bulkBar }: Props) {
   const [visible, setVisible] = useState<string[]>(defaultColumns);
   const [picker, setPicker] = useState(false);
   const [saved, setSaved] = useState<"idle" | "saving" | "saved" | "failed">("idle");
@@ -206,6 +208,7 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
       </div>
       </div>
       {chips}
+      {bulkBar}
       <ScrollX className="rounded-2xl border border-line bg-white" testId="list-scroll">
         <table className="w-full text-meta" data-testid="list-table">
           <thead className="bg-admin-bg">
@@ -255,7 +258,14 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
               <tr key={r.id} className={`group border-t border-line align-top ${selection?.selected.has(r.id) ? "[&>td]:bg-mint" : ""}`} data-testid="list-row">
                 {selection && (
                   <td className="sticky left-0 z-10 w-9 min-w-9 bg-white pl-4 pt-3 group-hover:bg-paper">
-                    <input type="checkbox" checked={selection.selected.has(r.id)} onChange={() => selection.toggle(r.id)} className="accent-neon" aria-label="Select row" data-testid="select-row" />
+                    <input
+                      type="checkbox"
+                      checked={selection.selected.has(r.id)}
+                      onChange={() => selection.toggle(r.id)}
+                      className="accent-neon"
+                      aria-label={`Select ${String((mode === "accounts" ? r.company : r.fullName) ?? "row")}`}
+                      data-testid="select-row"
+                    />
                   </td>
                 )}
                 {shown.map((c) => (

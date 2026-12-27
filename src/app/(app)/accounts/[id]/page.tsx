@@ -50,6 +50,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
     canEdit ? allTags(ctx) : Promise.resolve([]),
   ]);
   const locked = (f: string) => account.lockedFields.includes(f);
+  const accountMerge = { label: account.company ?? account.accountKey, prospects: account.prospectCount, tags: account.tags.length };
   const selectedId = one(sp.prospect);
   const selected = prospects.rows.find((p) => p.id === selectedId) ?? null;
   const [events, personEvents] = await Promise.all([
@@ -107,7 +108,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
             )}
           </div>
         </div>
-        <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4 text-meta xl:grid-cols-6">
+        <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4 text-meta xl:grid-cols-7">
           <InlineField entity="account" id={account.id} field="owner_pic" label="Owner" value={account.ownerPic} locked={locked("owner_pic")} canEdit={canEdit} />
           <InlineField entity="account" id={account.id} field="business_line" label="Business line" value={account.businessLine} options={BUSINESS_LINES} locked={locked("business_line")} canEdit={canEdit} />
           <OutcomeField entity="account" id={account.id} outcome={account.outcome} locked={locked("outcome")} canEdit={canEdit} display={<OutcomeText outcome={account.outcome} />} />
@@ -117,7 +118,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
             </dt>
             <dd className="mt-1 text-forest">{formatDay(account.lastTouch)}</dd>
           </div>
-          <NextActionField entity="account" id={account.id} text={account.nextAction} due={account.nextActionDue} locked={locked("next_action")} canEdit={canEdit} today={ctx.today} />
+          <NextActionField entity="account" id={account.id} text={account.nextAction} due={account.nextActionDue} locked={locked("next_action")} canEdit={canEdit} today={ctx.today} className="xl:col-span-2" />
           <div>
             <dt className="eyebrow text-cool-gray">Sources</dt>
             <dd className="mt-1 text-forest">{account.sources.length ? `${account.sources.length} source${account.sources.length > 1 ? "s" : ""}` : "—"}</dd>
@@ -143,7 +144,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
                   ["channel_lead_source", "Channel / Lead source", account.channelLeadSource],
                 ] as const
               ).map(([field, label, value]) => (
-                <InlineField key={field} entity="account" id={account.id} field={field} label={label} value={value} locked={locked(field)} canEdit />
+                <InlineField key={field} entity="account" id={account.id} field={field} label={label} value={value} locked={locked(field)} canEdit merge={accountMerge} />
               ))}
               <InlineField entity="account" id={account.id} field="size_band" label="Size band" value={account.sizeBand} options={SIZE_BANDS} locked={locked("size_band")} canEdit />
             </dl>
@@ -328,7 +329,18 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
                         ["owner_pic", "Owner", selected.ownerPic],
                       ] as const
                     ).map(([field, label, value]) => (
-                      <InlineField key={field} entity="prospect" id={selected.id} field={field} label={label} value={value} locked={selected.lockedFields.includes(field)} canEdit className="min-w-0" />
+                      <InlineField
+                        key={field}
+                        entity="prospect"
+                        id={selected.id}
+                        field={field}
+                        label={label}
+                        value={value}
+                        locked={selected.lockedFields.includes(field)}
+                        canEdit
+                        className="min-w-0"
+                        merge={{ label: selected.fullName ?? selected.prospectKey, tags: selected.tags.length }}
+                      />
                     ))}
                     <OutcomeField entity="prospect" id={selected.id} outcome={selected.outcome} locked={selected.lockedFields.includes("outcome")} canEdit display={null} />
                     <NextActionField entity="prospect" id={selected.id} text={selected.nextAction} due={selected.nextActionDue} locked={selected.lockedFields.includes("next_action")} canEdit today={ctx.today} />

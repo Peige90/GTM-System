@@ -2,7 +2,7 @@
 // time with the same numbers as the dashboard's campaign results. Click a
 // campaign to open the dashboard with it selected. Admins create campaigns and
 // edit their run dates (services/campaigns, campaign_audit).
-import { CampaignDates, NewCampaignButton } from "@/components/admin/campaign-admin";
+import { CampaignDatesButton, NewCampaignButton } from "@/components/admin/campaign-admin";
 import { CampaignTable } from "@/components/dashboard/campaign-table";
 import { withParams } from "@/components/links";
 import { PageHeader, Segmented } from "@/components/ui/primitives";
@@ -28,6 +28,7 @@ export default async function CampaignsPage({ searchParams }: PageProps<"/campai
     campaignResults(ctx, { selection: "all", dim: "campaign", count: q.count, sort: q.sort, dir: q.dir }, DashboardFilter.parse({})),
     isAdmin ? listCampaigns(ctx) : Promise.resolve([]),
   ]);
+  const byId = new Map(campaigns.map((c) => [c.id, c]));
   const rows = state === "all" ? results.rows : results.rows.filter((r) => r.campaign?.state === state);
   const counts = Object.fromEntries(STATES.map((s) => [s, s === "all" ? results.rows.length : results.rows.filter((r) => r.campaign?.state === s).length]));
 
@@ -51,9 +52,9 @@ export default async function CampaignsPage({ searchParams }: PageProps<"/campai
           sort={q}
           sortHref={(s) => withParams(query, { sort: s.sort, dir: s.dir }, "/campaigns")}
           nameHref={(r) => (r.kind === "campaign" ? `/?campaign=${r.key}` : undefined)}
+          rowAction={isAdmin ? (r) => (byId.get(r.key) ? <CampaignDatesButton campaign={byId.get(r.key)!} /> : null) : undefined}
         />
       </div>
-      {isAdmin && <CampaignDates campaigns={campaigns} />}
     </div>
   );
 }
