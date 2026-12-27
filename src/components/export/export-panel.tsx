@@ -74,8 +74,8 @@ function Row({ title, detail, children }: { title: string; detail: React.ReactNo
   return (
     <div className="flex items-start gap-3 rounded-xl bg-admin-bg px-3 py-2.5 text-meta">
       {children}
-      <span className="w-40 shrink-0 font-semibold text-forest">{title}</span>
-      <span className="min-w-0 flex-1 text-cool-gray">{detail}</span>
+      <span className="w-28 shrink-0 font-semibold text-forest xl:w-40">{title}</span>
+      <span className="min-w-0 flex-1 text-cool-gray [overflow-wrap:anywhere]">{detail}</span>
     </div>
   );
 }
@@ -141,8 +141,8 @@ export function ExportPanel({ everything, reviews, columns }: { everything: Coun
       data-testid={`export-scope-${c}`}
     >
       <input type="radio" name="export-scope" value={c} checked={choice === c} disabled={!enabled} onChange={() => setChoice(c)} className="mt-0.5 accent-[var(--color-leaf)]" />
-      <span className="w-36 shrink-0 font-semibold text-forest">{title}</span>
-      <span className="min-w-0 flex-1 text-cool-gray">{detail}</span>
+      <span className="w-28 shrink-0 font-semibold text-forest xl:w-36">{title}</span>
+      <span className="min-w-0 flex-1 text-cool-gray [overflow-wrap:anywhere]">{detail}</span>
     </label>
   );
 

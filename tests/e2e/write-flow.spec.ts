@@ -414,6 +414,49 @@ test("users: approve a registration, set a temporary password (forced change), d
   await ctx.close();
 });
 
+test("export (G5, M6): the list hands its filter, search text and selection to the Export page; data export and recovery file download; recent exports list them", async () => {
+  await open(admin, "/accounts?status=Meeting");
+  await admin.getByTestId("list-search").fill("a");
+  await admin.getByTestId("list-search").press("Enter");
+  await expect(admin.getByText("match the search")).toBeVisible();
+  await expect(admin.getByTestId("list-search")).toHaveAttribute("aria-busy", "false");
+  const total = (await admin.getByTestId("list-total").textContent())!.replace(/\D/g, "");
+  await admin.getByTestId("list-export").click();
+  await admin.waitForURL("**/export");
+  expect(admin.url()).not.toContain("q=");
+  await expect(admin.getByTestId("export-scope-filter")).toContainText(`Search: “a”`);
+  await expect(admin.getByTestId("export-scope-filter")).toContainText("Status: Meeting");
+  await expect(admin.getByTestId("export-data-button")).toContainText(`Download ${Number(total).toLocaleString("en-US")} account`);
+  for (const width of [1280, 1024]) {
+    await admin.setViewportSize({ width, height: 900 });
+    await noHorizontalOverflow(admin, `export at ${width}`);
+    // Nothing spills out of the two cards (long file name, command line).
+    for (const card of ["export-data", "export-recovery"]) {
+      const spill = await admin.getByTestId(card).evaluate((el) => [...el.querySelectorAll("*")].filter((c) => c.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).length);
+      expect(spill, `${card} at ${width}`).toBe(0);
+    }
+    await shot(admin, `g5-export-${width}`);
+  }
+  let download = admin.waitForEvent("download");
+  await admin.getByTestId("export-data-button").click();
+  expect((await download).suggestedFilename()).toMatch(/^gtm-export-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  download = admin.waitForEvent("download");
+  await admin.getByTestId("export-recovery-button").click();
+  expect((await download).suggestedFilename()).toMatch(/^gtm-recovery-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  await expect(admin.getByTestId("export-log-row").first()).toContainText("recovery file · whole database");
+  await expect(admin.getByTestId("export-log-row").nth(1)).toContainText(`data export · current filter · ${total} accounts`);
+  // Selected rows: two rows picked on the list.
+  await open(admin, "/accounts");
+  await admin.getByTestId("select-row").nth(0).check();
+  await admin.getByTestId("select-row").nth(1).check();
+  await expect(admin.getByTestId("list-export")).toHaveText(/Export 2 selected/);
+  await admin.getByTestId("list-export").click();
+  await admin.waitForURL("**/export");
+  await expect(admin.getByTestId("export-scope-selected")).toContainText("2 accounts picked on the list");
+  await expect(admin.getByTestId("export-data-button")).toContainText("Download 2 accounts");
+  await admin.setViewportSize({ width: 1280, height: 900 });
+});
+
 test("viewer: no write control anywhere; admin pages are not found; a replayed write action and the upload route answer 403", async () => {
   const a = pick(hasProspects);
   const p = data.prospects.find((x) => x.accountId === a.id)!;
@@ -425,7 +468,7 @@ test("viewer: no write control anywhere; admin pages are not found; a replayed w
     await expect(viewer.getByTestId("select-row")).toHaveCount(0);
     await expect(viewer.getByTestId("account-status-button")).toHaveCount(0);
   }
-  for (const url of ["/import", "/review", "/goals", "/admin/users"]) {
+  for (const url of ["/import", "/review", "/goals", "/admin/users", "/export"]) {
     await open(viewer, url);
     await expect(viewer.getByText("This page could not be found."), url).toBeVisible();
   }
@@ -449,6 +492,8 @@ test("viewer: no write control anywhere; admin pages are not found; a replayed w
     multipart: { file: { name: "viewer.csv", mimeType: "text/csv", buffer: Buffer.from("Company\nViewer Probe\n") } },
   });
   expect(upload.status()).toBe(403);
+  const exported = await viewer.request.post("/api/export", { headers: { origin: process.env.E2E_BASE_URL!, "content-type": "application/json" }, data: JSON.stringify({ kind: "recovery" }) });
+  expect(exported.status()).toBe(403);
   // The viewer still saves their own columns (userAction).
   await open(viewer, "/accounts");
   await viewer.getByTestId("column-picker").click();
