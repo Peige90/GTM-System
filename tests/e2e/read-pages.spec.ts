@@ -195,18 +195,19 @@ test("markdown in notes is sanitized", async () => {
   expect(await viewer.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
 });
 
-test("admin: administration pages render, still without write controls in this lane", async () => {
+test("admin: administration pages render, with their write controls (G4)", async () => {
   await admin.goto("/");
   await expect(admin.getByTestId("admin-nav")).toBeVisible();
   await expect(admin.getByTestId("admin-nav")).toContainText("32");
   await admin.goto("/goals");
   await expect(admin.getByTestId("goals-table").locator("tbody tr")).toHaveCount(13);
-  await expectNoWriteControls(admin);
+  await expect(admin.getByTestId("goals-final")).toBeVisible();
   for (const [tab, id] of [["", "tab-pending"], ["?tab=all", "users-table"], ["?tab=log", "tab-log"]] as const) {
     await admin.goto(`/admin/users${tab}`);
     await expect(admin.getByTestId(id)).toBeVisible();
-    await expectNoWriteControls(admin);
   }
+  await admin.goto("/admin/users?tab=all");
+  await expect(admin.getByRole("button", { name: /^Disable / }).first()).toBeVisible();
 });
 
 test("AC-14: computed styles match the CV tokens", async () => {
