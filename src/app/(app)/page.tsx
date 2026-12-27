@@ -8,6 +8,7 @@ import { CampaignSelector } from "@/components/filters/campaign-selector";
 import { MultiSelect } from "@/components/filters/multi-select";
 import { accountsHref, prospectsHref, withParams } from "@/components/links";
 import { formatDay, formatInstant, formatInt, formatUsdShort, monthName } from "@/components/ui/format";
+import { Icon } from "@/components/ui/icons";
 import { Badge, Card, Eyebrow, Notice, NumberLink, Progress, Segmented, StatusChip, TagList } from "@/components/ui/primitives";
 import { CampaignResultsQuery, TodoQuery } from "@/domain/filters";
 import { dashboardFilterUrl } from "@/domain/url";
@@ -85,11 +86,18 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
 
   return (
     <div className="space-y-6" data-testid="dashboard">
-      <header>
-        <h1 className="text-title tracking-[-1px]">
-          {greeting(ctx.tz)}, {actor.name.split(" ")[0]}
-        </h1>
-        <p className="mt-1 text-meta text-cool-gray">{formatDay(ctx.today)}</p>
+      <header className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-title tracking-[-1px]">
+            {greeting(ctx.tz)}, {actor.name.split(" ")[0]}
+          </h1>
+          <p className="mt-1 text-meta text-cool-gray">{formatDay(ctx.today)}</p>
+        </div>
+        {actor.role === "admin" && (
+          <Link href="/export" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-meta font-semibold text-forest hover:border-leaf-soft" data-testid="dashboard-export">
+            <Icon name="export" size={15} /> Export
+          </Link>
+        )}
       </header>
       {!parsed.success && <Notice tone="danger" title="Some filters in the address were not valid and were ignored." />}
 

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { clearExportHandoff } from "../export/handoff";
 import { postAuth } from "./post-auth";
 
 export function SignOutButton({ tone = "light" }: { tone?: "light" | "dark" }) {
@@ -13,6 +14,7 @@ export function SignOutButton({ tone = "light" }: { tone?: "light" | "dark" }) {
       disabled={pending}
       onClick={async () => {
         setPending(true);
+        clearExportHandoff();
         await postAuth("/sign-out", {});
         router.replace("/login");
         router.refresh();

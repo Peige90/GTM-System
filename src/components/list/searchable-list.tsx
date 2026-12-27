@@ -10,7 +10,7 @@
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { searchListAction } from "@/server/actions/list";
-import { EXPORT_HANDOFF, type ExportHandoff } from "../export/export-panel";
+import { handOffToExport } from "../export/handoff";
 import { withParams } from "../links";
 import { formatInt } from "../ui/format";
 import { Icon } from "../ui/icons";
@@ -89,14 +89,10 @@ export function SearchableList(p: Props) {
     setQ(next);
   };
   const data = q && found ? found : p.initial;
-  // The Export page reads this from sessionStorage: the search text never goes into a URL (user decision 26/12).
+  // The Export page takes this from sessionStorage once: the search text never goes into a URL (user decision 26/12).
+  // The box's own text, not the debounced search (D8): what the admin sees typed is what gets exported.
   const openExport = () => {
-    const h: ExportHandoff = { mode: p.mode, query: p.query, q, labels: p.exportLabels ?? [], ids: [...selected] };
-    try {
-      sessionStorage.setItem(EXPORT_HANDOFF, JSON.stringify(h));
-    } catch {
-      // Storage full or blocked: the Export page then offers Everything only.
-    }
+    handOffToExport({ mode: p.mode, query: p.query, q: text.trim(), labels: p.exportLabels ?? [], ids: [...selected] });
     router.push("/export");
   };
   const first = (data.page - 1) * data.pageSize + 1;

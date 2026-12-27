@@ -424,6 +424,9 @@ test("export (G5, M6): the list hands its filter, search text and selection to t
   await admin.getByTestId("list-export").click();
   await admin.waitForURL("**/export");
   expect(admin.url()).not.toContain("q=");
+  // S2: the handoff was taken once — gone from sessionStorage as soon as the page read it.
+  await expect(admin.getByTestId("export-scope-filter")).toContainText("from the Accounts list");
+  expect(await admin.evaluate(() => sessionStorage.getItem("gtm.export-handoff"))).toBeNull();
   await expect(admin.getByTestId("export-scope-filter")).toContainText(`Search: “a”`);
   await expect(admin.getByTestId("export-scope-filter")).toContainText("Status: Meeting");
   await expect(admin.getByTestId("export-data-button")).toContainText(`Download ${Number(total).toLocaleString("en-US")} account`);
@@ -440,6 +443,7 @@ test("export (G5, M6): the list hands its filter, search text and selection to t
   let download = admin.waitForEvent("download");
   await admin.getByTestId("export-data-button").click();
   expect((await download).suggestedFilename()).toMatch(/^gtm-export-\d{4}-\d{2}-\d{2}\.xlsx$/);
+  await expect(admin.getByTestId("export-status")).toContainText(`Downloaded ${Number(total).toLocaleString("en-US")} account`);
   download = admin.waitForEvent("download");
   await admin.getByTestId("export-recovery-button").click();
   expect((await download).suggestedFilename()).toMatch(/^gtm-recovery-\d{4}-\d{2}-\d{2}\.xlsx$/);
@@ -452,8 +456,20 @@ test("export (G5, M6): the list hands its filter, search text and selection to t
   await expect(admin.getByTestId("list-export")).toHaveText(/Export 2 selected/);
   await admin.getByTestId("list-export").click();
   await admin.waitForURL("**/export");
-  await expect(admin.getByTestId("export-scope-selected")).toContainText("2 accounts picked on the list");
+  await expect(admin.getByTestId("export-scope-selected")).toContainText("2 accounts picked on the Accounts list");
+  await expect(admin.getByTestId("export-scope-selected")).toContainText(/2 accounts · \d+ prospects? · \d+ deals?/);
   await expect(admin.getByTestId("export-data-button")).toContainText("Download 2 accounts");
+  // A reload finds nothing to take: Everything only, the other options disabled with a readable hint.
+  await admin.reload({ waitUntil: "networkidle" });
+  await expect(admin.getByTestId("export-scope-all").getByRole("radio")).toBeChecked();
+  await expect(admin.getByTestId("export-scope-selected").getByRole("radio")).toBeDisabled();
+  await expect(admin.getByTestId("export-scope-selected").getByRole("link", { name: "Accounts list" })).toBeVisible();
+  // The Dashboard's admin Export link opens on Everything.
+  await open(admin, "/");
+  await admin.getByTestId("dashboard-export").click();
+  await admin.waitForURL("**/export");
+  await expect(admin.getByTestId("export-scope-all").getByRole("radio")).toBeChecked();
+  await expect(admin.getByTestId("export-data-button")).toContainText(/Download [\d,]+ accounts/);
   await admin.setViewportSize({ width: 1280, height: 900 });
 });
 
