@@ -2,8 +2,9 @@
 // Mode, filters and sort are the URL (both ways): every picker pushes a URL,
 // this page parses it with the shared codec and queries with the same filter
 // the dashboard counted. The free-text search is not in the URL (user decision
-// 26/12): SearchableList runs it through a Server Action. Read-only: bulk tag,
-// export and import arrive in G4.
+// 26/12): SearchableList runs it through a Server Action. Each user's column
+// layout is saved (AC-18). Admins select rows for bulk tag and get the Import
+// button; export from the list arrives with M6 (G5).
 import Link from "next/link";
 import { MultiSelect } from "@/components/filters/multi-select";
 import type { HeaderFilter } from "@/components/list/list-table";
@@ -17,7 +18,8 @@ import { parseListState } from "@/domain/url";
 import { requireUser } from "@/server/auth/guards";
 import { countAccounts, searchAccounts } from "@/server/queries/accounts";
 import { readCtx } from "@/server/queries/context";
-import { filterOptions, type FilterOptions, type Option } from "@/server/queries/meta";
+import { allTags, filterOptions, type FilterOptions, type Option } from "@/server/queries/meta";
+import { savedColumns } from "@/server/queries/preferences";
 import { countProspects, searchProspects } from "@/server/queries/prospects";
 
 type Chip = { label: string; remove: string };
@@ -94,11 +96,14 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
   }
   const { mode, filter } = state.data;
   const isAccounts = mode === "accounts";
-  const [page, options, accountsTotal, prospectsTotal] = await Promise.all([
+  const isAdmin = actor.role === "admin";
+  const [page, options, accountsTotal, prospectsTotal, saved, tags] = await Promise.all([
     isAccounts ? searchAccounts(ctx, filter as AccountFilter) : searchProspects(ctx, filter as ProspectFilter),
     filterOptions(ctx, mode),
     countAccounts(ctx, {}),
     countProspects(ctx, {}),
+    savedColumns(ctx, mode),
+    isAdmin ? allTags(ctx) : Promise.resolve([]),
   ]);
   const f = filter as AccountFilter & ProspectFilter;
   const tagOptions = [...options.tags, { value: "none", label: "(no tag)", count: options.untagged }];
@@ -122,20 +127,31 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
     <MultiSelect key={param} label={label} param={param} options={opts} selected={sel} basePath="/accounts" query={query} hint={hint} />
   );
   const columns = (isAccounts ? ACCOUNT_COLUMNS : PROSPECT_COLUMNS).map((c) => ({ id: c.id, label: c.label, sortable: c.sortable }));
+  // Website sits under the company and title under the name (as in the Pen frame), so the table fits (review design 3).
+  const defaults = isAccounts ? DEFAULT_ACCOUNT_COLUMNS.filter((c) => c !== "website") : DEFAULT_PROSPECT_COLUMNS.filter((c) => c !== "title");
 
   return (
     <div className="space-y-4" data-testid={`list-${mode}`}>
-      <Segmented
-        items={[
-          { label: <>Accounts <span className="tabular-nums">{formatInt(accountsTotal)}</span></>, href: "/accounts", active: isAccounts, testId: "mode-accounts" },
-          { label: <>Prospects <span className="tabular-nums">{formatInt(prospectsTotal)}</span></>, href: "/accounts?mode=prospects", active: !isAccounts, testId: "mode-prospects" },
-        ]}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented
+          items={[
+            { label: <>Accounts <span className="tabular-nums">{formatInt(accountsTotal)}</span></>, href: "/accounts", active: isAccounts, testId: "mode-accounts" },
+            { label: <>Prospects <span className="tabular-nums">{formatInt(prospectsTotal)}</span></>, href: "/accounts?mode=prospects", active: !isAccounts, testId: "mode-prospects" },
+          ]}
+        />
+        {isAdmin && (
+          <Link href="/import" className="inline-flex items-center gap-1.5 rounded-xl bg-neon px-3.5 py-2 text-meta font-semibold text-forest hover:brightness-95" data-testid="list-import">
+            <Icon name="import" size={15} /> Import
+          </Link>
+        )}
+      </div>
       <SearchableList
+        key={mode}
         mode={mode}
         columns={columns}
-        // Website sits under the company and title under the name (as in the Pen frame), so the table fits (review design 3).
-        defaultColumns={isAccounts ? DEFAULT_ACCOUNT_COLUMNS.filter((c) => c !== "website") : DEFAULT_PROSPECT_COLUMNS.filter((c) => c !== "title")}
+        defaultColumns={saved ?? defaults}
+        resetColumns={defaults}
+        bulk={isAdmin ? { tags } : undefined}
         initial={page as unknown as { rows: (Record<string, unknown> & { id: string })[]; total: number; page: number; pageSize: number }}
         sort={filter.sort}
         dir={filter.dir}

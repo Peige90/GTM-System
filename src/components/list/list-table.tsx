@@ -3,10 +3,12 @@
 // Accounts / Prospects table (SPEC §3.3, PLAN M5.4). Server-side pagination,
 // sort and filters live in the URL; this component renders the page of rows,
 // the sortable headers (↕ / ↑ / ↓) and the column filter icons, which open the
-// same picker as the filter bar. The column picker changes the layout for this
-// visit only: saving a personal column set is the write milestone (G4).
+// same picker as the filter bar. The column picker shows, hides and reorders
+// columns; each change is saved for this user and mode (AC-18,
+// preferences#saveColumnsAction). Admins get a selection column for bulk tag.
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { saveColumnsAction } from "@/server/actions/preferences";
 import { MultiSelect, type PickerOption } from "../filters/multi-select";
 import { withParams } from "../links";
 import { formatDay, formatInt, formatUsd } from "../ui/format";
@@ -31,6 +33,10 @@ type Props = {
   toolbar: ReactNode;
   /** Active filter chips, under the toolbar. */
   chips?: ReactNode;
+  /** The page's default layout (Reset), when `defaultColumns` is the user's saved one. */
+  resetColumns: string[];
+  /** Admin: row checkboxes (bulk tag). */
+  selection?: { selected: ReadonlySet<string>; toggle: (id: string) => void; toggleAll: (ids: string[], on: boolean) => void };
 };
 
 /** Shorter header labels where the full name would widen the column (review design 3). */
@@ -107,9 +113,25 @@ function Cell({ id, row, mode, shown }: { id: string; row: Row; mode: Props["mod
   }
 }
 
-export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, query, headerFilters, toolbar, chips }: Props) {
+export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, query, headerFilters, toolbar, chips, resetColumns, selection }: Props) {
   const [visible, setVisible] = useState<string[]>(defaultColumns);
   const [picker, setPicker] = useState(false);
+  const [saved, setSaved] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const lastSaved = useRef(defaultColumns.join(","));
+  // Save the layout shortly after the last change (one write per burst of clicks).
+  useEffect(() => {
+    if (visible.join(",") === lastSaved.current) return;
+    lastSaved.current = visible.join(",");
+    setSaved("saving");
+    const t = setTimeout(() => {
+      saveColumnsAction(mode, visible).then(
+        (r) => setSaved(r.ok ? "saved" : "failed"),
+        () => setSaved("failed"),
+      );
+    }, 500);
+    return () => clearTimeout(t);
+  }, [visible, mode]);
+  const allOn = selection ? rows.length > 0 && rows.every((r) => selection.selected.has(r.id)) : false;
   const byId = new Map(columns.map((c) => [c.id, c]));
   const shown = visible.map((id) => byId.get(id)!).filter(Boolean);
   const sortHref = (id: string) => {
@@ -142,7 +164,12 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
         </button>
         {picker && (
           <div className="absolute right-0 z-30 mt-2 w-80 rounded-2xl border border-line bg-white p-3 shadow-[0_8px_24px_rgba(0,30,43,0.12)]">
-            <p className="text-2xs text-cool-gray">Show, hide and reorder columns for this visit. Saving your own layout comes with the next release.</p>
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-2xs text-cool-gray">Show, hide and reorder columns. Your layout is kept for you, in this mode.</p>
+              <span className="shrink-0 text-2xs text-cool-gray" role="status" data-testid="columns-state">
+                {saved === "saving" ? "…" : saved === "saved" ? "Kept" : saved === "failed" ? <span className="text-danger">Not kept</span> : ""}
+              </span>
+            </div>
             <ul className="mt-2 max-h-80 overflow-y-auto">
               {[...visible, ...columns.map((c) => c.id).filter((id) => !visible.includes(id))].map((id) => {
                 const on = visible.includes(id);
@@ -171,6 +198,9 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
                 );
               })}
             </ul>
+            <button type="button" onClick={() => setVisible(resetColumns)} className="mt-2 text-2xs font-medium text-leaf hover:underline" data-testid="columns-reset">
+              Back to the default columns
+            </button>
           </div>
         )}
       </div>
@@ -180,6 +210,18 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
         <table className="w-full text-meta" data-testid="list-table">
           <thead className="bg-admin-bg">
             <tr>
+              {selection && (
+                <th scope="col" className="sticky left-0 z-10 w-9 min-w-9 bg-admin-bg pl-4">
+                  <input
+                    type="checkbox"
+                    checked={allOn}
+                    onChange={() => selection.toggleAll(rows.map((r) => r.id), !allOn)}
+                    className="accent-neon"
+                    aria-label="Select every row on this page"
+                    data-testid="select-page"
+                  />
+                </th>
+              )}
               {shown.map((c) => {
                 const f = headerFilters[c.id];
                 const active = sort === c.id;
@@ -188,7 +230,7 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
                     key={c.id}
                     scope="col"
                     aria-sort={c.sortable ? ariaSort(active, dir) : undefined}
-                    className={`whitespace-nowrap bg-admin-bg px-2 py-2.5 first:sticky first:left-0 first:z-10 first:pl-4 ${RIGHT.has(c.id) ? "text-right" : "text-left"}`}
+                    className={`whitespace-nowrap bg-admin-bg px-2 py-2.5 ${selection ? "[&:nth-child(2)]:sticky [&:nth-child(2)]:left-9 [&:nth-child(2)]:z-10" : "first:sticky first:left-0 first:z-10 first:pl-4"} ${RIGHT.has(c.id) ? "text-right" : "text-left"}`}
                   >
                     <span className={`inline-flex items-center gap-1 ${RIGHT.has(c.id) ? "flex-row-reverse" : ""}`}>
                       {c.sortable ? (
@@ -210,9 +252,14 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id} className="group border-t border-line align-top" data-testid="list-row">
+              <tr key={r.id} className={`group border-t border-line align-top ${selection?.selected.has(r.id) ? "[&>td]:bg-mint" : ""}`} data-testid="list-row">
+                {selection && (
+                  <td className="sticky left-0 z-10 w-9 min-w-9 bg-white pl-4 pt-3 group-hover:bg-paper">
+                    <input type="checkbox" checked={selection.selected.has(r.id)} onChange={() => selection.toggle(r.id)} className="accent-neon" aria-label="Select row" data-testid="select-row" />
+                  </td>
+                )}
                 {shown.map((c) => (
-                  <td key={c.id} className={`bg-white px-2 py-2.5 group-hover:bg-paper first:sticky first:left-0 first:z-10 first:pl-4 first:shadow-[1px_0_0_var(--color-line)] ${RIGHT.has(c.id) ? "text-right" : ""}`}>
+                  <td key={c.id} className={`bg-white px-2 py-2.5 group-hover:bg-paper ${selection ? "[&:nth-child(2)]:sticky [&:nth-child(2)]:left-9 [&:nth-child(2)]:z-10 [&:nth-child(2)]:shadow-[1px_0_0_var(--color-line)]" : "first:sticky first:left-0 first:z-10 first:pl-4 first:shadow-[1px_0_0_var(--color-line)]"} ${RIGHT.has(c.id) ? "text-right" : ""}`}>
                     <Cell id={c.id} row={r} mode={mode} shown={visible} />
                   </td>
                 ))}
@@ -220,7 +267,7 @@ export function ListTable({ mode, columns, defaultColumns, rows, sort, dir, quer
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={shown.length} className="px-3 py-10 text-center text-cool-gray">
+                <td colSpan={shown.length + (selection ? 1 : 0)} className="px-3 py-10 text-center text-cool-gray">
                   No {mode} match these filters.
                 </td>
               </tr>

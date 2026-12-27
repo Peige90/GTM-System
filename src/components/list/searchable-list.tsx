@@ -13,6 +13,7 @@ import { withParams } from "../links";
 import { formatInt } from "../ui/format";
 import { Icon } from "../ui/icons";
 import { Notice, Pagination } from "../ui/primitives";
+import { BulkTagBar, type TagOption } from "../write/tags";
 import { ListTable, type HeaderFilter, type ListColumn } from "./list-table";
 
 type Row = Record<string, unknown> & { id: string };
@@ -31,6 +32,10 @@ type Props = {
   chips?: ReactNode;
   placeholder: string;
   sortLabel: string;
+  /** The page's default layout (the column picker's reset). */
+  resetColumns: string[];
+  /** Admin: select rows for bulk tag (PLAN M5.4); the tags offered by the picker. */
+  bulk?: { tags: TagOption[] };
 };
 
 export function SearchableList(p: Props) {
@@ -42,6 +47,14 @@ export function SearchableList(p: Props) {
   const [pending, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seq = useRef(0);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  // A new list (filters, sort, page, search) starts with nothing selected.
+  const listKey = `${p.query}|${q}|${qPage}`;
+  const [selectedFor, setSelectedFor] = useState(listKey);
+  if (selectedFor !== listKey) {
+    setSelectedFor(listKey);
+    setSelected(new Set());
+  }
 
   useEffect(() => {
     if (!q) return;
@@ -121,7 +134,18 @@ export function SearchableList(p: Props) {
           Try again, or clear the search box.
         </Notice>
       )}
+      {p.bulk && selected.size > 0 && <BulkTagBar mode={p.mode} ids={[...selected]} allTags={p.bulk.tags} onDone={() => undefined} />}
       <ListTable
+        resetColumns={p.resetColumns}
+        selection={
+          p.bulk
+            ? {
+                selected,
+                toggle: (id) => setSelected((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id]))),
+                toggleAll: (ids, on) => setSelected((s) => (on ? new Set([...s, ...ids]) : new Set([...s].filter((x) => !ids.includes(x))))),
+              }
+            : undefined
+        }
         mode={p.mode}
         columns={p.columns}
         defaultColumns={p.defaultColumns}

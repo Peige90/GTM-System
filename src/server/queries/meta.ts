@@ -90,3 +90,9 @@ export async function sidebarCounts(ctx: ReadCtx): Promise<{ pendingReviews: num
       (SELECT count(*)::int FROM gtm.auth_user WHERE status = 'pending') AS u`);
   return { pendingReviews: rows[0]!.r, pendingUsers: rows[0]!.u };
 }
+
+/** Every tag (campaigns and plain tags) for the tag pickers of the write UI, by name. */
+export async function allTags(ctx: ReadCtx): Promise<{ id: string; name: string }[]> {
+  const { rows } = await ctx.db.execute<{ id: string; name: string }>(sql`SELECT id, name FROM gtm.campaign_tags ORDER BY lower(name), id`);
+  return rows;
+}

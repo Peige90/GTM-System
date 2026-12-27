@@ -7,6 +7,7 @@
 // exist are dropped and columns added to the app since then are appended.
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { resolveSavedColumns, storedColumns } from "../../domain/columns";
 import { ACCOUNT_COLUMNS, AccountColumns, DEFAULT_ACCOUNT_COLUMNS, DEFAULT_PROSPECT_COLUMNS, PROSPECT_COLUMNS, ProspectColumns } from "../../domain/filters";
 import { LIST_MODES, type ListMode } from "../../domain/vocab";
 import type { ServiceCtx } from "./context";
@@ -18,7 +19,7 @@ const defaults = (mode: ListMode): string[] => [...(mode === "accounts" ? DEFAUL
 export async function saveColumns(ctx: ServiceCtx, modeInput: unknown, visibleInput: unknown): Promise<{ columns: string[] }> {
   const mode = Mode.parse(modeInput);
   const visible = (mode === "accounts" ? AccountColumns : ProspectColumns).parse(visibleInput) as string[];
-  const stored = [...visible, ...known(mode).filter((c) => !visible.includes(c)).map((c) => `!${c}`)];
+  const stored = storedColumns(known(mode), visible);
   await ctx.db.execute(sql`
     INSERT INTO gtm.view_preferences (user_id, mode, columns, updated_at) VALUES (${ctx.actor.userId}, ${mode}, ${JSON.stringify(stored)}::jsonb, now())
     ON CONFLICT (user_id, mode) DO UPDATE SET columns = EXCLUDED.columns, updated_at = EXCLUDED.updated_at`);
@@ -30,10 +31,5 @@ export async function readColumns(ctx: ServiceCtx, modeInput: unknown): Promise<
   const mode = Mode.parse(modeInput);
   const { rows } = await ctx.db.execute<{ columns: string[] }>(sql`SELECT columns FROM gtm.view_preferences WHERE user_id = ${ctx.actor.userId} AND mode = ${mode}`);
   if (!rows[0]) return defaults(mode);
-  const ids = new Set(known(mode));
-  const seen = new Set(rows[0].columns.map((c) => c.replace(/^!/, "")));
-  const visible = rows[0].columns.filter((c) => !c.startsWith("!") && ids.has(c));
-  const added = known(mode).filter((c) => !seen.has(c));
-  const out = [...visible, ...added];
-  return out.length ? out : defaults(mode);
+  return resolveSavedColumns(known(mode), rows[0].columns) ?? defaults(mode);
 }

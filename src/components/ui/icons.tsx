@@ -16,6 +16,12 @@ const paths = {
   lock: "M6 11h12v10H6zM8 11V8a4 4 0 0 1 8 0v3",
   close: "M6 6l12 12M18 6L6 18",
   columns: "M4 4h16v16H4zM10 4v16M15 4v16",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
+  plus: "M12 5v14M5 12h14",
+  tag: "M3 12V4h8l10 10-8 8zM7.5 7.5h.01",
+  check: "M5 12l5 5 9-10",
+  note: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5",
+  merge: "M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 9v3a6 6 0 0 0 6 6h3",
 } as const;
 
 export type IconName = keyof typeof paths;
