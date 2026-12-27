@@ -1,13 +1,15 @@
 import type { NextConfig } from "next";
 
-// Security headers on every response. The CSP deliberately has no script-src
-// (Next's inline bootstrap scripts would need nonces); it blocks framing,
-// <base> hijacking, foreign form targets and plugins.
+// Security headers on every response. This baseline CSP (API routes, static
+// files) blocks framing, <base> hijacking, foreign form targets and plugins;
+// pages also get the nonce-based script policy from src/proxy.ts (both apply).
+// HSTS: two years, subdomains; browsers ignore it over plain http (local e2e).
 const securityHeaders = [
   {
     key: "Content-Security-Policy",
-    value: "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+    value: "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
   },
+  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

@@ -26,3 +26,25 @@ describe("proxy (cookie-presence redirect, not a security layer)", () => {
     expect(proxy(req).headers.get("location")).toBeNull();
   });
 });
+
+describe("Content Security Policy (G4 security S5)", () => {
+  const cspOf = (res: Response) => res.headers.get("content-security-policy") ?? "";
+  it("every page response carries a nonce policy, a new nonce each time; the request carries the same one for Next.js", () => {
+    const req = new NextRequest("http://localhost:3000/", { headers: { cookie: "better-auth.session_token=x" } });
+    const a = proxy(req);
+    const b = proxy(req);
+    const nonce = /'nonce-([^']+)'/.exec(cspOf(a))?.[1];
+    expect(nonce).toBeTruthy();
+    expect(cspOf(b)).not.toContain(nonce!);
+    expect(a.headers.get("x-middleware-request-content-security-policy")).toBe(cspOf(a));
+    expect(a.headers.get("x-middleware-request-x-nonce")).toBe(nonce);
+    for (const d of ["default-src 'self'", "'strict-dynamic'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"]) expect(cspOf(a)).toContain(d);
+    expect(cspOf(a)).not.toMatch(/script-src[^;]*'unsafe-(inline|eval)'/);
+  });
+
+  it("redirects and public pages carry it too; upgrade-insecure-requests only over https", () => {
+    expect(cspOf(proxy(new NextRequest("http://localhost:3000/accounts")))).toContain("'strict-dynamic'");
+    expect(cspOf(proxy(new NextRequest("http://localhost:3000/login")))).not.toContain("upgrade-insecure-requests");
+    expect(cspOf(proxy(new NextRequest("https://gtm.example/login")))).toContain("upgrade-insecure-requests");
+  });
+});
