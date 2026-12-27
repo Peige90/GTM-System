@@ -134,3 +134,46 @@ describe("P-4: the import upload route, by caller", () => {
     await owner.query("DELETE FROM gtm.import_batches WHERE file_name = 'p4-probe.csv'");
   });
 });
+
+describe("P-4: the export route, by caller (G5)", () => {
+  async function exportCall(who: keyof typeof cookies | null, opts: { origin?: string; body?: unknown } = {}): Promise<Response> {
+    const { POST } = await import("@/app/api/export/route");
+    const bytes = new TextEncoder().encode(JSON.stringify(opts.body ?? { kind: "data", scope: { type: "all" } }));
+    const headers = { origin: opts.origin ?? BASE, "content-type": "application/json", "content-length": String(bytes.byteLength), ...(who ? { cookie: cookies[who] } : {}) };
+    requestHeaders = new Headers({ ...headers, "x-forwarded-for": "10.78.0.3" });
+    return POST(new Request(`${BASE}/api/export`, { method: "POST", headers, body: bytes }));
+  }
+  const exportAudit = async () => (await owner.query("SELECT count(*)::int AS n FROM gtm.user_audit WHERE action IN ('export_data', 'export_recovery')")).rows[0].n as number;
+
+  it("is registered as admin, with the Export page and its action", () => {
+    expect(ROUTES["/api/export"]).toBe("admin");
+    expect(ACTIONS["export#countScopeAction"]).toBe("admin");
+  });
+
+  it("signed out 401, viewer 403, password-change pending 403 — nothing exported or logged; admin 200 with a dated file name, no-store", async () => {
+    const before = await exportAudit();
+    expect((await exportCall(null)).status).toBe(401);
+    expect((await exportCall("viewer")).status).toBe(403);
+    expect((await exportCall("mustChange")).status).toBe(403);
+    expect((await exportCall("viewer", { body: { kind: "recovery" } })).status).toBe(403);
+    expect(await exportAudit()).toBe(before);
+    const res = await exportCall("admin");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename="gtm-export-\d{4}-\d{2}-\d{2}\.xlsx"$/);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+    const rec = await exportCall("admin", { body: { kind: "recovery" } });
+    expect(rec.status).toBe(200);
+    expect(rec.headers.get("content-disposition")).toMatch(/^attachment; filename="gtm-recovery-\d{4}-\d{2}-\d{2}\.xlsx"$/);
+    expect(await exportAudit()).toBe(before + 2);
+    await owner.query("DELETE FROM gtm.user_audit WHERE action IN ('export_data', 'export_recovery') AND actor_user_id IN (SELECT id FROM gtm.auth_user WHERE email = ANY($1))", [emails]);
+  });
+
+  it("an admin request from another origin is 403; a malformed or unknown body is 400", async () => {
+    expect((await exportCall("admin", { origin: "https://evil.example" })).status).toBe(403);
+    expect((await exportCall("admin", { body: { kind: "data", scope: { type: "everything" } } })).status).toBe(400);
+    expect((await exportCall("admin", { body: { kind: "data", scope: { type: "filter", query: "status=Nope" } } })).status).toBe(400);
+    expect((await exportCall("admin", { body: { kind: "data", scope: { type: "selected", mode: "accounts", ids: ["not-a-uuid"] } } })).status).toBe(400);
+  });
+});

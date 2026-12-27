@@ -12,3 +12,8 @@ export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 export const MAX_IMPORT_ROWS = 5_000;
 /** Staged (not yet committed) imports one admin may hold at a time (G3 security review). */
 export const MAX_STAGED_PER_ADMIN = 5;
+
+/** Export route (G5, PLAN M6): same Vercel Hobby maximum; the real-size export must stay well under it (perf test). */
+export const EXPORT_MAX_DURATION_S = 300;
+/** Request body of POST /api/export: a selection of ≤ 5,000 ids is ≈ 200 KB of JSON. */
+export const MAX_EXPORT_BODY_BYTES = 256 * 1024;

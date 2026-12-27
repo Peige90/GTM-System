@@ -21,6 +21,8 @@ export const PAGES = {
   "/import": "admin",
   "/import/[batchId]": "admin",
   "/review": "admin",
+  // G5 (M6).
+  "/export": "admin",
 } as const satisfies Record<string, Access>;
 
 /** Server Actions, by `<module>#<export>` under src/server/actions. Sign-in, sign-up and sign-out post to /api/auth/* from the browser so the IP rate limit applies. */
@@ -62,6 +64,8 @@ export const ACTIONS = {
   "users#enableAction": "admin",
   "users#changeRoleAction": "admin",
   "users#setTempPasswordAction": "admin",
+  // G5: Export page scope counts (M6).
+  "export#countScopeAction": "admin",
 } as const satisfies Record<string, Access>;
 
 /** Route handlers under src/app/api. */
@@ -69,6 +73,8 @@ export const ROUTES = {
   "/api/auth/[...all]": "public",
   "/api/cron/daily": "cron",
   "/api/import/upload": "admin",
+  // G5 (M6): data export and recovery file.
+  "/api/export": "admin",
 } as const satisfies Record<string, Access>;
 
 /**
@@ -80,14 +86,8 @@ export const ROUTES = {
  * the coordinator merges them.
  */
 export const PLANNED = {
-  pages: {
-    // G5 with M6 (changelog 27/12, G4).
-    "/export": "admin",
-  },
-  routes: {
-    // G5 with M6.
-    "/api/export": "admin",
-  },
+  pages: {},
+  routes: {},
   actions: {},
 } as const satisfies { pages: Record<string, Access>; routes: Record<string, Access>; actions: Record<string, Access> };
 
