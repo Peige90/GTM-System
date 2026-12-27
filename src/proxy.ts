@@ -54,6 +54,8 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Skip API routes (they answer 401 themselves; /api/cron/daily checks CRON_SECRET),
-  // Next.js internals and static files.
-  matcher: ["/((?!api/|_next/static|_next/image|favicon\\.ico|.*\\.[a-zA-Z0-9]+$).*)"],
+  // Next.js internals (/_next/: static chunks, images, dev HMR) and the one static file the app serves (src/app/favicon.ico;
+  // there is no public/ folder). Any other path — dotted ones included, e.g.
+  // /accounts/x.json — gets the redirect check and the CSP (G4 security re-review).
+  matcher: ["/((?!api/|_next/|favicon\\.ico$).*)"],
 };

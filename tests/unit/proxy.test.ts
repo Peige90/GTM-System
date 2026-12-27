@@ -12,6 +12,11 @@ describe("proxy (cookie-presence redirect, not a security layer)", () => {
     expect(matcher.test("/_next/static/chunk.js")).toBe(false);
     expect(matcher.test("/")).toBe(true);
     expect(matcher.test("/account/password")).toBe(true);
+    expect(matcher.test("/favicon.ico")).toBe(false);
+  });
+
+  it("a page path with a dot still gets the proxy (redirect and CSP): only real static paths are skipped", () => {
+    for (const p of ["/accounts/x.json", "/accounts/a.b", "/import/x.csv", "/favicon.ico.html"]) expect(matcher.test(p), p).toBe(true);
   });
 
   it("redirects to /login without a session cookie and passes public pages", () => {
