@@ -2,6 +2,7 @@
 // research entries list every source and date (D15).
 import { formatDay, formatInstant } from "../ui/format";
 import { Markdown } from "./markdown";
+import { EntryControls } from "../write/notes";
 import { ACCOUNT_FIELDS, PROSPECT_FIELDS } from "@/domain/fields";
 import type { TimelineItem } from "@/server/queries/detail";
 
@@ -94,7 +95,8 @@ function Body({ e }: { e: TimelineItem }) {
   }
 }
 
-export function TimelineList({ items, tz, showPerson = true }: { items: TimelineItem[]; tz: string; showPerson?: boolean }) {
+/** `canEdit`: admins get Edit · Delete on the notes and research entries a person wrote (PLAN M5.5). */
+export function TimelineList({ items, tz, showPerson = true, canEdit = false }: { items: TimelineItem[]; tz: string; showPerson?: boolean; canEdit?: boolean }) {
   if (items.length === 0) return <p className="py-6 text-center text-meta text-cool-gray">No events.</p>;
   return (
     <ol className="space-y-5" data-testid="timeline">
@@ -113,6 +115,18 @@ export function TimelineList({ items, tz, showPerson = true }: { items: Timeline
               {e.type === "research" && e.sources.length > 0
                 ? `Sources: ${e.sources.map((s) => `${s.sourceLabel} · ${formatInstant(s.observedAt, tz, { short: true })}`).join("  ·  ")}`
                 : `${e.sourceLabel} · ${e.actorName} · ${formatInstant(e.createdAt, tz, { time: true })}`}
+              {canEdit && e.editable && (e.type === "note" || e.type === "research") && (
+                <>
+                  {" · "}
+                  <EntryControls
+                    id={e.id}
+                    kind={e.type}
+                    title={(e.payload.title as string | null) ?? null}
+                    body={String(e.payload.body ?? "")}
+                    link={(e.payload.link as string | null) ?? null}
+                  />
+                </>
+              )}
             </p>
           </div>
         </li>

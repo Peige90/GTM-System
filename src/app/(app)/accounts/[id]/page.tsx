@@ -1,7 +1,9 @@
-// Account detail, read-only (SPEC §3.4, PLAN M5.5, Pen frame "Account Detail").
-// Tabs Prospects / Deals / Timeline; a side panel with the selected prospect's
-// own timeline, or the account's research fields. Editing, notes and import
-// come with the write milestone (G4).
+// Account detail (SPEC §3.4, PLAN M5.5, Pen frame "Account Detail"). Tabs
+// Prospects / Deals / Timeline; a side panel with the selected prospect's own
+// timeline, or the account's research fields. Admins edit in place (locks,
+// D13 merge dialog), change status / outcome / next action, tag, and add, edit
+// or delete notes and research; viewers get the same page read-only (no write
+// control is rendered for them; the actions refuse them too, P-4).
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EVENT_LABEL, TimelineList } from "@/components/detail/timeline-list";
@@ -9,13 +11,17 @@ import { Markdown } from "@/components/detail/markdown";
 import { withParams } from "@/components/links";
 import { formatDay, formatInt, formatUsd, initials } from "@/components/ui/format";
 import { Icon } from "@/components/ui/icons";
-import { Card, Eyebrow, OutcomeText, Pagination, Segmented, StatusChip, TagChip, TagList } from "@/components/ui/primitives";
+import { Card, Eyebrow, OutcomeText, Pagination, Segmented, StatusChip, TagList } from "@/components/ui/primitives";
+import { AddEntryButton } from "@/components/write/notes";
+import { InlineField, LockMark, NextActionField, OutcomeField, StatusMenu } from "@/components/write/record";
+import { RecordTags } from "@/components/write/tags";
 import { DetailProspectsQuery } from "@/domain/filters";
 import { EVENT_TYPES, type EventType } from "@/domain/timeline";
-import { STATUSES } from "@/domain/vocab";
+import { BUSINESS_LINES, SIZE_BANDS, STATUSES } from "@/domain/vocab";
 import { requireUser } from "@/server/auth/guards";
 import { readCtx } from "@/server/queries/context";
 import { accountDeals, accountProspects, getAccount, timeline, timelineTypeCounts } from "@/server/queries/detail";
+import { allTags } from "@/server/queries/meta";
 
 const all = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 const one = (v: string | string[] | undefined) => all(v).at(-1);
@@ -36,7 +42,14 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
   const onlyResearch = one(sp.research) === "1";
   const tpage = Math.max(1, Math.min(10_000, Math.floor(Number(one(sp.tpage))) || 1));
 
-  const [prospects, deals, typeCounts] = await Promise.all([accountProspects(ctx, id, prospectQuery), accountDeals(ctx, id), timelineTypeCounts(ctx, id)]);
+  const canEdit = actor.role === "admin";
+  const [prospects, deals, typeCounts, tagOptions] = await Promise.all([
+    accountProspects(ctx, id, prospectQuery),
+    accountDeals(ctx, id),
+    timelineTypeCounts(ctx, id),
+    canEdit ? allTags(ctx) : Promise.resolve([]),
+  ]);
+  const locked = (f: string) => account.lockedFields.includes(f);
   const selectedId = one(sp.prospect);
   const selected = prospects.rows.find((p) => p.id === selectedId) ?? null;
   const [events, personEvents] = await Promise.all([
@@ -74,40 +87,72 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
               )}
             </div>
           </div>
-          <div className="rounded-2xl border border-mint-line bg-mint px-4 py-2" data-testid="status-chip">
-            <StatusChip status={account.status} />
-            <p className="mt-1 text-2xs text-leaf">
-              {statusFrom ? `from prospect ${statusFrom} · account's own: ${account.ownStatus}` : "the account's own status"}
-            </p>
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="rounded-2xl border border-mint-line bg-mint px-4 py-2" data-testid="status-chip">
+              <span className="inline-flex items-center gap-1">
+                <StatusMenu entity="account" id={account.id} status={account.status} current={account.ownStatus} canEdit={canEdit} label="Account's own status" />
+                <LockMark entity="account" id={account.id} field="own_status" locked={locked("own_status")} canEdit={canEdit} label="Status" />
+              </span>
+              <p className="mt-1 text-2xs text-leaf">
+                {statusFrom ? `from prospect ${statusFrom} · account's own: ${account.ownStatus}` : "the account's own status"}
+              </p>
+            </div>
+            {canEdit && (
+              <>
+                <AddEntryButton accountId={account.id} />
+                <Link href="/import" className="inline-flex items-center gap-1.5 rounded-xl bg-neon px-3.5 py-2 text-meta font-semibold text-forest hover:brightness-95">
+                  <Icon name="import" size={15} /> Import
+                </Link>
+              </>
+            )}
           </div>
         </div>
         <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4 text-meta xl:grid-cols-6">
-          {(
-            [
-              ["Owner", account.ownerPic ?? "—", "owner_pic"],
-              ["Business line", account.businessLine ?? "—", "business_line"],
-              ["Outcome", <OutcomeText key="o" outcome={account.outcome} />, "outcome"],
-              ["Last touch", formatDay(account.lastTouch), "own_last_touch"],
-              ["Next action", account.nextAction ? `${account.nextAction}${account.nextActionDue ? ` · ${formatDay(account.nextActionDue)}` : ""}` : "—", "next_action"],
-              ["Sources", account.sources.length ? `${account.sources.length} source${account.sources.length > 1 ? "s" : ""}` : "—", "sources"],
-            ] as const
-          ).map(([label, value, field]) => (
-            <div key={label}>
-              <dt className="eyebrow flex items-center gap-1 text-cool-gray">
-                {label}
-                {account.lockedFields.includes(field) && (
-                  <span className="text-amber" title="Set by you: imports won't overwrite it">
-                    <Icon name="lock" size={12} />
-                  </span>
-                )}
-              </dt>
-              <dd className="mt-1 text-forest">{value}</dd>
-            </div>
-          ))}
+          <InlineField entity="account" id={account.id} field="owner_pic" label="Owner" value={account.ownerPic} locked={locked("owner_pic")} canEdit={canEdit} />
+          <InlineField entity="account" id={account.id} field="business_line" label="Business line" value={account.businessLine} options={BUSINESS_LINES} locked={locked("business_line")} canEdit={canEdit} />
+          <OutcomeField entity="account" id={account.id} outcome={account.outcome} locked={locked("outcome")} canEdit={canEdit} display={<OutcomeText outcome={account.outcome} />} />
+          <div>
+            <dt className="eyebrow flex items-center gap-1 text-cool-gray">
+              Last touch <LockMark entity="account" id={account.id} field="own_last_touch" locked={locked("own_last_touch")} canEdit={canEdit} label="Last touch" />
+            </dt>
+            <dd className="mt-1 text-forest">{formatDay(account.lastTouch)}</dd>
+          </div>
+          <NextActionField entity="account" id={account.id} text={account.nextAction} due={account.nextActionDue} locked={locked("next_action")} canEdit={canEdit} today={ctx.today} />
+          <div>
+            <dt className="eyebrow text-cool-gray">Sources</dt>
+            <dd className="mt-1 text-forest">{account.sources.length ? `${account.sources.length} source${account.sources.length > 1 ? "s" : ""}` : "—"}</dd>
+          </div>
         </dl>
+        {canEdit && (
+          <details className="mt-4 rounded-xl border border-line px-4 py-2" data-testid="account-details">
+            <summary className="cursor-pointer text-meta font-semibold text-forest">Company details</summary>
+            <dl className="grid grid-cols-2 gap-4 py-3 text-meta lg:grid-cols-4">
+              {(
+                [
+                  ["company", "Company", account.company],
+                  ["website", "Website", account.website],
+                  ["country", "Country", account.country],
+                  ["region", "Region", account.region],
+                  ["city", "City", account.city],
+                  ["industry", "Industry", account.industry],
+                  ["segment", "Segment", account.segment],
+                  ["account_type", "Account type", account.accountType],
+                  ["linkedin_company", "LinkedIn (company)", account.linkedinCompany],
+                  ["priority_tier", "Priority / Tier", account.priorityTier],
+                  ["fit_score", "Fit score (1-5)", account.fitScore],
+                  ["channel_lead_source", "Channel / Lead source", account.channelLeadSource],
+                ] as const
+              ).map(([field, label, value]) => (
+                <InlineField key={field} entity="account" id={account.id} field={field} label={label} value={value} locked={locked(field)} canEdit />
+              ))}
+              <InlineField entity="account" id={account.id} field="size_band" label="Size band" value={account.sizeBand} options={SIZE_BANDS} locked={locked("size_band")} canEdit />
+            </dl>
+            <p className="pb-2 text-2xs text-cool-gray">Website, Company and Country make the account key: a change that gives this account another one&apos;s key asks before merging.</p>
+          </details>
+        )}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Eyebrow>Campaign tags</Eyebrow>
-          {account.tags.length ? account.tags.map((t) => <TagChip key={t.id}>{t.name}</TagChip>) : <span className="text-meta text-cool-gray">none</span>}
+          <RecordTags entity="account" id={account.id} tags={account.tags} allTags={tagOptions} canEdit={canEdit} />
         </div>
         {account.lockedFields.length > 0 && (
           <p className="mt-3 flex items-center gap-1.5 text-2xs text-cool-gray">
@@ -240,7 +285,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
                   );
                 })}
               </div>
-              <TimelineList items={events.items} tz={ctx.tz} />
+              <TimelineList items={events.items} tz={ctx.tz} canEdit={canEdit} />
               <div className="mt-4 flex items-center justify-between text-2xs text-cool-gray">
                 <span>
                   {formatInt(events.total)} event{events.total === 1 ? "" : "s"}, newest first
@@ -263,26 +308,55 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
                   ]}
                 />
               </div>
-              <dl className="mb-4 grid grid-cols-2 gap-2 text-2xs">
-                {(
-                  [
-                    ["Email", selected.email],
-                    ["Phone", selected.phone],
-                    ["LinkedIn", selected.linkedin],
-                    ["Buying role", selected.buyingRole],
-                    ["Outcome", selected.outcome],
-                    ["Next action", selected.nextAction ? `${selected.nextAction}${selected.nextActionDue ? ` · ${formatDay(selected.nextActionDue)}` : ""}` : null],
-                  ] as const
-                ).map(([k, val]) => (
-                  <div key={k}>
-                    <dt className="eyebrow text-cool-gray">{k}</dt>
-                    <dd className="truncate text-meta text-forest" title={val ?? undefined}>
-                      {val ?? "—"}
-                    </dd>
+              {canEdit ? (
+                <div className="mb-4 space-y-3" data-testid="prospect-edit">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusMenu entity="prospect" id={selected.id} status={selected.status} canEdit />
+                    <LockMark entity="prospect" id={selected.id} field="status" locked={selected.lockedFields.includes("status")} canEdit label="Status" />
+                    <RecordTags entity="prospect" id={selected.id} tags={selected.tags} allTags={tagOptions} canEdit />
                   </div>
-                ))}
-              </dl>
-              <TimelineList items={personEvents.items} tz={ctx.tz} showPerson={false} />
+                  <dl className="grid grid-cols-2 gap-3 text-meta">
+                    {(
+                      [
+                        ["full_name", "Full name", selected.fullName],
+                        ["title", "Title", selected.title],
+                        ["email", "Email", selected.email],
+                        ["phone", "Phone", selected.phone],
+                        ["linkedin", "LinkedIn", selected.linkedin],
+                        ["buying_role", "Buying role", selected.buyingRole],
+                        ["seniority", "Seniority", selected.seniority],
+                        ["owner_pic", "Owner", selected.ownerPic],
+                      ] as const
+                    ).map(([field, label, value]) => (
+                      <InlineField key={field} entity="prospect" id={selected.id} field={field} label={label} value={value} locked={selected.lockedFields.includes(field)} canEdit className="min-w-0" />
+                    ))}
+                    <OutcomeField entity="prospect" id={selected.id} outcome={selected.outcome} locked={selected.lockedFields.includes("outcome")} canEdit display={null} />
+                    <NextActionField entity="prospect" id={selected.id} text={selected.nextAction} due={selected.nextActionDue} locked={selected.lockedFields.includes("next_action")} canEdit today={ctx.today} />
+                  </dl>
+                  <AddEntryButton accountId={account.id} prospectId={selected.id} label="Add note to this person" />
+                </div>
+              ) : (
+                <dl className="mb-4 grid grid-cols-2 gap-2 text-2xs">
+                  {(
+                    [
+                      ["Email", selected.email],
+                      ["Phone", selected.phone],
+                      ["LinkedIn", selected.linkedin],
+                      ["Buying role", selected.buyingRole],
+                      ["Outcome", selected.outcome],
+                      ["Next action", selected.nextAction ? `${selected.nextAction}${selected.nextActionDue ? ` · ${formatDay(selected.nextActionDue)}` : ""}` : null],
+                    ] as const
+                  ).map(([k, val]) => (
+                    <div key={k}>
+                      <dt className="eyebrow text-cool-gray">{k}</dt>
+                      <dd className="truncate text-meta text-forest" title={val ?? undefined}>
+                        {val ?? "—"}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              <TimelineList items={personEvents.items} tz={ctx.tz} showPerson={false} canEdit={canEdit} />
               {personEvents.total > personEvents.items.length && <p className="mt-3 text-2xs text-cool-gray">Showing the latest {personEvents.items.length} of {personEvents.total}.</p>}
             </>
           ) : (
@@ -290,16 +364,22 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
               <p className="text-2xs text-cool-gray">Select a prospect to see their own timeline.</p>
               {(
                 [
-                  ["Why now / Signal", account.whyNowSignal],
-                  ["Outreach angle", account.outreachAngle],
-                  ["Notes", account.notes],
+                  ["why_now_signal", "Why now / Signal", account.whyNowSignal],
+                  ["outreach_angle", "Outreach angle", account.outreachAngle],
+                  ["notes", "Notes", account.notes],
                 ] as const
-              ).map(([label, val]) => (
-                <div key={label}>
-                  <Eyebrow>{label}</Eyebrow>
-                  {val ? <Markdown>{val}</Markdown> : <p className="text-meta text-cool-gray">—</p>}
-                </div>
-              ))}
+              ).map(([field, label, val]) =>
+                canEdit ? (
+                  <dl key={field}>
+                    <InlineField entity="account" id={account.id} field={field} label={label} value={val} kind="long" locked={locked(field)} canEdit display={val ? <Markdown>{val}</Markdown> : undefined} />
+                  </dl>
+                ) : (
+                  <div key={label}>
+                    <Eyebrow>{label}</Eyebrow>
+                    {val ? <Markdown>{val}</Markdown> : <p className="text-meta text-cool-gray">—</p>}
+                  </div>
+                ),
+              )}
               <div>
                 <Eyebrow>Sources</Eyebrow>
                 <ul className="mt-1 space-y-0.5 text-meta">{account.sources.length ? account.sources.map((s) => <li key={s}>{s}</li>) : <li className="text-cool-gray">—</li>}</ul>
