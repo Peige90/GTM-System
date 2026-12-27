@@ -46,7 +46,7 @@ export function Button({
   size = "md",
   className = "",
   ...rest
-}: { children: ReactNode; tone?: keyof typeof BUTTON; size?: "sm" | "md" } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+}: { children: ReactNode; tone?: keyof typeof BUTTON; size?: "sm" | "md"; ref?: React.Ref<HTMLButtonElement> } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const pad = tone === "ghost" ? "px-1" : size === "sm" ? "px-2.5 py-1 text-2xs" : "px-3.5 py-2 text-meta";
   return (
     <button type="button" {...rest} className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${pad} ${BUTTON[tone]} ${className}`}>
@@ -67,8 +67,9 @@ export function ErrorText({ error }: { error: WriteError | null }) {
 /**
  * Modal dialog. Focus moves into it once when it opens (not on every render, so
  * typing is never interrupted), Tab stays inside it, and focus returns to the
- * element that opened it. Escape and the backdrop close it unless
- * `dismissable` is false (then only its own buttons do).
+ * element that opened it — or, when that element is gone or disabled,
+ * to `returnFocus()` or the page heading. Escape and the backdrop close it
+ * unless `dismissable` is false (then only its own buttons do).
  */
 export function Dialog({
   title,
@@ -78,6 +79,7 @@ export function Dialog({
   testId,
   wide = false,
   dismissable = true,
+  returnFocus,
 }: {
   title: ReactNode;
   eyebrow?: string;
@@ -86,13 +88,17 @@ export function Dialog({
   testId?: string;
   wide?: boolean;
   dismissable?: boolean;
+  /** Where focus goes on close when the opener is gone or disabled (default: the page's h1). */
+  returnFocus?: () => HTMLElement | null | undefined;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const fallback = useRef(returnFocus);
   const close = useRef(onClose);
   const canDismiss = useRef(dismissable);
   useEffect(() => {
     close.current = onClose;
     canDismiss.current = dismissable;
+    fallback.current = returnFocus;
   });
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -108,7 +114,11 @@ export function Dialog({
         if (!f.length) return;
         const first = f[0]!;
         const last = f[f.length - 1]!;
-        if (e.shiftKey && document.activeElement === first) {
+        // Focus outside the dialog (e.g. after a click on plain text): back to its first or last control.
+        if (!box.current?.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -120,12 +130,19 @@ export function Dialog({
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      if (opener?.isConnected) opener.focus();
+      // After the dialog's own re-render settles: the opener, else a stable element.
+      requestAnimationFrame(() => {
+        if (opener?.isConnected && !opener.matches(":disabled") && opener !== document.body) return opener.focus();
+        const target = fallback.current?.() ?? document.querySelector<HTMLElement>("main h1");
+        if (!target) return;
+        if (!target.matches("a, button, input, select, textarea, [tabindex]")) target.tabIndex = -1;
+        target.focus();
+      });
     };
   }, []);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-forest/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && canDismiss.current && close.current()}>
-      <div ref={box} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} data-testid={testId} className={`max-h-[90dvh] w-full overflow-y-auto rounded-card bg-white p-7 shadow-[0_16px_48px_rgba(0,30,43,0.25)] ${wide ? "max-w-2xl" : "max-w-md"}`}>
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} data-testid={testId} className={`max-h-[90dvh] w-full overflow-y-auto rounded-card bg-white p-7 outline-none shadow-[0_16px_48px_rgba(0,30,43,0.25)] ${wide ? "max-w-2xl" : "max-w-md"}`}>
         {eyebrow && <p className="eyebrow text-leaf">{eyebrow}</p>}
         <h2 className="mt-1 font-serif text-card-title leading-tight text-forest">{title}</h2>
         <div className="mt-4 space-y-4 text-meta text-body">{children}</div>
@@ -205,10 +222,27 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 }
 
 /** A small "edit" pencil next to a value. */
-export function EditIcon({ label, onClick }: { label: string; onClick: () => void }) {
+export function EditIcon({ label, onClick, ref }: { label: string; onClick: () => void; ref?: React.Ref<HTMLButtonElement> }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} className="rounded-md p-0.5 text-cool-gray opacity-70 hover:bg-admin-bg hover:text-forest hover:opacity-100">
+    <button ref={ref} type="button" onClick={onClick} aria-label={label} className="rounded-md p-0.5 text-cool-gray opacity-70 hover:bg-admin-bg hover:text-forest hover:opacity-100">
       <Icon name="edit" size={13} />
     </button>
   );
+}
+
+/**
+ * Returns focus to a trigger when the editor or popover it opened closes
+ * (Save, Cancel, Escape, a pick), unless the user has moved focus elsewhere.
+ */
+export function useFocusOnClose<T extends HTMLElement>(open: boolean) {
+  const ref = useRef<T>(null);
+  const was = useRef(open);
+  useEffect(() => {
+    if (was.current && !open) {
+      const active = document.activeElement;
+      if (!active || active === document.body || !active.isConnected) ref.current?.focus();
+    }
+    was.current = open;
+  }, [open]);
+  return ref;
 }

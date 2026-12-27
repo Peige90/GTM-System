@@ -202,6 +202,8 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
     }, { refresh: false });
 
   const rowsToWrite = summary ? summary.rows - summary.skippedRows.length : 0;
+  // A field chosen for two columns of one sheet (the preview would refuse it): said before Next.
+  const duplicates = [...new Set(mapping.flatMap((m) => Object.values(m).filter((f, i, all) => f && f !== "ignore" && all.indexOf(f) !== i)))];
 
   return (
     <div className="space-y-5" data-testid="import-wizard" data-step={step}>
@@ -257,12 +259,17 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
             </div>
           ))}
           <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+            {duplicates.length > 0 && (
+              <p role="alert" className="text-2xs font-medium text-danger" data-testid="import-duplicate-fields">
+                Mapped twice: {duplicates.map((f) => FIELD_LABEL[f] ?? f).join(", ")}. Map each field from one column only.
+              </p>
+            )}
             {!mapping.some((m) => Object.values(m).includes("company")) && (
               <p role="alert" className="text-2xs font-medium text-amber" data-testid="import-no-company">
                 No column maps to Company: every row would be skipped.
               </p>
             )}
-            <Button tone="primary" onClick={() => setStep("source")} data-testid="import-next-source">
+            <Button tone="primary" onClick={() => setStep("source")} disabled={duplicates.length > 0} data-testid="import-next-source">
               Next: source &amp; tag
             </Button>
           </div>

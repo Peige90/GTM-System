@@ -90,7 +90,9 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
               {users.map((u) => (
                 <tr key={u.id} className="border-t border-line" data-testid="user-row">
                   <td className="px-3 py-2">
-                    <p className="font-medium text-forest">{u.name}</p>
+                    <p className="font-medium text-forest outline-none focus-visible:ring-2 focus-visible:ring-mint-line" data-row-heading tabIndex={-1}>
+                      {u.name}
+                    </p>
                     <p className="text-2xs text-cool-gray">{u.id === actor.userId ? "you" : u.email}</p>
                   </td>
                   <td className="px-3 py-2 capitalize">{u.role}</td>

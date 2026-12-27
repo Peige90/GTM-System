@@ -7,7 +7,7 @@ import { useRef, useState } from "react";
 import { addTagAction, bulkTagAction, removeTagAction } from "@/server/actions/tags";
 import { Icon } from "../ui/icons";
 import { TagChip } from "../ui/primitives";
-import { Button, ErrorText, inputClass, useDismiss, useWrite } from "./kit";
+import { Button, ErrorText, inputClass, useDismiss, useFocusOnClose, useWrite } from "./kit";
 
 export type TagOption = { id: string; name: string };
 
@@ -67,6 +67,7 @@ const tagArg = (t: { id: string } | { name: string }) => ("id" in t ? t.id : t);
 export function RecordTags({ entity, id, tags, allTags, canEdit }: { entity: "account" | "prospect"; id: string; tags: TagOption[]; allTags: TagOption[]; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const w = useWrite();
+  const trigger = useFocusOnClose<HTMLButtonElement>(open);
   const have = new Set(tags.map((t) => t.id));
   return (
     <span className="relative inline-flex flex-wrap items-center gap-1.5" data-testid={`${entity}-tags`}>
@@ -85,7 +86,7 @@ export function RecordTags({ entity, id, tags, allTags, canEdit }: { entity: "ac
       {tags.length === 0 && !canEdit && <span className="text-meta text-cool-gray">none</span>}
       {canEdit && (
         <>
-          <Button size="sm" onMouseDown={(e) => e.stopPropagation()} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid={`${entity}-add-tag`}>
+          <Button ref={trigger} size="sm" onMouseDown={(e) => e.stopPropagation()} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid={`${entity}-add-tag`}>
             <Icon name="plus" size={12} /> Tag
           </Button>
           {open && (
@@ -109,6 +110,8 @@ export function BulkTagBar({ mode, ids, allTags, onDone }: { mode: "accounts" | 
   const [open, setOpen] = useState<"add" | "remove" | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const w = useWrite();
+  const addButton = useFocusOnClose<HTMLButtonElement>(open === "add");
+  const removeButton = useFocusOnClose<HTMLButtonElement>(open === "remove");
   const entity = mode === "accounts" ? "account" : "prospect";
   const none = ids.length === 0;
   const finish = (verb: string) => (d: { changed: number }) => {
@@ -129,10 +132,10 @@ export function BulkTagBar({ mode, ids, allTags, onDone }: { mode: "accounts" | 
       </p>
       {!none && (
         <div className="relative flex items-center gap-2">
-          <button type="button" onMouseDown={(e) => e.stopPropagation()} onClick={() => setOpen(open === "add" ? null : "add")} className={btn} data-testid="bulk-add-tag">
+          <button ref={addButton} type="button" onMouseDown={(e) => e.stopPropagation()} onClick={() => setOpen(open === "add" ? null : "add")} className={btn} data-testid="bulk-add-tag">
             <Icon name="tag" size={14} /> Add tag
           </button>
-          <button type="button" onMouseDown={(e) => e.stopPropagation()} onClick={() => setOpen(open === "remove" ? null : "remove")} className={btn} data-testid="bulk-remove-tag">
+          <button ref={removeButton} type="button" onMouseDown={(e) => e.stopPropagation()} onClick={() => setOpen(open === "remove" ? null : "remove")} className={btn} data-testid="bulk-remove-tag">
             <Icon name="tag" size={14} /> Remove tag
           </button>
           {open && (

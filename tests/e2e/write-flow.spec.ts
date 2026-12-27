@@ -102,7 +102,12 @@ test("import: upload a synthetic file, map with Ignore, tag, preview, a write in
   // The suggestion maps the known headers; "Internal ID" is unmapped (Notes) until Ignore is chosen.
   await expect(admin.getByLabel("Field for column Company Name")).toHaveValue("company");
   await expect(admin.getByLabel("Field for column Internal ID")).toHaveValue("");
+  // Two columns on one field: said before Next, which waits (re-review NIT).
+  await admin.getByLabel("Field for column Internal ID").selectOption("company");
+  await expect(admin.getByTestId("import-duplicate-fields")).toContainText("Company");
+  await expect(admin.getByTestId("import-next-source")).toBeDisabled();
   await admin.getByLabel("Field for column Internal ID").selectOption("ignore");
+  await expect(admin.getByTestId("import-duplicate-fields")).toHaveCount(0);
   await shots(admin, "import-map");
   await admin.getByTestId("import-next-source").click();
   await admin.getByTestId("import-tag").selectOption(tag.id);
@@ -170,6 +175,11 @@ test("detail: inline edit locks the field, Unlock removes it; status, outcome an
   await owner_.getByRole("textbox", { name: "Owner" }).fill("Synthetic Owner");
   await owner_.getByRole("button", { name: "Save" }).click();
   await expect(owner_).toContainText("Synthetic Owner");
+  // Focus goes back to the field's Edit button after Save, and after Escape.
+  await expect(owner_.getByRole("button", { name: "Edit Owner" })).toBeFocused();
+  await owner_.getByRole("button", { name: "Edit Owner" }).press("Enter");
+  await owner_.getByRole("textbox", { name: "Owner" }).press("Escape");
+  await expect(owner_.getByRole("button", { name: "Edit Owner" })).toBeFocused();
   await expect(owner_.getByTestId("lock-owner_pic")).toBeVisible();
   expect(await one<{ locked: string[] }>("SELECT locked_fields AS locked FROM gtm.accounts WHERE id = $1", [a.id])).toEqual({ locked: expect.arrayContaining(["owner_pic"]) });
   await owner_.getByRole("button", { name: "Unlock Owner" }).click();
@@ -244,6 +254,13 @@ test("notes: add, edit and delete a note; imported research has no controls", as
   await admin.getByLabel("Text").pressSequentially("Synthetic note: **call on Thursday**");
   await expect(admin.getByTestId("entry-dialog").getByLabel("Title (optional)")).toHaveValue("Synthetic title");
   await expect(admin.getByLabel("Text")).toHaveValue("Synthetic note: **call on Thursday**");
+  // Tab stays in the dialog even after a click on plain text.
+  await admin.getByTestId("entry-dialog").locator("h2").click();
+  await admin.keyboard.press("Tab");
+  expect(await admin.evaluate(() => !!document.activeElement?.closest('[data-testid="entry-dialog"]'))).toBe(true);
+  await admin.keyboard.press("Shift+Tab");
+  await admin.keyboard.press("Shift+Tab");
+  expect(await admin.evaluate(() => !!document.activeElement?.closest('[data-testid="entry-dialog"]'))).toBe(true);
   await shots(admin, "note-dialog");
   await admin.getByTestId("entry-save").click();
   const note = admin.getByTestId("timeline-tab").getByTestId("timeline-item").filter({ hasText: "call on Thursday" });
@@ -377,6 +394,8 @@ test("users: approve a registration, set a temporary password (forced change), d
   await admin.mouse.click(5, 5);
   await expect(admin.getByTestId("temp-password-dialog")).toBeVisible();
   await admin.getByTestId("temp-password-done").click();
+  // The trigger re-rendered: focus lands on the row's name.
+  await expect(admin.getByTestId("user-row").filter({ hasText: c.email }).locator("[data-row-heading]")).toBeFocused();
   await page.getByRole("link", { name: "Accounts", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   await signIn(page, { ...c, password: temp });

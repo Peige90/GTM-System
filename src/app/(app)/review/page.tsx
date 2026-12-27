@@ -102,7 +102,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
             <Side title="B · would merge into A" side={r.b} other={r.a} testId="review-b" />
           </div>
           <p className="text-2xs text-cool-gray">
-            <span className="mr-1 inline-block size-2.5 rounded-sm bg-amber-bg align-middle" aria-hidden /> Highlighted = the two records differ in this field.
+            <span className="mr-1 inline-block size-3 rounded-sm border border-line bg-amber-bg/50 align-middle" aria-hidden /> Highlighted = the two records differ in this field.
           </p>
           <ReviewDecision key={r.id} reviewId={r.id} kind={r.kind} aName={r.a.rows[0]?.[1] ?? r.a.label} bName={r.b.rows[0]?.[1] ?? r.b.label} />
         </section>

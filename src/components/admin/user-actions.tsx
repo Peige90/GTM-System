@@ -6,7 +6,7 @@
 // services/users transaction (sessions revoked where §3.5 says so). Every
 // action that cannot simply be undone asks first and says what it does.
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { approveAction, changeRoleAction, disableAction, enableAction, rejectAction, rejectManyAction, setTempPasswordAction } from "@/server/actions/users";
 import { Button, Confirm, Dialog, ErrorText, useWrite } from "../write/kit";
 
@@ -67,6 +67,9 @@ export function UserRowActions({ user, isSelf }: { user: { id: string; name: str
   const [ask, setAsk] = useState<Ask>(null);
   const w = useWrite();
   const router = useRouter();
+  const box = useRef<HTMLDivElement>(null);
+  // The row's name: where focus goes when the dialog's trigger is disabled or re-rendered.
+  const rowHeading = () => box.current?.closest("tr")?.querySelector<HTMLElement>("[data-row-heading]");
   // The page refreshes only once the dialog is closed, so the password stays on screen until then.
   const closeTemp = () => {
     setTemp(null);
@@ -87,7 +90,7 @@ export function UserRowActions({ user, isSelf }: { user: { id: string; name: str
   }
   const toRole = user.role === "admin" ? "viewer" : "admin";
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div ref={box} className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap justify-end gap-2">
         <Button size="sm" disabled={w.pending} onClick={() => w.run(() => setTempPasswordAction(user.id), (d) => setTemp(d), { refresh: false })} aria-label={`Temporary password for ${user.name}`} data-testid="temp-password">
           Temp password
@@ -123,7 +126,7 @@ export function UserRowActions({ user, isSelf }: { user: { id: string; name: str
         </Confirm>
       )}
       {temp && (
-        <Dialog title={`Send this to ${user.name}`} eyebrow="Temporary password" testId="temp-password-dialog" onClose={closeTemp} dismissable={false}>
+        <Dialog title={`Send this to ${user.name}`} eyebrow="Temporary password" testId="temp-password-dialog" onClose={closeTemp} dismissable={false} returnFocus={rowHeading}>
           <p>Shown only once. It works for 24 hours, and {user.name} must choose a new password at the next sign-in. All of their sessions were signed out.</p>
           <div className="flex items-center justify-between gap-3 rounded-2xl bg-admin-bg px-4 py-3">
             <code className="break-all font-mono text-ui text-forest" data-testid="temp-password-value">

@@ -26,7 +26,7 @@ import { OUTCOMES, STATUSES } from "@/domain/vocab";
 import { formatDay } from "../ui/format";
 import { Icon } from "../ui/icons";
 import { StatusChip } from "../ui/primitives";
-import { Button, Dialog, EditIcon, ErrorText, inputClass, useDismiss, useWrite } from "./kit";
+import { Button, Dialog, EditIcon, ErrorText, inputClass, useDismiss, useFocusOnClose, useWrite } from "./kit";
 
 export type Entity = "account" | "prospect";
 
@@ -111,12 +111,15 @@ function MergeDialog({
       },
     );
   const target = c.record?.label;
+  // Only what it has: "Its 2 prospects, 1 tag and its timeline …"; zero counts are left out.
+  const parts = [...(entity === "account" && info.prospects ? [plural(info.prospects, "prospect")] : []), ...(info.tags ? [plural(info.tags, "tag")] : []), "its timeline"];
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   const moves =
     entity === "account"
-      ? `Its ${plural(info.prospects ?? 0, "prospect")}, ${plural(info.tags, "tag")} and its timeline move to ${target}, and its key becomes an alias of ${target}.`
-      : `Its ${plural(info.tags, "tag")} and its timeline move to ${target}; its LinkedIn and email become aliases of ${target}.`;
+      ? `${list[0]!.toUpperCase()}${list.slice(1)} move${parts.length === 1 ? "s" : ""} to ${target}, and its key becomes an alias of ${target}.`
+      : `${list[0]!.toUpperCase()}${list.slice(1)} move${parts.length === 1 ? "s" : ""} to ${target}; its LinkedIn and email become aliases of ${target}.`;
   return (
-    <Dialog title={target ? `Merge into ${target}?` : "Merge prospects?"} eyebrow="Same key as another record" onClose={onClose} testId="merge-dialog">
+    <Dialog title={target ? `Merge into ${target}?` : "Merge prospects?"} eyebrow="Same key as another record" onClose={onClose} testId="merge-dialog" returnFocus={() => document.querySelector<HTMLElement>(`[data-testid="field-${Object.keys(patch)[0]}"] button[aria-label^="Edit"]`)}>
       {target ? (
         <>
           <p className="font-medium text-forest">
@@ -206,6 +209,7 @@ export function InlineField({
   const [draft, setDraft] = useState(value ?? "");
   const [collision, setCollision] = useState<{ patch: Record<string, string | null>; c: CollisionView } | null>(null);
   const w = useWrite();
+  const editButton = useFocusOnClose<HTMLButtonElement>(editing);
   const after = useAfterUpdate(entity);
   const save = () => {
     const v = draft.trim() || null;
@@ -278,7 +282,7 @@ export function InlineField({
         ) : (
           <span className="group inline-flex max-w-full items-start gap-1">
             <span className="min-w-0 break-words">{shown}</span>
-            {canEdit && <EditIcon label={`Edit ${label}`} onClick={() => (setDraft(value ?? ""), setEditing(true))} />}
+            {canEdit && <EditIcon ref={editButton} label={`Edit ${label}`} onClick={() => (setDraft(value ?? ""), setEditing(true))} />}
           </span>
         )}
       </dd>
@@ -316,11 +320,12 @@ export function StatusMenu({ entity, id, status, current = status, canEdit, labe
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const w = useWrite();
+  const toggle = useFocusOnClose<HTMLButtonElement>(open);
   useDismiss(open, box, () => setOpen(false));
   if (!canEdit) return <StatusChip status={status} />;
   return (
     <span ref={box} className="relative inline-flex flex-col">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`${label}: ${status}. Change`} className="inline-flex items-center gap-1" data-testid={`${entity}-status-button`}>
+      <button ref={toggle} type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`${label}: ${status}. Change`} className="inline-flex items-center gap-1" data-testid={`${entity}-status-button`}>
         <StatusChip status={status} />
         <Icon name="chevron" size={14} className="text-cool-gray" />
       </button>
@@ -385,6 +390,7 @@ export function NextActionField({ entity, id, text, due, locked, canEdit, today,
   const [t, setT] = useState(text ?? "");
   const [d, setD] = useState(due ?? "");
   const w = useWrite();
+  const editButton = useFocusOnClose<HTMLButtonElement>(editing);
   const overdue = due !== null && due <= today;
   return (
     <div data-testid="field-next-action" className={className} onKeyDown={(e) => editing && e.key === "Escape" && setEditing(false)}>
@@ -411,7 +417,7 @@ export function NextActionField({ entity, id, text, due, locked, canEdit, today,
             <span className={overdue && text ? "rounded-lg border border-neon px-2 py-0.5 text-amber" : ""}>
               {text ? `${text}${due ? ` · ${due === today ? "today" : formatDay(due)}` : ""}` : <span className="text-cool-gray">—</span>}
             </span>
-            {canEdit && <EditIcon label="Edit next action" onClick={() => (setT(text ?? ""), setD(due ?? ""), setEditing(true))} />}
+            {canEdit && <EditIcon ref={editButton} label="Edit next action" onClick={() => (setT(text ?? ""), setD(due ?? ""), setEditing(true))} />}
           </span>
         )}
       </dd>

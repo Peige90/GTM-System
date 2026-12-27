@@ -108,7 +108,8 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
             )}
           </div>
         </div>
-        <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4 text-meta xl:grid-cols-7">
+        {/* At xl: Owner, Business line, Outcome, Last touch, Next action (double width), Sources; Owner keeps room for a name on one line. */}
+        <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4 text-meta xl:grid-cols-[minmax(10rem,1.3fr)_1fr_1fr_1fr_2fr_minmax(6rem,0.8fr)]">
           <InlineField entity="account" id={account.id} field="owner_pic" label="Owner" value={account.ownerPic} locked={locked("owner_pic")} canEdit={canEdit} />
           <InlineField entity="account" id={account.id} field="business_line" label="Business line" value={account.businessLine} options={BUSINESS_LINES} locked={locked("business_line")} canEdit={canEdit} />
           <OutcomeField entity="account" id={account.id} outcome={account.outcome} locked={locked("outcome")} canEdit={canEdit} display={<OutcomeText outcome={account.outcome} />} />
@@ -118,7 +119,7 @@ export default async function AccountDetailPage({ params, searchParams }: PagePr
             </dt>
             <dd className="mt-1 text-forest">{formatDay(account.lastTouch)}</dd>
           </div>
-          <NextActionField entity="account" id={account.id} text={account.nextAction} due={account.nextActionDue} locked={locked("next_action")} canEdit={canEdit} today={ctx.today} className="xl:col-span-2" />
+          <NextActionField entity="account" id={account.id} text={account.nextAction} due={account.nextActionDue} locked={locked("next_action")} canEdit={canEdit} today={ctx.today} />
           <div>
             <dt className="eyebrow text-cool-gray">Sources</dt>
             <dd className="mt-1 text-forest">{account.sources.length ? `${account.sources.length} source${account.sources.length > 1 ? "s" : ""}` : "—"}</dd>

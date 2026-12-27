@@ -22,13 +22,13 @@ export function Eyebrow({ children, className = "text-cool-gray" }: { children: 
 
 export function PageHeader({ eyebrow, title, children, aside }: { eyebrow?: string; title: ReactNode; children?: ReactNode; aside?: ReactNode }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
+    <header className="mb-6 flex items-end justify-between gap-4">
+      <div className="min-w-0">
         {eyebrow && <Eyebrow className="text-leaf-soft">{eyebrow}</Eyebrow>}
         <h1 className="text-heading leading-tight">{title}</h1>
         {children && <div className="mt-1 text-meta text-cool-gray">{children}</div>}
       </div>
-      {aside}
+      {aside && <div className="shrink-0">{aside}</div>}
     </header>
   );
 }
