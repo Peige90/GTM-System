@@ -169,7 +169,7 @@ export async function signIn(page: Page, baseUrl: string, c: Credentials): Promi
   await page.goto(new URL("/login", baseUrl).toString());
   await page.getByLabel("Email").fill(c.email);
   await page.getByLabel("Password").fill(c.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByTestId("dashboard").waitFor({ timeout: 30_000 });
 }
 
