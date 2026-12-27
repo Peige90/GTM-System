@@ -15,3 +15,32 @@ export function exportRequestProblem(headers: Headers, appUrl: string | undefine
   if (Number(raw) > MAX_EXPORT_BODY_BYTES) return { status: 413, code: "TOO_LARGE" };
   return null;
 }
+
+/**
+ * The body as text, read with a running byte count: null as soon as it passes
+ * MAX_EXPORT_BODY_BYTES, whatever Content-Length said (a lying header cannot make
+ * the route buffer more).
+ */
+export async function readCappedBody(request: Request, max: number = MAX_EXPORT_BODY_BYTES): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}

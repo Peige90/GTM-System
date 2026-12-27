@@ -17,6 +17,7 @@
 // when, kind, scope and counts — never a value.
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { DomainError } from "../../domain/errors";
 import { DEAL_FIELDS } from "../../domain/fields";
 import { AccountFilter, ProspectFilter } from "../../domain/filters";
 import type { Snapshot } from "../../domain/snapshot";
@@ -213,6 +214,24 @@ export async function loadExportModel(ctx: ServiceCtx, scope: ExportScope, opts:
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+
+/** Advisory lock class of the per-user export lock (two-key form: class, hash of the user id). */
+const EXPORT_LOCK = 0x67746d03;
+
+/**
+ * Runs one export of this user at a time (gate G5 security S1): a transaction holds
+ * pg_try_advisory_xact_lock(class, hashtext(user id)) while `fn` builds the file on
+ * other connections; a second export of the same user meanwhile gets BUSY (429).
+ * Transaction scope, so it is safe behind the transaction-mode pooler.
+ */
+export async function withExportLock<T>(ctx: ServiceCtx, fn: () => Promise<T>): Promise<T> {
+  assertAdmin(ctx);
+  return ctx.db.transaction(async (tx) => {
+    const { rows } = await tx.execute<{ ok: boolean }>(sql`SELECT pg_try_advisory_xact_lock(${EXPORT_LOCK}, hashtext(${ctx.actor.userId})) AS ok`);
+    if (!rows[0]!.ok) throw new DomainError("BUSY", "An export of yours is still being prepared. Try again when it has finished.");
+    return fn();
+  });
 }
 
 export type ExportKind = "data" | "recovery";

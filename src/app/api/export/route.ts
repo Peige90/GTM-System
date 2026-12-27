@@ -1,7 +1,7 @@
 import { ZodError } from "zod";
 import { isDomainError } from "@/domain/errors";
 import { routeGuard } from "@/server/auth/guards";
-import { exportRequestProblem } from "@/server/export-guard";
+import { exportRequestProblem, readCappedBody } from "@/server/export-guard";
 import { ExportRequest, exportData } from "@/server/io/export";
 import { exportRecovery } from "@/server/io/recovery";
 import { serviceCtxFor } from "@/server/services/app-ctx";
@@ -22,9 +22,11 @@ export async function POST(request: Request): Promise<Response> {
   if (actor instanceof Response) return actor;
   const problem = exportRequestProblem(request.headers, process.env.BETTER_AUTH_URL);
   if (problem) return Response.json({ code: problem.code }, { status: problem.status });
+  const raw = await readCappedBody(request);
+  if (raw === null) return Response.json({ code: "TOO_LARGE" }, { status: 413 });
   let body: ExportRequest;
   try {
-    body = ExportRequest.parse(JSON.parse(await request.text()));
+    body = ExportRequest.parse(JSON.parse(raw));
   } catch {
     return Response.json({ code: "VALIDATION" }, { status: 400 });
   }
@@ -41,11 +43,12 @@ export async function POST(request: Request): Promise<Response> {
         "x-export-accounts": String(file.counts.accounts),
         "x-export-prospects": String(file.counts.prospects),
         "x-export-deals": String(file.counts.deals),
+        "x-export-long-cells": String(file.longCells),
       },
     });
   } catch (e) {
     if (e instanceof ZodError) return Response.json({ code: "VALIDATION" }, { status: 400 });
-    if (isDomainError(e)) return Response.json({ code: e.code }, { status: e.code === "FORBIDDEN" ? 403 : 400 });
+    if (isDomainError(e)) return Response.json({ code: e.code }, { status: e.code === "FORBIDDEN" ? 403 : e.code === "BUSY" ? 429 : 400 });
     throw e;
   }
 }

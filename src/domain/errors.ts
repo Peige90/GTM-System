@@ -41,6 +41,8 @@ export const ERROR_CODES = {
   PII_GATE: "PII_GATE",
   /** A destructive script refused to run on this environment label (M2.1). */
   ENVIRONMENT_REFUSED: "ENVIRONMENT_REFUSED",
+  /** The same user already has an export running (gate G5 security S1: one at a time). */
+  BUSY: "BUSY",
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

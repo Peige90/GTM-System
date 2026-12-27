@@ -17,8 +17,8 @@ import { ACC_COLS, ACCOUNT_FIELDS, DEAL_COLS, DEAL_FIELDS, PRO_COLS, PROSPECT_FI
 import type { SnapshotAccount, SnapshotProspect } from "../../domain/snapshot";
 import { log } from "../log";
 import type { ServiceCtx } from "../services/context";
-import { type ExportCounts, type ExportModel, ExportScope, loadExportModel, recordExport } from "../services/export-model";
-import { type SheetSpec, type XCell, dateCell, workbookBytes } from "./xlsx";
+import { type ExportCounts, type ExportModel, ExportScope, loadExportModel, recordExport, withExportLock } from "../services/export-model";
+import { type SheetSpec, type XCell, countLongCells, dateCell, workbookBytes } from "./xlsx";
 
 export { ExportScope } from "../services/export-model";
 
@@ -26,7 +26,8 @@ export { ExportScope } from "../services/export-model";
 export const ExportRequest = z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("data"), scope: ExportScope }), z.strictObject({ kind: z.literal("recovery") })]);
 export type ExportRequest = z.infer<typeof ExportRequest>;
 
-export type ExportFile = { bytes: Uint8Array; fileName: string; counts: ExportCounts };
+/** `longCells`: cells over Excel's 32,767 characters (Excel cuts them on open; count only). */
+export type ExportFile = { bytes: Uint8Array; fileName: string; counts: ExportCounts; longCells: number };
 
 /** Stored text columns written as numbers when they hold a plain integer (Excel stores them so; s() reads them back unchanged). */
 const NUMERIC_TEXT = new Set(["Employees (raw)", "Revenue (raw)", "Fit score (1-5)"]);
@@ -146,12 +147,16 @@ export const dataFileName = (today: string) => `gtm-export-${today}.xlsx`;
 
 /** Builds the data export of `scope` (admin), records the audit row, logs counts only. */
 export async function exportData(ctx: ServiceCtx, scope: ExportScope): Promise<ExportFile> {
-  const t0 = performance.now();
-  const model = await loadExportModel(ctx, scope);
-  const sheets = dataSheets(model);
-  const bytes = await workbookBytes(dataSheetSpecs(sheets), new Date());
-  const counts = countsOf(sheets);
-  await recordExport(ctx, "data", scope.type, counts);
-  log.info("export_data", { scope: scope.type, ...counts, bytes: bytes.byteLength, ms: Math.round(performance.now() - t0) });
-  return { bytes, fileName: dataFileName(model.today), counts };
+  return withExportLock(ctx, async () => {
+    const t0 = performance.now();
+    const model = await loadExportModel(ctx, scope);
+    const sheets = dataSheets(model);
+    const specs = dataSheetSpecs(sheets);
+    const bytes = await workbookBytes(specs, new Date());
+    const counts = countsOf(sheets);
+    const longCells = countLongCells(specs);
+    await recordExport(ctx, "data", scope.type, counts);
+    log.info("export_data", { scope: scope.type, ...counts, longCells, bytes: bytes.byteLength, ms: Math.round(performance.now() - t0) });
+    return { bytes, fileName: dataFileName(model.today), counts, longCells };
+  });
 }

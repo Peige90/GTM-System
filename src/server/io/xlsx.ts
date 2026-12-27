@@ -74,5 +74,12 @@ export async function workbookBytes(sheets: readonly SheetSpec[], at: Date): Pro
   return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 }
 
+/** Excel's limit on the characters of one cell. */
+export const EXCEL_CELL_MAX = 32_767;
+
+/** Cells longer than Excel shows (it truncates them on open): counted, never logged with their text. */
+export const countLongCells = (sheets: readonly SheetSpec[]): number =>
+  sheets.reduce((n, s) => n + s.rows.reduce((m, r) => m + r.filter((v) => typeof v === "string" && v.length > EXCEL_CELL_MAX).length, 0), 0);
+
 /** A date-only value (YYYY-MM-DD) as the UTC-midnight Date exceljs writes as that calendar day. */
 export const dateCell = (v: string | null | undefined): Date | null => (v ? new Date(`${v.slice(0, 10)}T00:00:00.000Z`) : null);
