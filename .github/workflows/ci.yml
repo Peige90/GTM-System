@@ -102,6 +102,19 @@ jobs:
         run: pnpm check:db
         env:
           GTM_LOCAL_DATABASE_URL: ${{ env.TEST_PG_OWNER_URL }}
+      # P-11 restore drill (G6): the runner's own client is PostgreSQL 16, too old for the
+      # postgres:17 service (pg_dump refuses a newer server), so the 17 client comes from the
+      # PostgreSQL project's apt repository (apt.postgresql.org, set up by postgresql-common).
+      - name: PostgreSQL 17 client (pg_dump / pg_restore) for the restore drill
+        run: |
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          echo "GTM_PG_DUMP=/usr/lib/postgresql/17/bin/pg_dump" >> "$GITHUB_ENV"
+          echo "GTM_PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
+      - name: P-11 restore drill (backup as gtm_backup → restore into a new database → post-rebuild)
+        run: pnpm test:drill
 
   # Python oracle (PLAN §3.1 tests/oracle, M1 P-1): gtm_merge.py runs on Python
   # 3.9, whose unicodedata is Unicode 13.0.0 (NFKD and \w behaviour). The
