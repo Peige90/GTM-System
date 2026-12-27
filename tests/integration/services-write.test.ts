@@ -332,8 +332,8 @@ describe("users (AC-21)", () => {
     const me = await user("me", { role: "admin" });
     const other = await user("other", { role: "admin" });
     const self = serviceCtx(app, "admin", { userId: me });
-    for (const p of [users.disable(self, me), users.changeRole(self, me, "viewer"), users.setTempPassword(self, me, "k".repeat(40))]) {
-      expect(isDomainError(await p.catch((e: unknown) => e), "SELF_CHANGE")).toBe(true);
+    for (const call of [() => users.disable(self, me), () => users.changeRole(self, me, "viewer"), () => users.setTempPassword(self, me, "k".repeat(40))]) {
+      expect(isDomainError(await call().catch((e: unknown) => e), "SELF_CHANGE")).toBe(true);
     }
     expect(await one(owner, "SELECT role, status, must_change_password FROM gtm.auth_user WHERE id = $1", [me])).toEqual({ role: "admin", status: "approved", must_change_password: false });
     // Promoting yourself is a no-op (already admin), and another admin may act on you.
