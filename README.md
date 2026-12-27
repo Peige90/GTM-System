@@ -57,11 +57,11 @@ to disk; the doctor FAILs when `.env`, `.env*.local` or `.vercel/.env*` exists).
 Non-secret coordinates live in `~/.config/gtm/prod.env` (mode 600; `GTM_PROD_POOLER_HOST`, `GTM_PROD_DIRECT_HOST`,
 `GTM_PROD_DATABASE`, `GTM_PROD_OWNER_ROLE`, `GTM_PROD_URL`, `GTM_PROD_PG_MAJOR`), read by one loader
 (`scripts/lib/prod-env.ts`). Secrets only in Keychain, account `gtm`: `gtm-admin` (owner role) and
-`gtm-auth-secret` (`BETTER_AUTH_SECRET`) ask on every read; `gtm-app`, `gtm-backup`, `gtm-cron-secret` do not.
+`gtm-auth-secret` (`BETTER_AUTH_SECRET`), `gtm-pre-pii-key`, `gtm-backup-private-key` and `gtm-blob-token` ask on every read; `gtm-app`, `gtm-backup`, `gtm-cron-secret`, `gtm-backup-public-key` do not.
 Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refuses a non-default
 `GTM_KEYCHAIN_PREFIX`; write commands ask you to retype the database name (no bypass flag).
 
-- `pnpm setup:doctor` — read-only PASS/WARN/FAIL/TODO of everything checkable from the Mac (FileVault, `pg_dump`,
+- `pnpm setup:doctor` — read-only PASS/WARN/FAIL/TODO of everything checkable from the Mac (FileVault,
   prod.env, Keychain items and ACLs, Vercel CLI/link/variables, recorded decisions). Never prints a secret.
   Neon integration variables: WARN in Production (accepted 17/12); in Preview/Development FAIL until a decision is
   recorded, WARN under `all-envs-accepted`, FAIL under `production-only` while they remain.
@@ -76,23 +76,32 @@ Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refus
   variables through the pinned Vercel CLI, values on stdin.
 - `pnpm vercel:install` then `pnpm vercel …` — the Vercel CLI pinned to 69.2.0 in `tools/vercel-cli/` with its own lockfile (integrity hashes for every dependency). It is not an app dependency: its tree has audit findings (tar, undici, …) that must stay out of the app, CI and Vercel builds. Used only on the Mac during setup.
 - `pnpm db:migrate:prod` — production backup first (stops if it fails), label check, migrations, label `production`.
-- `pnpm check:db [--target production] [--roles-only | --cron | --hmac-canary <email>]` — P-6, read-only.
+- `pnpm check:db [--target production] [--roles-only | --cron | --hmac-canary <email> | --pre-pii]` — P-6, read-only;
+  `--pre-pii` adds the forensic comparison with a freshly migrated baseline and writes the signed G-PII PASS record.
+- `pnpm smoke:prod --target production (--mode pre-data|with-data [--viewer <email>] | --perf --admin <email>)` — M7.3/M7.5 smoke.
 - `pnpm create-admin --target production`, `pnpm unlock-user [--target production] <email>` — HMAC key from
   Keychain `gtm-auth-secret`; unlock-user clears every failure scope of the email (warns when 0 rows).
-- `pnpm restore:business-sql` — prints the explicit, CASCADE-free `TRUNCATE` and the `pg_restore --table` arguments for
-  a business-data restore, from `src/server/db/table-groups.ts` (every gtm table must be classified; unit-tested).
+- Table groups (`src/server/db/table-groups.ts`, every gtm table classified; unit-tested) give the explicit,
+  CASCADE-free `TRUNCATE` of a business-only restore (`pnpm restore --business-only`).
 - `pnpm post-rebuild --target <production|local> --keep <admin email>` — after rebuilding the database from a backup:
   refuses unless the email is an approved admin; in one transaction disables and bans every other account (other
   admins too), revokes their sessions, writes `user_audit`, and raises `app_meta.data_version`.
 - `pnpm gate:pooler-lock --target production` — gate M0.11, once, before any customer data: TLS checks and
   proof that `pg_advisory_xact_lock` serialises writers through the pooler. Log in `~/GTM-evidence/`.
-- `tools/backup/Backup_GTM.command` — refuses to run with FileVault off; one REPEATABLE READ snapshot for the
-  row counts and `pg_dump`; writes `~/GTM-backups/gtm-<date>.dump` + `.manifest.json` (mode 600, excluded
-  from Time Machine, newest 12 kept). Skips cleanly before the first migration.
-- `tools/backup/Restore_GTM.command <dump>` — restores into a NEW local database following the runbook
-  (sha256 and migration checks, migrations, `TRUNCATE gtm.app_meta`, data-only restore, row counts).
-- `tools/backup/install-launchd.sh` — weekly backup plus a daily warning when the newest backup is over 8 days old.
-- Needs `brew install libpq postgresql@17` (plan U6).
+- **Backups (user decisions 27/12, no pg_dump):** the daily cron (`/api/cron/daily`, one entry) also writes an
+  app-made backup (`src/server/backup/`): one REPEATABLE READ snapshot read as `gtm_backup`
+  (`GTM_BACKUP_DATABASE_URL`, direct host), every gtm table as sorted `row_to_json` NDJSON + manifest (rows and
+  sha256 per table; session/verification/rate-limit/failure/trusted-IP data left out), gzip, encrypted with
+  `GTM_BACKUP_PUBLIC_KEY` (RSA-OAEP-256 wrapping a per-file AES-256-GCM key), into the private Blob store
+  (`gtm-backups/gtm-YYYY-MM-DD.gtmbak`, no overwrite, 14 daily + 8 weekly kept). Vercel can write backups, never read them.
+- `pnpm backup:now [--host <child branch direct host>]` — the same backup from the Mac into `~/GTM-backups`
+  (FileVault, mode 600); run first by `db:migrate:prod` and `migrate-excel --target production`.
+- `pnpm backup:pull [--date YYYY-MM-DD]` — fetch a daily backup from Blob (Keychain `gtm-blob-token`), decrypt
+  (Keychain `gtm-backup-private-key`, asks), check it whole.
+- `pnpm restore <file> [--scratch | --target local|production] [--business-only]` — into an empty database
+  (scratch = temporary embedded cluster), same migrations required, one transaction in FK order, every table
+  re-checked against the manifest before COMMIT, then check-invariants + P-6. `--business-only` reloads only
+  the business tables of the running database (access tables kept, data_version raised).
 
 ## Business schema, contracts and synthetic data (G0b)
 

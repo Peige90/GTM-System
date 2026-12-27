@@ -5,46 +5,45 @@ Mọi lệnh `pnpm …` chạy trong `app/` trên Mac. Lệnh ghi vào productio
 
 > Lệnh Vercel trong tài liệu này đối chiếu với tài liệu Vercel CLI ngày 17/12 (CLI pin 69.2.0); kiểm lại `pnpm vercel <lệnh> --help` nếu CLI đổi bản.
 
-## 1. Khôi phục dữ liệu
+## 1. Backup và khôi phục dữ liệu
 
-**Nguyên tắc:** khôi phục **dữ liệu nghiệp vụ**, **giữ nguyên bảng truy cập đang chạy** (`auth_*`, `user_audit`, …). Nếu khôi phục cả bảng truy cập về thời điểm cũ, người đã bị khoá sau thời điểm đó sẽ vào lại được và mật khẩu tạm đặt sau sự cố quay về mật khẩu cũ.
+**Backup (quyết định 27/12, không cài gì lên Mac):** cron hằng ngày của Vercel (19:00–19:59 UTC, cùng lần chạy với việc dọn dẹp) đọc toàn bộ schema `gtm` bằng role chỉ đọc `gtm_backup`, **mã hoá bằng khoá công khai** rồi ghi vào **Blob store private** riêng: `gtm-backups/gtm-YYYY-MM-DD.gtmbak`, không ghi đè, giữ 14 bản theo ngày + 8 bản theo tuần. Vercel chỉ có khoá công khai nên **ghi được nhưng không đọc được** backup; khoá giải mã chỉ nằm trong Keychain Mac (`gtm-backup-private-key`) và bản bạn cất ngoài máy. Dữ liệu phiên đăng nhập, mã xác minh, bộ đếm sai mật khẩu và IP tin cậy **không** được backup (khôi phục ra rỗng).
+- Kiểm hằng tuần: log Vercel có `cron_backup` `status: "written"` mỗi ngày; một lần mỗi tháng `pnpm backup:pull` rồi `pnpm restore <file>` (diễn tập: khôi phục vào Postgres tạm trên Mac rồi xoá, in số dòng + check-invariants + P-6).
+- Trước thao tác rủi ro: `pnpm backup:now` (bản mã hoá vào `~/GTM-backups`; `db:migrate:prod` và `migrate-excel --target production` tự chạy trước).
+- Mất khoá giải mã = mọi backup thành vô dụng. Không tạo khoá mới đè khoá cũ (`setup:keychain` không bao giờ ghi đè).
 
-**Cấm:** `pg_restore --clean` vào production (tạo lại bảng không qua migration ⇒ mất `REVOKE` và quyền của `gtm_app`, `gtm_backup`).
+**Nguyên tắc khôi phục:** khôi phục **dữ liệu nghiệp vụ**, **giữ nguyên bảng truy cập đang chạy** (`auth_*`, `user_audit`, …). Nếu khôi phục cả bảng truy cập về thời điểm cũ, người đã bị khoá sau thời điểm đó sẽ vào lại được và mật khẩu tạm đặt sau sự cố quay về mật khẩu cũ. Mọi lần khôi phục đều kiểm từng bảng (số dòng + sha256) so với manifest **trong cùng transaction** trước khi COMMIT; lệch là không giữ gì.
 
-### 1.1 Các bước chung (mọi đường khôi phục vào production)
+**Cấm:** tạo lại bảng không qua migration (mất `REVOKE` và quyền của `gtm_app`, `gtm_backup`); khôi phục vào database còn dữ liệu trừ đường `--business-only` bên dưới.
+
+### 1.1 Các bước chung (khôi phục dữ liệu nghiệp vụ vào production)
 1. **Tạm dừng project** Vercel để không ai ghi trong lúc nạp lại: `pnpm vercel project pause` (phải gõ tên project để xác nhận; production trả trang lỗi trong lúc dừng). Bật lại: `pnpm vercel project resume`.
-2. Ghi lại `data_version` hiện tại (`SELECT data_version FROM gtm.app_meta`).
-3. Xoá rồi nạp lại **chỉ nhóm bảng nghiệp vụ**. Danh sách bảng lấy từ `src/server/db/table-groups.ts` (nguồn duy nhất; test fail nếu có bảng chưa xếp nhóm): `pnpm restore:business-sql` in ra
-   - một câu `TRUNCATE gtm.<bảng 1>, gtm.<bảng 2>, … RESTRICT;` liệt kê **từng** bảng nghiệp vụ, **không có `CASCADE`**: thiếu một bảng nghiệp vụ có khoá ngoại tới bảng trong danh sách thì Postgres từ chối thay vì âm thầm xoá lan; bảng truy cập (`auth_*`, `user_audit`) không bao giờ nằm trong câu này;
-   - các tham số `--table=…` cho `pg_restore --data-only --schema=gtm --single-transaction`.
-   Chạy TRUNCATE và `pg_restore` bằng role chủ, khi project **đang tạm dừng**. (Từ G0b đã có đủ bảng nghiệp vụ: accounts, prospects, deals, tag, alias, timeline, `research_sources`, `merge_reviews`, `import_batches`, `sources`, `goals`, `goal_audit`, `campaign_audit`; `view_preferences` thuộc nhóm truy cập.) `app_meta` không bị TRUNCATE (giữ nhãn `environment`); `data_version` được nâng ở bước 4.
-4. Đặt `data_version` = max(giá trị trước khi khôi phục, giá trị vừa nạp) **+ 1**, để preview cũ hay bước 2 của D13 không khớp nhầm.
-5. `pnpm check:db --target production` (P-6) phải PASS.
-6. **Bỏ tạm dừng** project.
-
-Đường 1.2 và 1.3 chỉ nạp nhóm nghiệp vụ, sau bước tạm dừng của 1.1; bước tạo branch con / dump chỉ đọc nên có thể làm trước khi dừng. Chỉ đường 1.4 nạp bảng truy cập, và nó dừng project ở bước 0.
+2. Lấy bản backup cần dùng (1.2 hoặc 1.3), thử trước: `pnpm restore <file>` (Postgres tạm trên Mac, không đụng production).
+3. `pnpm restore <file> --target production --business-only` → gõ lại `neondb`. Trong **một** transaction: `TRUNCATE` liệt kê **từng** bảng nghiệp vụ (từ `src/server/db/table-groups.ts`), **không** `CASCADE`, `RESTRICT` (thiếu bảng có khoá ngoại thì Postgres từ chối thay vì xoá lan; bảng truy cập không bao giờ nằm trong câu này); nạp lại bảng nghiệp vụ theo thứ tự khoá ngoại; `data_version` = max(giá trị hiện tại, giá trị trong backup) **+ 1** (preview cũ hay bước 2 của D13 không khớp nhầm); kiểm từng bảng với manifest rồi mới COMMIT. Cần cùng migration với backup (lệch thì checkout commit của backup).
+4. `pnpm check:db --target production` (P-6) phải PASS.
+5. **Bỏ tạm dừng** project.
 
 ### 1.2 Lỗi trong 6 giờ gần nhất: branch con của Neon
 1. Neon console → Branches → tạo **branch con** tại thời điểm ngay trước lỗi (không khôi phục đè branch production).
-2. `pg_dump` nhóm bảng nghiệp vụ từ branch con (host của branch con, role chủ, TLS verify-full).
-3. Làm 1.1 với bản dump đó.
+2. `pnpm backup:now --host <host direct của branch con>` (branch con mang cùng role và mật khẩu `gtm_backup`) → file `…-branch.gtmbak` trong `~/GTM-backups`.
+3. Làm 1.1 với file đó.
 4. **Xoá branch con** ngay sau khi xong (gói Free chỉ có 10 branch; branch con giữ bản sao riêng của các role).
 
-### 1.3 Lỗi cũ hơn: bản backup trên Mac
-Như 1.2 nhưng lấy dữ liệu nghiệp vụ từ `~/GTM-backups/gtm-<ngày>.dump` (kiểm sha256 và id migration theo manifest; thử trước bằng `pnpm restore:local <dump>`), rồi làm 1.1.
+### 1.3 Lỗi cũ hơn: bản backup hằng ngày
+`pnpm backup:pull --date <YYYY-MM-DD>` (bản của ngày trước lỗi; tải về `~/GTM-backups`, giải mã, kiểm đủ), rồi làm 1.1 với file đó.
 
 ### 1.4 Dựng lại database (database cũ mất hẳn)
 Đường này nạp lại **cả bảng truy cập** từ backup, nên project phải dừng suốt từ đầu tới khi `post-rebuild` xong: nếu app chạy trên database vừa nạp, tài khoản đã bị khoá sau thời điểm backup có thể đăng nhập lại.
 
 0. `pnpm vercel project pause` (gõ tên project để xác nhận) **trước mọi bước khác**.
 1. Tạo Postgres mới trong Storage của Vercel; làm lại SETUP phase 2, 4, 5 (prod.env, Keychain/role, biến Vercel).
-2. `pnpm db:migrate:prod`, rồi bằng role chủ: `TRUNCATE gtm.app_meta`; `pg_restore --data-only -n gtm --single-transaction` bản backup mới nhất (**gồm** bảng truy cập, vì không còn bảng đang chạy nào).
+2. `pnpm backup:pull` (bản mới nhất), rồi `pnpm restore <file> --target production` → gõ lại `neondb`: database phải **rỗng** (chưa migrate, hoặc vừa `db:migrate:prod` mà chưa có dòng nào); script migrate nếu cần, nạp mọi bảng, kiểm từng bảng, chạy check-invariants.
 3. `pnpm post-rebuild --target production --keep <email admin của bạn>`: từ chối nếu email đó không phải admin `approved`; trong một transaction đặt **mọi tài khoản khác** (cả admin khác) về `disabled` + khoá (giữ bất biến status ⇔ ban), thu hồi phiên, ghi `user_audit`, và tăng `data_version`. Lý do: khoá, hạ vai trò, đổi mật khẩu sau thời điểm backup đã mất.
 4. `pnpm check:db --target production` (P-6) phải PASS.
-5. **Redeploy** production để bản chạy dùng biến trỏ tới database mới (`APP_DATABASE_URL` từ bước 1), rồi mới `pnpm vercel project resume`. Không resume trước khi `post-rebuild` và `check:db` đã PASS và bản deploy mới đã sẵn sàng.
-6. Smoke như M7.3; đăng nhập bằng admin được giữ, xem lại và mở khoá từng người trên trang Users.
+5. **Redeploy** production để bản chạy dùng biến trỏ tới database mới (`APP_DATABASE_URL`, `GTM_BACKUP_DATABASE_URL` từ bước 1), rồi mới `pnpm vercel project resume`. Không resume trước khi `post-rebuild` và `check:db` đã PASS và bản deploy mới đã sẵn sàng.
+6. Smoke như M7.3 (`pnpm smoke:prod --target production --mode with-data --viewer <email>`); đăng nhập bằng admin được giữ, xem lại và mở khoá từng người trên trang Users.
 
-Đường dựng lại và đường branch con được **diễn tập thật một lần ở M7.3** (database tạm không nối project, branch con tạo rồi xoá).
+Đường dựng lại và đường branch con được **diễn tập thật một lần ở M7.3** (database tạm không nối project, branch con tạo rồi xoá). Diễn tập cục bộ (P-11, AC-19) chạy trong bộ test integration: `tests/integration/backup-drill.test.ts`.
 
 ## 2. Bị tấn công: Vercel Attack Mode
 - Dấu hiệu: log Vercel nhiều `auth_global_lock`, 429 dồn dập, CU-hour tăng bất thường.
@@ -70,5 +69,5 @@ Như 1.2 nhưng lấy dữ liệu nghiệp vụ từ `~/GTM-backups/gtm-<ngày>.
 
 ## 6. Liên quan
 - Mở khoá khẩn cấp: `pnpm unlock-user --target production <email>`.
-- Backup: `pnpm backup`, `pnpm backup:check-fresh`, launchd (SETUP phase 8).
+- Backup: cron hằng ngày → Blob (mục 1), `pnpm backup:now`, `pnpm backup:pull`, `pnpm restore`.
 - Rotate mật khẩu role: `pnpm setup:roles --target production --rotate <role> [--resume]`.
