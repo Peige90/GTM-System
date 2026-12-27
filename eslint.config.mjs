@@ -60,6 +60,15 @@ const commonSyntax = [
   },
 ];
 
+const MODULE_USE_SERVER = {
+  selector: "Program > ExpressionStatement[directive='use server']",
+  message: "Declare Server Actions in src/server/actions with userAction()/adminAction() (plan §3.5).",
+};
+const INLINE_USE_SERVER = ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].map((fn) => ({
+  selector: `${fn} > BlockStatement > ExpressionStatement[directive='use server']`,
+  message: "Inline Server Actions are not allowed; use src/server/actions (plan §3.5).",
+}));
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -78,22 +87,17 @@ const eslintConfig = defineConfig([
   },
   {
     // Every "use server" export must be wrapped; the registry test enforces the
-    // wrapper, this rule keeps Server Actions inside src/server/actions.
-    files: ["src/app/**/*.{ts,tsx}", "src/components/**/*.{ts,tsx}"],
-    rules: {
-      "no-restricted-syntax": [
-        "error",
-        ...commonSyntax,
-        {
-          selector: "Program > ExpressionStatement[directive='use server']",
-          message: "Declare Server Actions in src/server/actions with userAction()/adminAction() (plan §3.5).",
-        },
-        {
-          selector: "FunctionDeclaration > BlockStatement > ExpressionStatement[directive='use server']",
-          message: "Inline Server Actions are not allowed; use src/server/actions (plan §3.5).",
-        },
-      ],
-    },
+    // wrapper and imports every module under src/server/actions. Server Actions
+    // live only there: a module-level directive anywhere else in src, or an
+    // inline directive in any function (declaration, expression, arrow) anywhere
+    // in src, is an error (G4 security review S1).
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/server/actions/**"],
+    rules: { "no-restricted-syntax": ["error", ...commonSyntax, MODULE_USE_SERVER, ...INLINE_USE_SERVER] },
+  },
+  {
+    files: ["src/server/actions/**/*.{ts,tsx}"],
+    rules: { "no-restricted-syntax": ["error", ...commonSyntax, ...INLINE_USE_SERVER] },
   },
   globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts", "drizzle/**"]),
 ]);

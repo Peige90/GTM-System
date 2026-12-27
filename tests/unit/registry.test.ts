@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { describe, expect, it } from "vitest";
 import { GRANTS_MARKER, GRANTS_MARKER_PREFIX, GRANTS_SQL } from "../../scripts/db/grants";
+import { ESLint } from "eslint";
 import { createAuth } from "@/server/auth/config";
 import {
   ACTIONS,
@@ -16,6 +17,7 @@ import {
   type Access,
 } from "@/server/auth/registry";
 import * as schema from "@/server/db/schema";
+import { discoverActions, sourceFiles, findUseServer } from "../support/server-entry";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const appDir = path.join(root, "src/app");
@@ -32,16 +34,15 @@ function routeOf(file: string): string {
   return "/" + segments.join("/");
 }
 
-/** `<module>#<export>` of every export in src/server/actions (wrap.ts excluded). */
-function actionExports(): { id: string; rest: string }[] {
-  const dir = path.join(root, "src/server/actions");
-  const found: { id: string; rest: string }[] = [];
-  for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "wrap.ts")) {
-    const src = readFileSync(path.join(dir, file), "utf8");
-    const mod = file.replace(/\.ts$/, "");
-    for (const m of src.matchAll(/^export\s+(?:const|async function|function)\s+(\w+)(.*)$/gm)) found.push({ id: `${mod}#${m[1]}`, rest: m[2]! });
-  }
-  return found;
+const actionsDir = path.join(root, "src/server/actions");
+/** `<module>#<export>` of every export of every module under src/server/actions (wrap.ts excluded), found by importing it. */
+const actionIds = () => discoverActions(actionsDir, ["wrap"]);
+
+/** Every source file of an action module, with its export lines (to check the wrapper). */
+function actionSources(): { file: string; src: string }[] {
+  return sourceFiles(actionsDir)
+    .filter((f) => path.basename(f) !== "wrap.ts")
+    .map((file) => ({ file, src: readFileSync(file, "utf8") }));
 }
 
 describe("entry-point registry (P-4)", () => {
@@ -50,10 +51,10 @@ describe("entry-point registry (P-4)", () => {
     expect(pages).toEqual(Object.keys(PAGES).sort());
   });
 
-  it("PLANNED entries are not in the main maps, and move there as soon as their file or export exists", () => {
+  it("PLANNED entries are not in the main maps, and move there as soon as their file or export exists", async () => {
     const pages = new Set(files(appDir, /^page\.tsx$/).map(routeOf));
     const routes = new Set(files(path.join(appDir, "api"), /^route\.ts$/).map((f) => "/api" + routeOf(f)));
-    const actions = new Set(actionExports().map((a) => a.id));
+    const actions = new Set(await actionIds());
     const both = [
       ...Object.keys(PLANNED.pages).filter((k) => k in PAGES),
       ...Object.keys(PLANNED.routes).filter((k) => k in ROUTES),
@@ -96,16 +97,52 @@ describe("entry-point registry (P-4)", () => {
     }
   });
 
-  it("every Server Action is listed and wrapped by userAction()/adminAction()", () => {
-    const dir = path.join(root, "src/server/actions");
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "wrap.ts")) {
-      const src = readFileSync(path.join(dir, file), "utf8");
+  it("every Server Action is listed and wrapped by userAction()/adminAction()", async () => {
+    for (const { file, src } of actionSources()) {
       expect(src.startsWith('"use server";'), file).toBe(true);
+      // One directive, at the top: no inline Server Action inside an action module either.
+      expect(findUseServer(src), file).toEqual([0]);
+      for (const m of src.matchAll(/^export\s+(?:const|async function|function)\s+(\w+)(.*)$/gm)) expect(m[2], `${file}#${m[1]}`).toMatch(/=\s*(userAction|adminAction)\(/);
+      // Exports the line check above cannot see (default, re-exports, `export { x }`) are refused.
+      expect(src, file).not.toMatch(/^export\s+(default|\{|\*|let|var|class)/m);
     }
-    const found = actionExports();
-    for (const a of found) expect(a.rest, a.id).toMatch(/=\s*(userAction|adminAction)\(/);
-    expect(found.map((a) => a.id).sort()).toEqual(Object.keys(ACTIONS).sort());
+    // Discovery imports every module (recursively), so every runtime export is listed, default included.
+    expect(await actionIds()).toEqual(Object.keys(ACTIONS).sort());
   });
+
+  it("no \"use server\" directive anywhere in src outside the head of an action module", () => {
+    const stray: string[] = [];
+    for (const file of sourceFiles(path.join(root, "src"))) {
+      const rel = path.relative(root, file);
+      const hits = findUseServer(readFileSync(file, "utf8"));
+      const allowed = rel.startsWith(path.join("src", "server", "actions") + path.sep) && path.basename(rel) !== "wrap.ts" ? [0] : [];
+      if (JSON.stringify(hits) !== JSON.stringify(allowed)) stray.push(`${rel}: ${hits.join(",")}`);
+    }
+    expect(stray).toEqual([]);
+  });
+
+  it("the checks above catch each bypass (fixtures under tests/fixtures/use-server, never in src)", async () => {
+    const fixtures = path.join(root, "tests/fixtures/use-server");
+    // Discovery finds exports the old regex missed.
+    expect(await discoverActions(path.join(fixtures, "actions-dir"))).toEqual(["sneaky#default", "sneaky#renamed"]);
+    // The scanner sees single- and double-quoted directives, module-level and inline.
+    for (const f of ["module-level.ts", "inline-arrow.ts", "inline-function-expression.ts", "inline-method.ts"]) {
+      expect(findUseServer(readFileSync(path.join(fixtures, f), "utf8")).length, f).toBe(1);
+    }
+    // ESLint refuses each fixture when it sits in src (outside or inside src/server/actions for the inline ones).
+    const eslint = new ESLint({ cwd: root });
+    const errors = async (fixture: string, as: string) => {
+      const [r] = await eslint.lintText(readFileSync(path.join(fixtures, fixture), "utf8"), { filePath: path.join(root, as) });
+      return r!.messages.filter((m) => m.ruleId === "no-restricted-syntax").map((m) => m.message);
+    };
+    expect(await errors("module-level.ts", "src/server/services/zz-fixture.ts")).toEqual([expect.stringMatching(/src\/server\/actions/)]);
+    expect(await errors("module-level.ts", "src/server/actions/zz-fixture.ts")).toEqual([]);
+    for (const f of ["inline-arrow.ts", "inline-function-expression.ts", "inline-method.ts"]) {
+      for (const as of ["src/server/services/zz-fixture.ts", "src/components/zz-fixture.tsx", "src/server/actions/zz-fixture.ts"]) {
+        expect(await errors(f, as), `${f} as ${as}`).toEqual([expect.stringMatching(/Inline Server Actions/)]);
+      }
+    }
+  }, 60_000);
 
   it("every Better Auth path is either enabled, disabled or parameterised (rejected by hook)", () => {
     const auth = createAuth(drizzle(new Pool({ connectionString: "postgres://nobody@localhost:1/none" }), { schema }), {
