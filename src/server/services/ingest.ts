@@ -7,14 +7,18 @@
 //                transaction; runs the engine (D9 app export → ingestAppExport)
 //                and counts the research entries to create (D15). Writes only the
 //                batch's preview_summary / preview_data_version (own transaction).
-//   commit       READ COMMITTED with the write lock: if data_version moved since
-//                the preview, re-runs the engine, stores the new summary and
-//                returns `stale` without writing anything else (P-3); otherwise
+//   commit       READ COMMITTED with the write lock. It names the preview it
+//                confirms (`previewId`, a new id per preview): another preview
+//                since then (other mapping / source / tag) → `stale` with the
+//                latest summary (G4 security S2). If data_version moved since
+//                the preview, re-runs the engine, stores the new summary (new
+//                id) and returns `stale` without writing anything else (P-3); otherwise
 //                applies the ChangeSet, writes the research entries and their
 //                sources (D15), tags the rows with the campaign tag chosen, marks
 //                the batch committed and drops its staged rows. A failure marks
 //                the batch failed with a code (own transaction).
 // Staged rows hold customer data; they are deleted at commit and after 24 hours.
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { ALIASES, type AliasField, guessLlm } from "../../domain/aliases";
@@ -139,12 +143,13 @@ type Batch = {
   source_label: string;
   tag_id: string | null;
   preview_data_version: string | null;
+  preview_summary: ImportSummary | null;
   file_name: string;
 };
 
 async function loadBatch(db: ServiceCtx["db"] | Tx, id: string, lock = false): Promise<Batch> {
   const { rows } = await db.execute<Batch>(sql`
-    SELECT id, status, staged_rows, mapping, source_label, tag_id, preview_data_version::text AS preview_data_version, file_name
+    SELECT id, status, staged_rows, mapping, source_label, tag_id, preview_data_version::text AS preview_data_version, preview_summary, file_name
     FROM gtm.import_batches WHERE id = ${z.uuid().parse(id)} ${lock ? sql`FOR UPDATE` : sql``}`);
   const b = rows[0];
   if (!b) throw new DomainError("NOT_FOUND", "Import not found.");
@@ -170,6 +175,8 @@ export type ImportSummary = ChangeSet["summary"] & {
   researchNew: number;
   skippedRows: { row: number; reason: string }[];
   dataVersion: number;
+  /** Id of this preview (random, new each time): the commit names the preview it confirms. */
+  previewId: string;
 };
 
 type Planned = { accountRef: string; prospectRef: string | null; body: string; hash: string; parts: Record<string, string | null> };
@@ -213,6 +220,7 @@ function runImport(snapshot: Snapshot, stored: { mode: ImportMode; tables: Store
     researchNew: research.filter((r) => r.body).length,
     skippedRows: cs.skippedRows.map((r) => ({ row: r.row, reason: r.reason })),
     dataVersion: snapshot.dataVersion,
+    previewId: randomUUID(),
   };
   log.info("import_engine", { rows: cs.summary.rows, engineMs, merges: cs.merges.length });
   return { cs, research, summary };
@@ -268,15 +276,18 @@ async function requireTag(db: ServiceCtx["db"] | Tx, tagId: string): Promise<str
 
 export type CommitResult = { kind: "committed"; summary: ImportSummary; researchCreated: number; researchSourcesAdded: number } | { kind: "stale"; summary: ImportSummary };
 
-/** Commit (P-3): stale preview → new summary stored, nothing else written. */
-export async function commit(ctx: ServiceCtx, batchId: string): Promise<CommitResult> {
+/** Commit (P-3): `previewId` is the preview the admin saw; another preview since, or a write since → stale, nothing else written. */
+export async function commit(ctx: ServiceCtx, batchId: string, previewIdInput: unknown): Promise<CommitResult> {
   assertAdmin(ctx);
   const id = z.uuid().parse(batchId);
+  const previewId = z.uuid().parse(previewIdInput);
   try {
     return await withWriteLock<CommitResult>(ctx, async (tx, current) => {
       await assertImportAllowed(tx);
       const b = await loadBatch(tx, id, true);
-      if (b.preview_data_version === null) throw new DomainError("BATCH_STATE", "Preview the import before committing it.");
+      if (b.preview_data_version === null || !b.preview_summary) throw new DomainError("BATCH_STATE", "Preview the import before committing it.");
+      // Another preview (other mapping, source label or tag) replaced the one confirmed: show the latest, write nothing.
+      if (b.preview_summary.previewId !== previewId) return new NoWrite({ kind: "stale" as const, summary: b.preview_summary });
       const snapshot = await loadSnapshot(tx);
       const run = runImport(snapshot, b.staged_rows!, b.mapping, b.source_label);
       if (Number(b.preview_data_version) !== current) {

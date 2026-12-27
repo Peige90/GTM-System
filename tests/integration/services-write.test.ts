@@ -63,7 +63,7 @@ describe("P-4: every write service refuses a viewer (FORBIDDEN), before touching
       () => reviews.decide(viewer, randomUUID(), "yes"),
       () => ingest.stageUpload(viewer, { name: "x.csv", bytes: new TextEncoder().encode("Company\nA\n") }),
       () => ingest.preview(viewer, randomUUID()),
-      () => ingest.commit(viewer, randomUUID()),
+      () => ingest.commit(viewer, randomUUID(), randomUUID()),
       () => campaigns.createCampaign(viewer, "C", { start: "2027-01-01" }),
       () => campaigns.setDates(viewer, t, { start: "2027-01-01" }),
       () => goals.setTarget(viewer, { period: "2027-03", metric: "calls" }, 10),

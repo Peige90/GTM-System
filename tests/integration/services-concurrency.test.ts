@@ -32,7 +32,7 @@ describe("concurrent business writes", () => {
     const p1 = await preview(admin, b1.batchId);
     const p2 = await preview(admin, b2.batchId);
     expect(p1.dataVersion).toBe(p2.dataVersion);
-    const results = await Promise.all([commit(admin, b1.batchId), commit(admin, b2.batchId)]);
+    const results = await Promise.all([commit(admin, b1.batchId, p1.previewId), commit(admin, b2.batchId, p2.previewId)]);
     expect(results.map((r) => r.kind).sort()).toEqual(["committed", "stale"]);
     expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.accounts")).toEqual({ n: 1 });
     expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.import_batches WHERE status = 'committed'")).toEqual({ n: 1 });

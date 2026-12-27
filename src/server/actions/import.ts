@@ -8,5 +8,8 @@ import { adminAction } from "./wrap";
 
 export const previewAction = adminAction(async (actor, batchId: string, opts: unknown) => preview(serviceCtxFor(actor), batchId, opts));
 
-/** `{ kind: "stale", summary }` when something was written since the preview (P-3): show the new summary and ask again. */
-export const commitAction = adminAction(async (actor, batchId: string) => commit(serviceCtxFor(actor), batchId));
+/**
+ * Commits the preview the admin saw (`previewId` of its summary). `{ kind: "stale", summary }` when another preview or
+ * a write happened since (P-3, G4 security S2): show the new summary and ask again.
+ */
+export const commitAction = adminAction(async (actor, batchId: string, previewId: unknown) => commit(serviceCtxFor(actor), batchId, previewId));

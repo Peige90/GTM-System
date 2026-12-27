@@ -36,23 +36,45 @@ afterAll(async () => {
   await owner.end();
 });
 
+/** The id of the batch's latest preview (what the wizard sends back with the commit). */
+async function latestPreview(batchId: string): Promise<string> {
+  const r = await one<{ id: string | null }>(owner, "SELECT preview_summary->>'previewId' AS id FROM gtm.import_batches WHERE id = $1", [batchId]);
+  return r?.id ?? randomUUID();
+}
+
 async function importFile(name: string, bytes: Uint8Array, opts: Record<string, unknown> = {}) {
   const staged = await stageUpload(admin, { name, bytes });
   const summary = await preview(admin, staged.batchId, opts);
-  const done = await commit(admin, staged.batchId);
+  const done = await commit(admin, staged.batchId, summary.previewId);
   return { staged, summary, done };
 }
 
 const RESEARCH = "Company,Website,Country,Full name,Email,Why now,Notes\nAcme,acme.com,Vietnam,Lan,lan@acme.com,Raised a round,Hiring CTO\nNewco,newco.io,Singapore,,,Expanding,\n,,,,,,orphan\n";
 
 describe("stage → preview → commit", () => {
+  it("G4 security S2: the commit names its preview — after a second preview with another mapping, committing the first is stale and writes nothing", async () => {
+    const staged = await stageUpload(admin, { name: "two-previews.csv", bytes: csv("Company,Website,Extra info\nAcme,acme.com,met at expo\n") });
+    const first = await preview(admin, staged.batchId, { mapping: [[[0, "company"], [1, "website"]]] });
+    const second = await preview(admin, staged.batchId, { mapping: [[[0, "company"], [1, "website"], [2, "ignore"]]] });
+    expect(second.previewId).not.toBe(first.previewId);
+    const v0 = await dataVersion(owner);
+    const stale = await commit(admin, staged.batchId, first.previewId);
+    expect(stale).toMatchObject({ kind: "stale", summary: { previewId: second.previewId } });
+    expect(await dataVersion(owner)).toBe(v0);
+    expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.accounts")).toEqual({ n: 0 });
+    expect(await one(owner, "SELECT status FROM gtm.import_batches WHERE id = $1", [staged.batchId])).toEqual({ status: "staged" });
+    // The latest preview commits, with its own mapping (the column ignored, not in Notes).
+    expect((await commit(admin, staged.batchId, second.previewId)).kind).toBe("committed");
+    expect((await one<{ notes: string | null }>(owner, "SELECT notes FROM gtm.accounts"))!.notes ?? "").not.toContain("met at expo");
+  });
+
   it("G4 wizard mapping: Ignore drops a column entirely; a column left unmapped goes to Notes (PY 905); a column mapped twice is refused", async () => {
     const staged = await stageUpload(admin, { name: "map.csv", bytes: csv("Company,Website,Internal ID,Extra info\nAcme,acme.com,RX-1,met at expo\n") });
     const m = staged.tables[0]!.mapping;
     expect(m).toEqual([[0, "company"], [1, "website"]]);
     expect(isDomainError(await preview(admin, staged.batchId, { mapping: [[[0, "company"], [0, "website"]]] }).catch((e: unknown) => e), "VALIDATION")).toBe(true);
     await preview(admin, staged.batchId, { mapping: [[...m, [2, "ignore"]]] });
-    expect((await commit(admin, staged.batchId)).kind).toBe("committed");
+    expect((await commit(admin, staged.batchId, await latestPreview(staged.batchId))).kind).toBe("committed");
     const notes = (await one<{ notes: string | null }>(owner, "SELECT notes FROM gtm.accounts WHERE account_key = 'acme.com'"))!.notes ?? "";
     expect(notes).toContain("Extra info: met at expo");
     expect(notes).not.toContain("RX-1");
@@ -81,21 +103,21 @@ describe("stage → preview → commit", () => {
     await saveColumns(admin, "accounts", ["company"]);
     await setOutcome(admin, "account", a, "Won");
     const v = await dataVersion(owner);
-    const stale = await commit(admin, staged.batchId);
+    const stale = await commit(admin, staged.batchId, await latestPreview(staged.batchId));
     expect(stale.kind).toBe("stale");
     expect(stale.summary.dataVersion).toBe(v);
     expect(first.dataVersion).toBe(v - 1);
     expect(await dataVersion(owner)).toBe(v);
     expect(await one(owner, "SELECT count(*)::int AS n FROM gtm.accounts")).toEqual({ n: 1 });
     expect(await one(owner, "SELECT status, preview_data_version::int AS pv FROM gtm.import_batches WHERE id = $1", [staged.batchId])).toEqual({ status: "staged", pv: v });
-    const ok = await commit(admin, staged.batchId);
+    const ok = await commit(admin, staged.batchId, await latestPreview(staged.batchId));
     expect(ok.kind).toBe("committed");
     expect(await dataVersion(owner)).toBe(v + 1);
     // P-8 alone: preview, save columns, commit → not stale.
     const s2 = await stageUpload(admin, { name: "y.csv", bytes: csv("Company\nGamma\n") });
     await preview(admin, s2.batchId);
     await saveColumns(admin, "prospects", ["fullName"]);
-    expect((await commit(admin, s2.batchId)).kind).toBe("committed");
+    expect((await commit(admin, s2.batchId, await latestPreview(s2.batchId))).kind).toBe("committed");
   });
 
   it("AC-2: importing the same file twice creates no record and no review the second time", async () => {
@@ -110,7 +132,7 @@ describe("stage → preview → commit", () => {
     const staged = await stageUpload(admin, { name: "Mau_research_aliases.csv", bytes: csv(`${header}\nAcme,acme.com,Vietnam,Hanoi,Banking,250,Lan,CTO,lan@acme.com,https://linkedin.com/in/lan,+84 1,Meeting,Raised,Pitch,Call,Note,Claude\n`) });
     expect(staged.tables[0]!.mapping.length).toBe(header.split(",").length);
     await preview(admin, staged.batchId);
-    expect((await commit(admin, staged.batchId)).kind).toBe("committed");
+    expect((await commit(admin, staged.batchId, await latestPreview(staged.batchId))).kind).toBe("committed");
     expect(await one(owner, "SELECT p.title, p.status, p.phone, a.city, a.employees_raw, a.why_now_signal FROM gtm.prospects p JOIN gtm.accounts a ON a.id = p.account_id")).toEqual({ title: "CTO", status: "Meeting", phone: "+84 1", city: "Hanoi", employees_raw: "250", why_now_signal: "Raised" });
   });
 
@@ -179,7 +201,7 @@ describe("G-PII in the app", () => {
       await owner.query("INSERT INTO gtm.import_batches (status, llm_source, source_label) VALUES ('committed', 'migrate-excel', 'Migration')");
       const s = await stageUpload(admin, { name: "p.csv", bytes: csv("Company\nA\n") });
       await preview(admin, s.batchId);
-      expect((await commit(admin, s.batchId)).kind).toBe("committed");
+      expect((await commit(admin, s.batchId, await latestPreview(s.batchId))).kind).toBe("committed");
     } finally {
       await owner.query("UPDATE gtm.app_meta SET environment = 'test'");
     }
@@ -196,7 +218,7 @@ describe("staged imports per admin (G3 security review)", () => {
     await owner.query("UPDATE gtm.import_batches SET status = 'failed', error_code = 'COMMIT_FAILED' WHERE id = $1", [ids[1]]);
     expect(isDomainError(await stageUpload(admin, { name: "x.csv", bytes: csv("Company\nX\n") }).catch((e: unknown) => e), "IMPORT_TOO_MANY_STAGED")).toBe(true);
     await preview(admin, ids[0]!);
-    await commit(admin, ids[0]!);
+    await commit(admin, ids[0]!, await latestPreview(ids[0]!));
     expect((await stageUpload(admin, { name: "x.csv", bytes: csv("Company\nX\n") })).batchId).toBeTruthy();
     await owner.query("DELETE FROM gtm.import_batches WHERE status IN ('staged', 'failed')");
   });
@@ -221,10 +243,10 @@ describe("limits and failures", () => {
     expect(isDomainError(await stageUpload(admin, { name: "n.csv", bytes: csv("Foo,Bar\n1,2\n") }).catch((e: unknown) => e), "IMPORT_NO_HEADER")).toBe(true);
     const s = await stageUpload(admin, { name: "ok.csv", bytes: csv("Company\nA\n") });
     expect(isDomainError(await preview(admin, s.batchId, { mapping: [[[0, "bogus"]]] }).catch((e: unknown) => e), "VALIDATION")).toBe(true);
-    expect(isDomainError(await commit(admin, s.batchId).catch((e: unknown) => e), "BATCH_STATE")).toBe(true);
+    expect(isDomainError(await commit(admin, s.batchId, await latestPreview(s.batchId)).catch((e: unknown) => e), "BATCH_STATE")).toBe(true);
     await preview(admin, s.batchId);
     await owner.query(`UPDATE gtm.import_batches SET staged_rows = '{"mode":"standard"}' WHERE id = $1`, [s.batchId]);
-    await expect(commit(admin, s.batchId)).rejects.toThrow();
+    await expect(commit(admin, s.batchId, await latestPreview(s.batchId))).rejects.toThrow();
     expect(await one(owner, "SELECT status, error_code FROM gtm.import_batches WHERE id = $1", [s.batchId])).toEqual({ status: "failed", error_code: "COMMIT_FAILED" });
   });
 });

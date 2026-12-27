@@ -82,7 +82,7 @@ describe("import perf: 5,000 rows on the real-size synthetic snapshot", () => {
     const summary = await preview(admin, staged.batchId);
     const previewMs = performance.now() - t;
     t = performance.now();
-    const done = await commit(admin, staged.batchId);
+    const done = await commit(admin, staged.batchId, summary.previewId);
     const commitMs = performance.now() - t;
     expect(done.kind).toBe("committed");
     expect(summary.mergedAccounts).toBeGreaterThanOrEqual(300);

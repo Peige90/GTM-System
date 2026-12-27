@@ -145,7 +145,7 @@ export function ImportWizard({ batch, tags, fields }: { batch: BatchDetail; tags
       setStep("preview");
     }, { refresh: false });
   const runCommit = () =>
-    w.run(() => commitAction(batch.id), (r) => {
+    w.run(() => commitAction(batch.id, summary?.previewId), (r) => {
       if (r.kind === "stale") {
         setSummary(r.summary);
         setStale(true);
