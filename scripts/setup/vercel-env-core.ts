@@ -60,6 +60,16 @@ export function buildProductionVars(
   ];
 }
 
+/** "Sign in with Google" (optional): pushed only when both Keychain items exist; without them the app hides the button. */
+export const GOOGLE_VAR_NAMES = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as const;
+
+export function buildGoogleVars(google: { clientId: string; clientSecret: string }): EnvVar[] {
+  return [
+    { name: "GOOGLE_CLIENT_ID", value: google.clientId, type: "config" },
+    { name: "GOOGLE_CLIENT_SECRET", value: google.clientSecret, type: "secret" },
+  ];
+}
+
 function run(spawnFn: SpawnFn, args: string[], stdin: string, secret?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawnFn("pnpm", args, { stdio: ["pipe", "pipe", "pipe"] });

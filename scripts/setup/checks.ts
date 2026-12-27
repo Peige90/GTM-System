@@ -146,6 +146,23 @@ export function checkVercelEnv(entries: VercelEnvEntry[], expected: readonly str
   return rows;
 }
 
+/** "Sign in with Google" in Production (optional): WARN while missing, never FAIL. Names only. */
+export function checkGoogleVercelEnv(entries: VercelEnvEntry[]): Row {
+  const name = "Vercel: Google sign-in variables (optional)";
+  const present = new Set(entries.filter((e) => e.targets.includes("production")).map((e) => e.key));
+  const missing = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"].filter((k) => !present.has(k));
+  if (!missing.length) return row(name, "PASS");
+  return row(name, "WARN", `missing ${missing.join(", ")}: the Google button stays hidden`, "SETUP.md (Google sign-in): pnpm setup:keychain --google, then pnpm setup:vercel-env --target production");
+}
+
+/** Keychain items of the Google OAuth client (optional): WARN while missing. */
+export function checkGoogleKeychain(present: Record<string, boolean>): Row {
+  const name = "Keychain: Google OAuth client (optional)";
+  const missing = Object.entries(present).filter(([, ok]) => !ok).map(([s]) => s);
+  if (!missing.length) return row(name, "PASS", "present");
+  return row(name, "WARN", `missing ${missing.join(", ")}`, "SETUP.md (Google sign-in): pnpm setup:keychain --google");
+}
+
 /**
  * Env files the Vercel CLI (`env pull`, `pull`, `build`, `dev`, or `link` when its pull prompt
  * is answered Yes) writes: `.env`, `.env*.local` at the app root, `.env*` under `.vercel/`.

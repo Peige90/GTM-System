@@ -29,6 +29,20 @@ export function keychainServices(prefix: string = keychainPrefix()) {
 
 export type KeychainServices = ReturnType<typeof keychainServices>;
 
+/**
+ * Google OAuth client for "Sign in with Google" (optional, user decision 27/12;
+ * stored by `pnpm setup:keychain --google`). The client ID is not secret; the
+ * client secret asks on every read.
+ */
+export function googleKeychainServices(prefix: string = keychainPrefix()) {
+  return {
+    clientId: `${prefix}google-client-id`,
+    clientSecret: `${prefix}google-client-secret`,
+  } as const;
+}
+
+export type GoogleKeychainServices = ReturnType<typeof googleKeychainServices>;
+
 /** Production items always carry the default prefix. */
 export const KEYCHAIN = keychainServices(DEFAULT_PREFIX);
 

@@ -1,7 +1,7 @@
 // Core of `pnpm setup:keychain` (setup plan §3.2 phase 4, build plan §3.1), separate from the
 // terminal and the clipboard so it is tested against a throwaway keychain.
 // Never overwrites an existing item (re-running changes no secret in use).
-import type { KeychainServices } from "../lib/keychain";
+import type { GoogleKeychainServices, KeychainServices } from "../lib/keychain";
 import type { Ask } from "../lib/prompt";
 import type { SecretStore } from "./keychain-write";
 import { generatePassword } from "./password";
@@ -28,6 +28,47 @@ function generatedItems(s: KeychainServices) {
     { service: s.cronSecret, length: 48, askOnRead: false },
     { service: s.authSecret, length: 48, askOnRead: true },
   ];
+}
+
+/** Google OAuth client ID and secret as Google Cloud Console shows them. */
+export const GOOGLE_CLIENT_ID_RE = /^\d+-[A-Za-z0-9_]+\.apps\.googleusercontent\.com$/;
+export const GOOGLE_CLIENT_SECRET_RE = /^[A-Za-z0-9_-]{20,128}$/;
+
+/**
+ * `pnpm setup:keychain --google` (SETUP.md, Google sign-in step): the OAuth
+ * client ID, then the client secret, each read once from the clipboard (which
+ * is cleared after each read) and checked for Google's format before storing.
+ * Existing items are left alone. Values are never printed.
+ */
+export async function setupGoogleKeychain(deps: Omit<KeychainSetupDeps, "services"> & { services: GoogleKeychainServices }): Promise<KeychainSetupResult> {
+  const { store, services, log } = deps;
+  const result: KeychainSetupResult = { created: [], existing: [] };
+  const items = [
+    { service: services.clientId, what: "the Client ID (…apps.googleusercontent.com)", re: GOOGLE_CLIENT_ID_RE, askOnRead: false },
+    { service: services.clientSecret, what: "the Client secret", re: GOOGLE_CLIENT_SECRET_RE, askOnRead: true },
+  ];
+  for (const item of items) {
+    if (await store.has(item.service)) {
+      result.existing.push(item.service);
+      log(`${item.service}: already present, left unchanged`);
+      continue;
+    }
+    log(`${item.service}: Google Cloud Console > APIs & Services > Credentials > your OAuth client: copy ${item.what}.`);
+    await deps.ask("Copy it, then press Enter here (Ctrl-C to stop): ");
+    let value: string;
+    try {
+      value = (await deps.readClipboard()).trim();
+    } finally {
+      await deps.clearClipboard();
+    }
+    if (!item.re.test(value)) {
+      throw new Error(`The clipboard does not look like ${item.what}. Nothing stored for ${item.service}; the clipboard was cleared.`);
+    }
+    await store.add(item.service, value, { askOnRead: item.askOnRead });
+    result.created.push(item.service);
+    log(`${item.service}: stored from the clipboard; clipboard cleared`);
+  }
+  return result;
 }
 
 export async function setupKeychain(deps: KeychainSetupDeps): Promise<KeychainSetupResult> {

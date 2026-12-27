@@ -4,15 +4,17 @@
 //   BETTER_AUTH_SECRET  Keychain gtm-auth-secret (secret; macOS asks: click Allow, not Always Allow)
 //   CRON_SECRET         Keychain gtm-cron-secret (secret)
 //   BETTER_AUTH_URL     GTM_PROD_URL; APP_TIMEZONE; ENABLE_EXPERIMENTAL_COREPACK (config)
+//   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  Keychain gtm-google-client-id / -secret, only when both exist
+//                       (pnpm setup:keychain --google; config / secret). Optional: Google sign-in.
 // Values go through stdin only. Needs --target production and you retype the
 // database name (GTM_PROD_DATABASE) first. Redeploy production afterwards (phase 7).
-import { KEYCHAIN, assertProductionPrefix, keychainPassword } from "../lib/keychain";
+import { KEYCHAIN, assertProductionPrefix, googleKeychainServices, keychainHas, keychainPassword } from "../lib/keychain";
 import { readDecisions } from "../lib/decisions";
 import { loadProdEnv } from "../lib/prod-env";
 import { confirmDatabase } from "../lib/prompt";
 import { readTargetFlag } from "../lib/target-db";
-import { checkVercelEnv, formatRows, parseVercelEnvList } from "./checks";
-import { PRODUCTION_VAR_NAMES, addProductionVar, buildProductionVars, listVercelEnv } from "./vercel-env-core";
+import { checkGoogleVercelEnv, checkVercelEnv, formatRows, parseVercelEnvList } from "./checks";
+import { PRODUCTION_VAR_NAMES, addProductionVar, buildGoogleVars, buildProductionVars, listVercelEnv } from "./vercel-env-core";
 
 async function main() {
   if (process.platform !== "darwin") throw new Error("setup:vercel-env runs on the Mac only.");
@@ -35,8 +37,18 @@ async function main() {
     await addProductionVar(v);
     console.log(`${v.name}: set in Production (${v.type})`);
   }
+  const google = googleKeychainServices();
+  if (keychainHas(google.clientId) && keychainHas(google.clientSecret)) {
+    for (const v of buildGoogleVars({ clientId: keychainPassword(google.clientId), clientSecret: keychainPassword(google.clientSecret) })) {
+      await addProductionVar(v);
+      console.log(`${v.name}: set in Production (${v.type})`);
+    }
+  } else {
+    console.log("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET: skipped, not in Keychain (optional; SETUP.md, pnpm setup:keychain --google).");
+  }
   if (direct) console.log("APP_DATABASE_URL now uses the DIRECT host (gate fallback, plan §3.2).");
-  const rows = checkVercelEnv(parseVercelEnvList(await listVercelEnv()), PRODUCTION_VAR_NAMES, readDecisions());
+  const entries = parseVercelEnvList(await listVercelEnv());
+  const rows = [...checkVercelEnv(entries, PRODUCTION_VAR_NAMES, readDecisions()), checkGoogleVercelEnv(entries)];
   for (const line of formatRows(rows)) console.log(line);
   console.log("Next: redeploy production in the Vercel dashboard (Deployments > ... > Redeploy), after the LAST variable change.");
   process.exitCode = rows.some((r) => r.status === "FAIL" || r.status === "TODO") ? 1 : 0;

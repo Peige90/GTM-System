@@ -2,9 +2,9 @@
 // a fake clipboard (the real clipboard is never touched).
 import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { keychainPassword, keychainServices } from "../../scripts/lib/keychain";
+import { googleKeychainServices, keychainPassword, keychainServices } from "../../scripts/lib/keychain";
 import { parseDecryptAcl } from "../../scripts/setup/checks";
-import { type KeychainSetupDeps, setupKeychain } from "../../scripts/setup/keychain-core";
+import { type KeychainSetupDeps, setupGoogleKeychain, setupKeychain } from "../../scripts/setup/keychain-core";
 import { keychainStore } from "../../scripts/setup/keychain-write";
 import { meetsPolicy } from "../../scripts/setup/password";
 import { dumpAcl, throwawayKeychain } from "./throwaway-keychain";
@@ -91,5 +91,44 @@ describe("setup:keychain", () => {
     expect(err.message).not.toContain(clip);
     expect(calls).toEqual({ read: 1, clear: 1 });
     expect(await d.store.has(services.admin)).toBe(false);
+  });
+});
+
+describe("setup:keychain --google", () => {
+  /** A clipboard that holds a different value on each read. */
+  function googleDeps(clips: string[]) {
+    const base = deps(keychainServices("gtm-test-unused-"), "");
+    let i = 0;
+    const d = { ...base.d, services: googleKeychainServices(`gtm-test-${randomBytes(3).toString("hex")}-`) };
+    d.readClipboard = async () => {
+      base.calls.read++;
+      return clips[i++] ?? "";
+    };
+    return { ...base, d };
+  }
+
+  it("stores the client ID (readable) and the client secret (asks on read), clearing the clipboard after each", async () => {
+    const id = `${Date.now()}-marktest${randomBytes(4).toString("hex")}.apps.googleusercontent.com`;
+    const secret = `GOCSPX-MARK${randomBytes(12).toString("hex")}`;
+    const { d, log, calls } = googleDeps([`${id}\n`, secret]);
+    const r = await setupGoogleKeychain(d);
+    expect(r.created).toEqual([d.services.clientId, d.services.clientSecret]);
+    expect(calls).toEqual({ read: 2, clear: 2 });
+    expect(keychainPassword(d.services.clientId, { keychain: kc.file })).toBe(id);
+    const acl = parseDecryptAcl(dumpAcl(kc.file), [d.services.clientId, d.services.clientSecret]);
+    expect(acl).toEqual({ [d.services.clientId]: ["/usr/bin/security"], [d.services.clientSecret]: [] });
+    expect(log.join("\n")).not.toContain(secret);
+    const again = await setupGoogleKeychain({ ...d, readClipboard: async () => "SHOULD-NOT-BE-READ" });
+    expect(again).toEqual({ created: [], existing: [d.services.clientId, d.services.clientSecret] });
+  });
+
+  it("refuses a clipboard that is not a Google client ID, without echoing it", async () => {
+    const clip = "my secret notes, not an id";
+    const { d, calls } = googleDeps([clip]);
+    const err = (await setupGoogleKeychain(d).catch((e: Error) => e)) as Error;
+    expect(err.message).toMatch(/clipboard was cleared/);
+    expect(err.message).not.toContain(clip);
+    expect(calls).toEqual({ read: 1, clear: 1 });
+    expect(await d.store.has(d.services.clientId)).toBe(false);
   });
 });
