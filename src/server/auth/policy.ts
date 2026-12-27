@@ -5,13 +5,66 @@ import { createHmac } from "node:crypto";
 export const PASSWORD_MIN = 12;
 export const PASSWORD_MAX = 128;
 
-export const SESSION_EXPIRES_IN_S = 7 * 24 * 60 * 60;
+/**
+ * "Remember me" ticked (the default, user decision 27/12): the session lives 30
+ * days and is extended by SESSION_UPDATE_AGE_S on use. Unticked: Better Auth's
+ * own "don't remember" mode, a browser-session cookie and a 1-day session row
+ * that is not extended.
+ */
+export const SESSION_EXPIRES_IN_S = 30 * 24 * 60 * 60;
 export const SESSION_UPDATE_AGE_S = 24 * 60 * 60;
+/** Session row lifetime when "Remember me" is unticked (Better Auth uses the same 1 day for email sign-in). */
+export const DONT_REMEMBER_SESSION_S = 24 * 60 * 60;
+/** Absolute session lifetime: the guard refuses a session created longer ago than this, however often it was extended. */
+export const MAX_SESSION_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
 export const SIGN_IN_RATE = { window: 60, max: 5 } as const;
 export const SIGN_UP_RATE = { window: 600, max: 3 } as const;
 
 export const MAX_PENDING_ACCOUNTS = 30;
+
+// ---- Google sign-in (user decision 27/12) ----
+
+export const GOOGLE_PROVIDER_ID = "google";
+/** The only redirect targets a Google sign-in may ask for (checked in the before hook). */
+export const GOOGLE_CALLBACK_URL = "/";
+export const GOOGLE_ERROR_URL = "/login";
+
+export type GoogleEnv = {
+  clientId: string;
+  clientSecret: string;
+  /** Google account ids (`sub`) allowed to be linked into an admin whose email is not @gmail.com. */
+  adminSubs?: readonly string[];
+};
+
+/** A Google `sub`: digits only. */
+export const GOOGLE_SUB_RE = /^\d{5,40}$/;
+
+/** GOOGLE_ADMIN_SUBS: comma-separated Google `sub` values; anything that is not one is dropped. */
+export function parseGoogleAdminSubs(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => GOOGLE_SUB_RE.test(s));
+}
+
+/** Google sign-in is on only when both variables are set (server-only, never sent to the browser). */
+export function readGoogleEnv(env: Record<string, string | undefined>): GoogleEnv | null {
+  const clientId = env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret, adminSubs: parseGoogleAdminSubs(env.GOOGLE_ADMIN_SUBS) } : null;
+}
+
+/**
+ * Implicit linking of Google into an admin account (security review 27/12):
+ * a consumer Gmail address is owned by that Google account, so its verified
+ * email is proof enough; any other domain (e.g. a Workspace domain whose
+ * mailbox could be recreated by its owner) needs the Google `sub` on the
+ * GOOGLE_ADMIN_SUBS allowlist.
+ */
+export function mayLinkGoogleToAdmin(email: string, sub: string, adminSubs: readonly string[] = []): boolean {
+  return normalizeEmail(email).endsWith("@gmail.com") || adminSubs.includes(sub);
+}
 
 export const USER_STATUSES = ["pending", "approved", "disabled"] as const;
 export type UserStatus = (typeof USER_STATUSES)[number];
@@ -30,6 +83,8 @@ export const MESSAGES = {
   temporarilyLocked: "This account is temporarily locked after too many failed sign-ins. Try again later.",
   registrationPaused: "Registration is temporarily paused. Please try again later.",
   passwordChangeLocked: "Too many wrong current passwords. Try again in 15 minutes.",
+  googleEmailNotVerified: "Google has not verified this email address.",
+  googleAdminLinkRefused: "This Google account cannot be linked to an admin account. Sign in with your password.",
 } as const;
 
 /** Error codes returned in Better Auth error bodies. */
@@ -38,6 +93,8 @@ export const ERROR_CODES = {
   tempPasswordExpired: "TEMP_PASSWORD_EXPIRED",
   temporarilyLocked: "TEMPORARILY_LOCKED",
   registrationPaused: "REGISTRATION_PAUSED",
+  googleEmailNotVerified: "GOOGLE_EMAIL_NOT_VERIFIED",
+  googleAdminLinkRefused: "GOOGLE_ADMIN_LINK_REFUSED",
 } as const;
 
 export function normalizeEmail(email: string): string {

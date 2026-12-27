@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   checkEnvFiles,
   checkFileVault,
+  checkGoogleAdminSubs,
+  checkGoogleKeychain,
+  checkGoogleVercelEnv,
   findEnvFiles,
   checkKeychainAcl,
   checkNode,
@@ -15,7 +18,7 @@ import {
   parseVercelEnvList,
 } from "../../scripts/setup/checks";
 import { type DoctorProbes, runDoctor } from "../../scripts/setup/doctor-core";
-import { keychainServices } from "../../scripts/lib/keychain";
+import { googleKeychainServices, keychainServices } from "../../scripts/lib/keychain";
 import { PRODUCTION_VAR_NAMES, VERCEL_CLI_VERSION } from "../../scripts/setup/vercel-env-core";
 
 const ALL_PROD = PRODUCTION_VAR_NAMES.map((key) => ({ key, targets: ["production"] }));
@@ -259,5 +262,66 @@ describe("runDoctor over fake probes", () => {
     expect(find(accepted, "Vercel: Neon integration variables outside Production").status).toBe("WARN");
     const broken = runDoctor({ ...base, keychainHas: ok, decisions: () => { throw new Error("decisions.json must have mode 600."); } }, services);
     expect(find(broken, "Decision integration-scope (setup:decide)")).toMatchObject({ status: "FAIL", detail: "decisions.json must have mode 600." });
+  });
+});
+
+describe("Google sign-in rows (optional, user decision 27/12)", () => {
+  const google = googleKeychainServices("gtm-");
+
+  it("missing Google variables or Keychain items only WARN, and name no value", () => {
+    const rowsMissing = checkGoogleVercelEnv(ALL_PROD);
+    expect(rowsMissing).toMatchObject({ status: "WARN", detail: expect.stringContaining("GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET") });
+    const both = [...ALL_PROD, { key: "GOOGLE_CLIENT_ID", targets: ["production"] }, { key: "GOOGLE_CLIENT_SECRET", targets: ["production"] }];
+    expect(checkGoogleVercelEnv(both)).toMatchObject({ status: "PASS", detail: expect.stringContaining("only for @gmail.com") });
+    expect(checkGoogleVercelEnv([...both, { key: "GOOGLE_ADMIN_SUBS", targets: ["production"] }]).detail).toBe("GOOGLE_ADMIN_SUBS set");
+    expect(checkGoogleVercelEnv([...ALL_PROD, { key: "GOOGLE_CLIENT_SECRET", targets: ["preview"] }]).detail).toMatch(/GOOGLE_CLIENT_SECRET/);
+    expect(checkGoogleKeychain({ [google.clientId]: true, [google.clientSecret]: false })).toMatchObject({ status: "WARN", detail: `missing ${google.clientSecret}` });
+    expect(checkGoogleKeychain({ [google.clientId]: true, [google.clientSecret]: true }).status).toBe("PASS");
+  });
+
+  it("the doctor reports both Google rows and still has no FAIL without them", () => {
+    const services = keychainServices("gtm-");
+    const base: DoctorProbes = {
+      nodeVersion: "v22.23.4",
+      fileVault: () => "FileVault is On.",
+      prodEnv: () => ({ file: "/x", poolerHost: "a-pooler.b.c", directHost: "a.b.c", database: "neondb", ownerRole: "neondb_owner", url: "https://g.example.com", pgMajor: 17 }),
+      keychainHas: (s) => !s.endsWith(".next") && !s.includes("google"),
+      keychainDump: () => null,
+      vercelVersion: () => VERCEL_CLI_VERSION,
+      vercelProjectJson: () => '{"projectId":"p","orgId":"o"}',
+      vercelEnvJson: () => JSON.stringify(ALL_PROD.map((e) => ({ key: e.key, target: e.targets }))),
+      decisions: () => ({ integrationScope: { value: "production-only", decidedAt: "2026-12-17T10:00:00.000Z" } }),
+      envFiles: () => [],
+    };
+    const rows = runDoctor(base, services, google);
+    expect(rows.filter((r) => r.status === "FAIL")).toEqual([]);
+    expect(rows.filter((r) => /Google/.test(r.check)).map((r) => r.status)).toEqual(["WARN", "WARN"]);
+  });
+});
+
+describe("GTM_GOOGLE_ADMIN_SUBS entries (security re-check 27/12)", () => {
+  it("dropped entries WARN with a count and never the values; none: no row", () => {
+    expect(checkGoogleAdminSubs(undefined)).toBeNull();
+    const r = checkGoogleAdminSubs(2)!;
+    expect(r).toMatchObject({ status: "WARN", detail: "2 entries are not a Google account id (digits) and are ignored" });
+  });
+
+  it("the doctor shows the row when prod.env dropped an entry", () => {
+    const rows = runDoctor(
+      {
+        nodeVersion: "v22.23.4",
+        fileVault: () => "FileVault is On.",
+        prodEnv: () => ({ file: "/x", poolerHost: "a-pooler.b.c", directHost: "a.b.c", database: "neondb", ownerRole: "neondb_owner", url: "https://g.example.com", pgMajor: 17, googleAdminSubsDropped: 1 }),
+        keychainHas: () => true,
+        keychainDump: () => null,
+        vercelVersion: () => VERCEL_CLI_VERSION,
+        vercelProjectJson: () => null,
+        vercelEnvJson: () => null,
+        decisions: () => ({}),
+        envFiles: () => [],
+      },
+      keychainServices("gtm-"),
+    );
+    expect(rows.find((r) => r.check.includes("GTM_GOOGLE_ADMIN_SUBS"))).toMatchObject({ status: "WARN" });
   });
 });

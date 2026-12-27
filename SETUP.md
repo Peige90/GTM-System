@@ -110,6 +110,7 @@ Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings �
 | `ENABLE_EXPERIMENTAL_COREPACK` | `1` (để Vercel dùng đúng `pnpm@12` ghi trong `packageManager`) | config |
 | `GTM_BACKUP_DATABASE_URL` | host **direct**, role chỉ đọc `gtm_backup`, mật khẩu Keychain, `?channel_binding=require` (cron backup) | secret |
 | `GTM_BACKUP_PUBLIC_KEY` | Keychain `gtm-backup-public-key` (chỉ khoá công khai: Vercel ghi được backup, không đọc được) | config |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Keychain `gtm-google-client-id` / `gtm-google-client-secret`, **chỉ khi đã có cả hai** (phase 9; không có thì lệnh in "skipped") | config / secret |
 
 - **Kiểm:** cuối lệnh in kết quả `vercel env ls`; doctor: "app variables only in Production" và "Production variables set" PASS. Biến tích hợp Neon được chấm theo phase 0 (WARN ở Production là bình thường).
 - **Dự phòng** nếu CLI lỗi: nhập tay trong dashboard Vercel (Settings → Environment Variables, chỉ Production), không để ký tự xuống dòng ở cuối. Cách này **làm lộ secret**: bạn phải mở Keychain Access, bấm "Show password" (secret hiện trên màn hình) và copy qua clipboard. Làm với Handoff và trình quản lý clipboard đang tắt; xong thì **xoá clipboard** (`pbcopy </dev/null`). `APP_DATABASE_URL` phải đúng dạng `postgresql://gtm_app:<mật khẩu>@<host pooled>/neondb?channel_binding=require`.
@@ -154,11 +155,47 @@ Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings �
 4. `pnpm vercel logout` nếu không cần CLI nữa.
 - **Kiểm:** bước 2 in "every table equal to the backup", `check-invariants: 0 problems`, `P-6 PASSED`; `~/GTM-evidence/backup.log` ghi lần `backup:now`.
 
+## Phase 9 — Đăng nhập bằng Google (tuỳ chọn)
+
+Quyết định 27/12: giữ email/mật khẩu, thêm nút **"Sign in with Google"**. Chưa làm phase này thì app vẫn chạy bằng email/mật khẩu, nút Google **ẩn**, `/api/auth/sign-in/social` trả 404. Claude không tạo tài khoản hay OAuth client thay bạn: các bước trên web dưới đây là **bạn** làm.
+
+Cách app xử lý:
+- Email Google (đã được Google xác minh) **trùng** tài khoản đã có (kể cả admin tạo bằng `create-admin`) ⇒ Google được **liên kết** vào đúng tài khoản đó: cùng người dùng, giữ vai trò và trạng thái. Không tạo người dùng thứ hai.
+- **Admin:** chỉ liên kết tự động khi email admin là **`@gmail.com`**. Admin dùng email khác (ví dụ email công ty trên Google Workspace) thì Google bị từ chối, trừ khi `sub` (mã tài khoản Google) của bạn nằm trong `GTM_GOOGLE_ADMIN_SUBS` (bước 4b). Luật này kiểm ở **mỗi lần** đăng nhập Google: người đã liên kết Google rồi mới được nâng lên admin, hoặc `sub` bị gỡ khỏi danh sách, sẽ không vào được bằng Google nữa (ghi `google_admin_sign_in_refused`). Admin vẫn đăng nhập bằng mật khẩu như cũ.
+- Email chưa có ⇒ tạo tài khoản **pending**, admin duyệt ở trang Users như đăng ký bằng email. Người bị khoá (disabled) hay chưa duyệt không vào được bằng Google.
+- Google chưa xác minh email ⇒ từ chối, không liên kết.
+- Tài khoản đăng ký bằng email/mật khẩu (app không gửi email nên email **chưa được xác minh**) khi được liên kết Google thì **mật khẩu cũ bị xoá và mọi phiên cũ bị đăng xuất**, dù đang pending hay đã duyệt: người đặt mật khẩu chưa chứng minh sở hữu email, Google vừa chứng minh. Từ đó tài khoản đó đăng nhập bằng Google. Admin tạo bằng `create-admin` được coi là đã xác minh (migration `0008_google_sign_in` đánh dấu admin cũ), nên **giữ mật khẩu** khi liên kết.
+- `user_audit` ghi `sign_up_with_google` / `link_google`. App không lưu token Google, không lưu ảnh đại diện.
+- Ô **"Remember me"** (tích sẵn) áp cho cả email lẫn Google: tích ⇒ phiên 30 ngày, tự gia hạn khi dùng; bỏ tích ⇒ hết khi đóng trình duyệt (phiên tối đa 1 ngày). Dù gia hạn bao nhiêu lần, một phiên quá **90 ngày** kể từ lúc đăng nhập bị từ chối, phải đăng nhập lại. Khoá tài khoản, đổi vai trò, đặt mật khẩu tạm vẫn đăng xuất ngay.
+
+0. **Bảo vệ tài khoản Google của admin:** bật **2-Step Verification** cho Gmail bạn dùng làm admin (myaccount.google.com → Security → 2-Step Verification; nên dùng passkey hoặc app Authenticator, không dùng SMS). Ai chiếm được Gmail đó là vào được app với quyền admin.
+1. **Màn hình đồng ý (OAuth consent screen)** — Google Cloud Console (`console.cloud.google.com`) → chọn hoặc tạo một project riêng cho GTM → **APIs & Services → OAuth consent screen** (giao diện mới: **Google Auth Platform → Branding / Audience / Data access**):
+   - User type / Audience: **External**.
+   - Tên app `GTM System`, email hỗ trợ và email liên hệ của bạn; Authorized domain: domain của `GTM_PROD_URL`.
+   - Scopes (Data access): **chỉ** `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`. Không thêm scope nào khác (các scope này không cần Google duyệt app).
+   - Publishing status: **Testing** thì chỉ các email bạn thêm vào "Test users" đăng nhập được (hợp với nhóm nhỏ; thêm Gmail của bạn và từng người cần vào). Bấm **Publish app** (In production) nếu muốn mọi tài khoản Google bấm được nút; người mới vẫn phải chờ admin duyệt.
+2. **Tạo OAuth client** — **APIs & Services → Credentials → Create credentials → OAuth client ID** (hoặc Google Auth Platform → Clients → Create client):
+   - Application type: **Web application**, tên `GTM System production`.
+   - Authorized JavaScript origins: để trống (không cần).
+   - **Authorized redirect URIs:** đúng một dòng `<GTM_PROD_URL>/api/auth/callback/google` (ví dụ `https://gtm.example.com/api/auth/callback/google`; phải khớp `BETTER_AUTH_URL` từng ký tự, có `https://`, không có `/` ở cuối).
+   - Bấm **Create**. Cửa sổ hiện Client ID và Client secret: **không** copy vào chat, ghi chú hay file. Để cửa sổ mở (hoặc mở lại client sau) cho bước 3.
+3. **Lưu vào Keychain** — tắt Handoff và trình quản lý clipboard như phase 4, rồi `pnpm setup:keychain --google`:
+   - Script nhắc copy **Client ID** (dạng `…apps.googleusercontent.com`) → Enter ⇒ đọc clipboard, kiểm dạng, lưu `gtm-google-client-id`, xoá clipboard.
+   - Rồi copy **Client secret** → Enter ⇒ lưu `gtm-google-client-secret` (ACL hỏi mỗi lần đọc), xoá clipboard. Sai dạng ⇒ không lưu, vẫn xoá clipboard, chạy lại. Item đã có không bị ghi đè (muốn đổi: xoá item trong Keychain Access rồi chạy lại).
+4. **Đẩy lên Vercel** — `pnpm setup:vercel-env --target production` → gõ lại `neondb`; macOS hỏi quyền đọc `gtm-auth-secret` và `gtm-google-client-secret`: bấm **Allow** (không "Always Allow"). Lệnh đẩy thêm `GOOGLE_CLIENT_ID` (config) và `GOOGLE_CLIENT_SECRET` (secret) qua stdin, chỉ Production.
+   - **4b (chỉ khi email admin không phải `@gmail.com`):** lấy `sub` của tài khoản Google đó: mở `https://developers.google.com/oauthplayground` bằng chính tài khoản đó → bước 1 chọn **Google OAuth2 API v2 → `.../auth/userinfo.email`** → Authorize → bước 2 **Exchange authorization code for tokens** → bước 3 gọi `https://www.googleapis.com/oauth2/v3/userinfo` → copy giá trị `"sub"` (chỉ gồm số; không phải bí mật). Thêm dòng `GTM_GOOGLE_ADMIN_SUBS=<sub>` vào `~/.config/gtm/prod.env` (nhiều admin: ngăn bằng dấu phẩy), rồi chạy lại `pnpm setup:vercel-env --target production` (đẩy `GOOGLE_ADMIN_SUBS`, config). Gỡ: xoá dòng đó **và** xoá biến `GOOGLE_ADMIN_SUBS` trên Vercel (lệnh không tự xoá).
+5. **Redeploy** production (như phase 7 bước 3).
+6. Mở `GTM_PROD_URL/login`: có nút **Sign in with Google**. Đăng nhập bằng Gmail trùng email admin ⇒ vào thẳng với quyền admin (đã liên kết).
+- **Kiểm:** `pnpm setup:doctor` — "Keychain: Google OAuth client (optional)" và "Vercel: Google sign-in variables (optional)" PASS (thiếu chỉ là WARN). Trang Users → Log có dòng `link google`.
+- **Lỗi `redirect_uri_mismatch`** trên trang Google: redirect URI ở bước 2 không khớp `BETTER_AUTH_URL` — sửa trong Console rồi thử lại (không cần redeploy).
+- **Cấm:** thêm scope ngoài openid/email/profile; đặt biến Google ở Preview/Development; dán Client secret vào chat hay file; dùng chung OAuth client với app khác.
+- **Gỡ Google:** xoá hai biến trên Vercel rồi redeploy ⇒ nút ẩn, endpoint 404; tài khoản đã liên kết vẫn đăng nhập bằng mật khẩu nếu có. Đổi secret: tạo secret mới trong Console, xoá item `gtm-google-client-secret`, chạy lại bước 3–5, rồi tắt secret cũ.
+
 ---
 
 ## Còn lại cho G7 (bạn làm, theo thứ tự)
 
-1. Phase 1–8 ở trên nếu chưa xong, **gồm phase 5b mới** (Blob store private + `setup:keychain --blob-token`) và cất bản khoá giải mã backup ngoài máy (phase 4). Không còn bước cài Homebrew/libpq (U6 bỏ). Trong bootstrap: `pnpm seed-goals --target production`.
+1. Phase 1–8 ở trên nếu chưa xong (phase 9 Google tuỳ chọn), **gồm phase 5b mới** (Blob store private + `setup:keychain --blob-token`) và cất bản khoá giải mã backup ngoài máy (phase 4). Không còn bước cài Homebrew/libpq (U6 bỏ). Trong bootstrap: `pnpm seed-goals --target production`.
 2. **Đóng băng Excel** từ đây tới bước 8 (không sửa workbook).
 3. **G7a:** `pnpm parity:real` (đổi file thì `--accept-new-source`, ghi số đếm mới).
 4. **G7b (production chưa có dữ liệu khách hàng):** `pnpm smoke:prod --target production --mode pre-data --viewer <email viewer thử>` (tạo một tài khoản viewer thử trên trang Register, duyệt ở Users); `pnpm check:db --target production`; `pnpm smoke:prod --target production --perf --admin <email> --no-import` (thời gian chuyển trang, G4); `pnpm backup:now` + `pnpm restore <file>`; diễn tập dựng lại vào một database tạm không nối project (operations §1.4, rồi xoá) và branch con (§1.2: tạo, `backup:now --host`, xoá); `pnpm vercel env ls`.

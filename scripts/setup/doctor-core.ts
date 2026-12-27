@@ -4,12 +4,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { type KeychainServices, SECURITY_BIN, keychainHas } from "../lib/keychain";
+import { type KeychainServices, SECURITY_BIN, googleKeychainServices, keychainHas } from "../lib/keychain";
 import { type Decisions, readDecisions } from "../lib/decisions";
 import { type ProdEnv, loadProdEnv } from "../lib/prod-env";
 import {
   type Row,
   checkFileVault,
+  checkGoogleAdminSubs,
+  checkGoogleKeychain,
+  checkGoogleVercelEnv,
   checkKeychainAcl,
   checkKeychainItems,
   checkNode,
@@ -40,12 +43,14 @@ export type DoctorProbes = {
   decisions: () => Decisions;
 };
 
-export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row[] {
+export function runDoctor(probes: DoctorProbes, services: KeychainServices, google = googleKeychainServices()): Row[] {
   const rows: Row[] = [checkNode(probes.nodeVersion), checkFileVault(probes.fileVault())];
 
   try {
-    probes.prodEnv();
+    const env = probes.prodEnv();
     rows.push(checkProdEnv(null));
+    const subs = checkGoogleAdminSubs(env.googleAdminSubsDropped);
+    if (subs) rows.push(subs);
   } catch (err) {
     rows.push(checkProdEnv(err instanceof Error ? err.message : "prod.env invalid"));
   }
@@ -54,7 +59,14 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row
   const present = Object.fromEntries(all.map((s) => [s, probes.keychainHas(s)]));
   const leftovers = [services.app, services.backup].map((s) => `${s}.next`).filter((s) => probes.keychainHas(s));
   rows.push(...checkKeychainItems(present, leftovers));
-  rows.push(checkKeychainAcl(probes.keychainDump(), [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.blobToken], [services.app, services.backup, services.cronSecret, services.backupPublicKey]));
+  rows.push(checkGoogleKeychain({ [google.clientId]: probes.keychainHas(google.clientId), [google.clientSecret]: probes.keychainHas(google.clientSecret) }));
+  rows.push(
+    checkKeychainAcl(
+      probes.keychainDump(),
+      [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.blobToken, google.clientSecret],
+      [services.app, services.backup, services.cronSecret, services.backupPublicKey, google.clientId],
+    ),
+  );
 
   let decisions: Decisions = {};
   try {
@@ -80,7 +92,8 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices): Row
       rows.push({ check: "Vercel environment variables", status: "TODO", detail: "vercel env ls failed", fix: "pnpm vercel login" });
     } else {
       try {
-        rows.push(...checkVercelEnv(parseVercelEnvList(json), PRODUCTION_VAR_NAMES, decisions));
+        const entries = parseVercelEnvList(json);
+        rows.push(...checkVercelEnv(entries, PRODUCTION_VAR_NAMES, decisions), checkGoogleVercelEnv(entries));
       } catch (err) {
         rows.push({ check: "Vercel environment variables", status: "TODO", detail: err instanceof Error ? err.message : "unreadable" });
       }

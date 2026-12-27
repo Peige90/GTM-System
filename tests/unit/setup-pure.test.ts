@@ -18,6 +18,7 @@ import {
   VERCEL_BASE,
   VERCEL_CLI_VERSION,
   addProductionVar,
+  buildGoogleVars,
   buildProductionVars,
 } from "../../scripts/setup/vercel-env-core";
 
@@ -45,6 +46,18 @@ describe("password.ts (S-9)", () => {
 });
 
 describe("vercel-env.ts (S-7)", () => {
+  it("Google sign-in: the client ID is config, the client secret a secret", () => {
+    expect(buildGoogleVars({ clientId: "1-a.apps.googleusercontent.com", clientSecret: "s".repeat(24) }).map((v) => [v.name, v.type])).toEqual([
+      ["GOOGLE_CLIENT_ID", "config"],
+      ["GOOGLE_CLIENT_SECRET", "secret"],
+    ]);
+    expect(buildGoogleVars({ clientId: "1-a.apps.googleusercontent.com", clientSecret: "s".repeat(24), adminSubs: "123456789" }).at(-1)).toEqual({
+      name: "GOOGLE_ADMIN_SUBS",
+      value: "123456789",
+      type: "config",
+    });
+  });
+
   const env: ProdEnv = {
     file: "/x/prod.env",
     poolerHost: "ep-a-pooler.c-9.us-east-2.aws.neon.tech",

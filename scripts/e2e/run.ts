@@ -2,7 +2,10 @@
 // (tests/support/test-db.ts: embedded locally, the CI service in CI), the app
 // as a local production build (`next build`, then `next start`) connected as
 // gtm_app, then `playwright test`. Everything is torn down afterwards.
-// E2E_SKIP_BUILD=1 reuses an existing .next build.
+// E2E_SKIP_BUILD=1 reuses an existing .next build. A second `next start` of the
+// same build runs without GOOGLE_CLIENT_ID/SECRET, so the login page is tested
+// both with and without "Sign in with Google" (fake client values; no request
+// reaches Google: the tests stop the browser at accounts.google.com).
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -39,13 +42,14 @@ async function waitForServer(url: string, child: ChildProcess, timeoutMs = 60_00
 
 async function main() {
   const db = await startTestDatabase({ viaPooler: false });
-  let server: ChildProcess | undefined;
+  const servers: ChildProcess[] = [];
   // Server output also goes to a file, so a test can prove what is not logged (H1).
   const logDir = await mkdtemp(path.join(tmpdir(), "gtm-e2e-"));
   const serverLog = path.join(logDir, "server.log");
   try {
     const port = await freePort();
     const baseURL = `http://localhost:${port}`;
+    const noGooglePort = await freePort();
     const appEnv: NodeJS.ProcessEnv = {
       ...process.env,
       NODE_ENV: "production",
@@ -54,32 +58,43 @@ async function main() {
       BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
       CRON_SECRET: randomBytes(24).toString("hex"),
       APP_TIMEZONE: "Asia/Ho_Chi_Minh",
+      GOOGLE_CLIENT_ID: "123456-e2e.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET: "e2e-only-not-a-secret",
     };
     // Never point a local server at a Vercel environment.
     delete appEnv.VERCEL_ENV;
+    const noGoogleEnv: NodeJS.ProcessEnv = { ...appEnv, BETTER_AUTH_URL: `http://localhost:${noGooglePort}` };
+    delete noGoogleEnv.GOOGLE_CLIENT_ID;
+    delete noGoogleEnv.GOOGLE_CLIENT_SECRET;
 
     if (process.env.E2E_SKIP_BUILD !== "1") {
       const code = await run(bin("next"), ["build"], appEnv);
       if (code !== 0) throw new Error(`next build failed (exit ${code}).`);
     }
-    server = spawn(bin("next"), ["start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
     const logFile = createWriteStream(serverLog);
-    server.stdout!.on("data", (d: Buffer) => (process.stdout.write(d), logFile.write(d)));
-    server.stderr!.on("data", (d: Buffer) => (process.stderr.write(d), logFile.write(d)));
-    await waitForServer(`http://127.0.0.1:${port}/login`, server);
+    for (const [p, env] of [[port, appEnv], [noGooglePort, noGoogleEnv]] as const) {
+      const server = spawn(bin("next"), ["start", "-p", String(p), "-H", "127.0.0.1"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+      servers.push(server);
+      server.stdout!.on("data", (d: Buffer) => (process.stdout.write(d), logFile.write(d)));
+      server.stderr!.on("data", (d: Buffer) => (process.stderr.write(d), logFile.write(d)));
+      await waitForServer(`http://127.0.0.1:${p}/login`, server);
+    }
 
     const code = await run(bin("playwright"), ["test", ...process.argv.slice(2)], {
       ...process.env,
       E2E_BASE_URL: baseURL,
+      E2E_NO_GOOGLE_URL: noGoogleEnv.BETTER_AUTH_URL,
+      E2E_GOOGLE_CLIENT_SECRET: appEnv.GOOGLE_CLIENT_SECRET,
       E2E_CRON_SECRET: appEnv.CRON_SECRET,
       E2E_OWNER_URL: db.ownerUrl,
       E2E_SERVER_LOG: serverLog,
     });
     process.exitCode = code;
   } finally {
-    if (server && server.exitCode === null) {
+    for (const server of servers) {
+      if (server.exitCode !== null) continue;
       server.kill("SIGTERM");
-      await new Promise((r) => server!.once("exit", r));
+      await new Promise((r) => server.once("exit", r));
     }
     await db.stop();
     await rm(logDir, { recursive: true, force: true });

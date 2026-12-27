@@ -41,7 +41,9 @@ export async function createAdmin(pool: Pool, input: NewAdmin, hashKey: string):
       .values({
         name: input.name.trim(),
         email,
-        emailVerified: false,
+        // The admin typed this email on the Mac with the owner role: treated as
+        // verified, so a later Google sign-in links without removing the password.
+        emailVerified: true,
         role: "admin",
         status: "approved",
         banned: false,

@@ -7,6 +7,8 @@ Environment for `next dev` / `next start` (local only; the app refuses any non-l
 - `APP_DATABASE_URL` — the only DB variable the app reads (role `gtm_app` in production).
 - `BETTER_AUTH_URL` — the app's own origin (the only trusted origin).
 - `BETTER_AUTH_SECRET` — random, at least 32 characters.
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` — optional, server-only: "Sign in with Google" (SETUP.md phase 9). Unset: the button is hidden and the Google endpoints answer 404.
+- `GOOGLE_ADMIN_SUBS` — optional, comma-separated Google account ids (`sub`) that may be linked into an admin whose email is not `@gmail.com`.
 
 Commands:
 

@@ -12,7 +12,10 @@ import {
   hashIp,
   isLocked,
   lockDurationMs,
+  mayLinkGoogleToAdmin,
   nextFailureState,
+  parseGoogleAdminSubs,
+  readGoogleEnv,
   type FailureState,
 } from "@/server/auth/policy";
 
@@ -108,5 +111,24 @@ describe("accessProblem", () => {
     const temp = { ...base, mustChangePassword: true };
     expect(accessProblem({ ...temp, tempPasswordExpiresAt: at(1) }, t0)).toBeNull();
     expect(accessProblem({ ...temp, tempPasswordExpiresAt: t0 }, t0)).toBe("temp_password_expired");
+  });
+});
+
+describe("Google env and admin linking (security review 27/12)", () => {
+  it("Google is on only with both variables; GOOGLE_ADMIN_SUBS keeps digit ids only", () => {
+    expect(readGoogleEnv({ GOOGLE_CLIENT_ID: "x" })).toBeNull();
+    expect(readGoogleEnv({ GOOGLE_CLIENT_ID: " a ", GOOGLE_CLIENT_SECRET: "b", GOOGLE_ADMIN_SUBS: "123456789, x@y.z,987654321" })).toEqual({
+      clientId: "a",
+      clientSecret: "b",
+      adminSubs: ["123456789", "987654321"],
+    });
+    expect(parseGoogleAdminSubs(undefined)).toEqual([]);
+  });
+
+  it("an admin is linked for a @gmail.com email, or for a listed sub", () => {
+    expect(mayLinkGoogleToAdmin("Boss@Gmail.com", "1")).toBe(true);
+    expect(mayLinkGoogleToAdmin("boss@workspace.example", "123456789")).toBe(false);
+    expect(mayLinkGoogleToAdmin("boss@workspace.example", "123456789", ["123456789"])).toBe(true);
+    expect(mayLinkGoogleToAdmin("boss@gmail.com.evil.test", "1")).toBe(false);
   });
 });

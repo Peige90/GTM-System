@@ -69,7 +69,7 @@ export async function signIn(page: Page, c: Credentials): Promise<void> {
   await page.goto("/login");
   await page.getByLabel("Email").fill(c.email);
   await page.getByLabel("Password").fill(c.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 /** A signed-in page for a new approved user of the given role. */

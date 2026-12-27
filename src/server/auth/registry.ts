@@ -105,9 +105,19 @@ export const ENABLED_AUTH_PATHS = [
 ] as const;
 
 /**
+ * Google sign-in (user decision 27/12): enabled only when GOOGLE_CLIENT_ID and
+ * GOOGLE_CLIENT_SECRET are set; otherwise /sign-in/social is in `disabledPaths`
+ * and the allow-list hook answers 404 for both. /callback/:id only for the
+ * `google` id; /sign-in/social only for the redirect flow to "/" (no ID-token
+ * sign-in, no extra scopes or parameters).
+ */
+export const GOOGLE_AUTH_PATHS = ["/sign-in/social", "/callback/:id"] as const;
+
+/**
  * Static Better Auth 1.7.30 paths (core + admin plugin) turned off with
- * `disabledPaths`. Parameterised paths (/callback/:id, /reset-password/:token)
- * are rejected by the allow-list hook instead. A test fails if the pinned
+ * `disabledPaths` (plus /sign-in/social while Google is not configured).
+ * Parameterised paths (/reset-password/:token) are rejected by the allow-list
+ * hook instead. A test fails if the pinned
  * version adds a path that is in neither list.
  */
 export const DISABLED_AUTH_PATHS = [
@@ -143,7 +153,6 @@ export const DISABLED_AUTH_PATHS = [
   "/revoke-session",
   "/revoke-sessions",
   "/send-verification-email",
-  "/sign-in/social",
   "/unlink-account",
   "/update-session",
   "/update-user",
@@ -151,4 +160,4 @@ export const DISABLED_AUTH_PATHS = [
   "/verify-password",
 ] as const;
 
-export const PARAMETERISED_AUTH_PATHS = ["/callback/:id", "/reset-password/:token"] as const;
+export const PARAMETERISED_AUTH_PATHS = ["/reset-password/:token"] as const;
