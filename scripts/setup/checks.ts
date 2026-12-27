@@ -157,6 +157,12 @@ export function checkGoogleVercelEnv(entries: VercelEnvEntry[]): Row {
   return row(name, "WARN", `missing ${missing.join(", ")}: the Google button stays hidden`, "SETUP.md (Google sign-in): pnpm setup:keychain --google, then pnpm setup:vercel-env --target production");
 }
 
+/** prod.env GTM_GOOGLE_ADMIN_SUBS entries that are not Google account ids are left out: WARN with the count, never the values. */
+export function checkGoogleAdminSubs(dropped: number | undefined): Row | null {
+  if (!dropped) return null;
+  return row("prod.env GTM_GOOGLE_ADMIN_SUBS entries", "WARN", `${dropped} entr${dropped === 1 ? "y is" : "ies are"} not a Google account id (digits) and ${dropped === 1 ? "is" : "are"} ignored`, "Fix GTM_GOOGLE_ADMIN_SUBS in prod.env (SETUP.md phase 9, step 4b), then pnpm setup:vercel-env --target production");
+}
+
 /** Keychain items of the Google OAuth client (optional): WARN while missing. */
 export function checkGoogleKeychain(present: Record<string, boolean>): Row {
   const name = "Keychain: Google OAuth client (optional)";

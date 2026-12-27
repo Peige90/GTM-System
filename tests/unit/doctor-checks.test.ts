@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkEnvFiles,
   checkFileVault,
+  checkGoogleAdminSubs,
   checkGoogleKeychain,
   checkGoogleVercelEnv,
   findEnvFiles,
@@ -306,5 +307,33 @@ describe("Google sign-in rows (optional, user decision 27/12)", () => {
     const rows = runDoctor(base, services, google);
     expect(rows.filter((r) => r.status === "FAIL")).toEqual([]);
     expect(rows.filter((r) => /Google/.test(r.check)).map((r) => r.status)).toEqual(["WARN", "WARN"]);
+  });
+});
+
+describe("GTM_GOOGLE_ADMIN_SUBS entries (security re-check 27/12)", () => {
+  it("dropped entries WARN with a count and never the values; none: no row", () => {
+    expect(checkGoogleAdminSubs(undefined)).toBeNull();
+    const r = checkGoogleAdminSubs(2)!;
+    expect(r).toMatchObject({ status: "WARN", detail: "2 entries are not a Google account id (digits) and are ignored" });
+  });
+
+  it("the doctor shows the row when prod.env dropped an entry", () => {
+    const rows = runDoctor(
+      {
+        nodeVersion: "v22.23.4",
+        fileVault: () => "FileVault is On.",
+        pgDumpVersion: () => "pg_dump (PostgreSQL) 17.6",
+        prodEnv: () => ({ file: "/x", poolerHost: "a-pooler.b.c", directHost: "a.b.c", database: "neondb", ownerRole: "neondb_owner", url: "https://g.example.com", pgMajor: 17, googleAdminSubsDropped: 1 }),
+        keychainHas: () => true,
+        keychainDump: () => null,
+        vercelVersion: () => VERCEL_CLI_VERSION,
+        vercelProjectJson: () => null,
+        vercelEnvJson: () => null,
+        decisions: () => ({}),
+        envFiles: () => [],
+      },
+      keychainServices("gtm-"),
+    );
+    expect(rows.find((r) => r.check.includes("GTM_GOOGLE_ADMIN_SUBS"))).toMatchObject({ status: "WARN" });
   });
 });

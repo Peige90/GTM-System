@@ -9,6 +9,7 @@
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { GOOGLE_SUB_RE } from "../../src/server/auth/policy";
 
 export const PROD_ENV_KEYS = [
   "GTM_PROD_POOLER_HOST",
@@ -35,6 +36,8 @@ export type ProdEnv = {
    * GOOGLE_ADMIN_SUBS by setup:vercel-env). Not secret.
    */
   googleAdminSubs?: string;
+  /** How many GTM_GOOGLE_ADMIN_SUBS entries were not Google account ids and were left out (the doctor warns). */
+  googleAdminSubsDropped?: number;
 };
 
 /** `GTM_PROD_ENV_FILE` lets a parent script hand the same file to a child; default ~/.config/gtm/prod.env. */
@@ -90,10 +93,10 @@ export function validateProdEnv(values: Record<string, string>, file: string): P
   }
   const pgMajor = Number(v("GTM_PROD_PG_MAJOR"));
   if (!Number.isInteger(pgMajor) || pgMajor < 14 || pgMajor > 40) throw new Error("GTM_PROD_PG_MAJOR must be a Postgres major version, e.g. 17.");
-  const subs = values.GTM_GOOGLE_ADMIN_SUBS?.trim();
-  if (subs && !/^\d{5,40}(,\d{5,40})*$/.test(subs.replace(/\s+/g, ""))) {
-    throw new Error("GTM_GOOGLE_ADMIN_SUBS must be comma-separated Google account ids (digits).");
-  }
+  // Same rule as the app (parseGoogleAdminSubs): entries that are not ids are dropped, and counted.
+  const entries = (values.GTM_GOOGLE_ADMIN_SUBS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const subs = entries.filter((s) => GOOGLE_SUB_RE.test(s)).join(",");
+  const dropped = entries.filter((s) => !GOOGLE_SUB_RE.test(s)).length;
   return {
     file,
     poolerHost: v("GTM_PROD_POOLER_HOST"),
@@ -102,7 +105,8 @@ export function validateProdEnv(values: Record<string, string>, file: string): P
     ownerRole: v("GTM_PROD_OWNER_ROLE"),
     url: url.origin,
     pgMajor,
-    ...(subs ? { googleAdminSubs: subs.replace(/\s+/g, "") } : {}),
+    ...(subs ? { googleAdminSubs: subs } : {}),
+    ...(dropped ? { googleAdminSubsDropped: dropped } : {}),
   };
 }
 

@@ -10,6 +10,7 @@ import { type ProdEnv, loadProdEnv } from "../lib/prod-env";
 import {
   type Row,
   checkFileVault,
+  checkGoogleAdminSubs,
   checkGoogleKeychain,
   checkGoogleVercelEnv,
   checkKeychainAcl,
@@ -51,6 +52,8 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
   try {
     env = probes.prodEnv();
     rows.push(checkProdEnv(null));
+    const subs = checkGoogleAdminSubs(env.googleAdminSubsDropped);
+    if (subs) rows.push(subs);
   } catch (err) {
     rows.push(checkProdEnv(err instanceof Error ? err.message : "prod.env invalid"));
   }
