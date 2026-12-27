@@ -3,8 +3,8 @@
 // this page parses it with the shared codec and queries with the same filter
 // the dashboard counted. The free-text search is not in the URL (user decision
 // 26/12): SearchableList runs it through a Server Action. Each user's column
-// layout is saved (AC-18). Admins select rows for bulk tag and get the Import
-// button; export from the list arrives with M6 (G5).
+// layout is saved (AC-18). Admins select rows for bulk tag, get the Import
+// button, and export the list (filter + search) or the selected rows (M6, G5).
 import Link from "next/link";
 import { MultiSelect } from "@/components/filters/multi-select";
 import type { HeaderFilter } from "@/components/list/list-table";
@@ -152,6 +152,7 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
         defaultColumns={saved ?? defaults}
         resetColumns={defaults}
         bulk={isAdmin ? { tags } : undefined}
+        exportLabels={isAdmin ? active.map((c) => c.label) : undefined}
         initial={page as unknown as { rows: (Record<string, unknown> & { id: string })[]; total: number; page: number; pageSize: number }}
         sort={filter.sort}
         dir={filter.dir}

@@ -305,6 +305,10 @@ async function user(tag: string, opts: { role?: "admin" | "viewer"; status?: "pe
 
 describe("users (AC-21)", () => {
   it("approve, reject, disable (sessions revoked), enable, change role (sessions revoked), temp password; every action audited", async () => {
+    // Its own admin (audit rows of other tests in this file are not counted) and a clock that moves one second per
+    // call, so the audit order is the call order whatever ran before (`--sequence.shuffle`).
+    let tick = 0;
+    const admin = serviceCtx(app, "admin", { clock: { now: () => new Date(Date.UTC(2027, 2, 15, 3, 0, tick++)) } });
     const pending = await user("p", { status: "pending" });
     const pending2 = await user("p2", { status: "pending" });
     const v = await user("v");

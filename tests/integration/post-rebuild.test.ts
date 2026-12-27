@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 import { createAdmin } from "../../scripts/lib/create-admin-core";
 import { runMigrations } from "../../scripts/lib/migrate";
 import { POST_REBUILD_BAN_REASON, postRebuild } from "../../scripts/lib/post-rebuild-core";
@@ -51,10 +51,13 @@ const snapshot = async () =>
 const dataVersion = async () => Number((await pool.query("SELECT data_version FROM gtm.app_meta")).rows[0].data_version);
 
 describe("post-rebuild", () => {
-  const keepEmail = uniqueEmail("keeper");
+  let keepEmail = "";
   const ids: Record<string, string> = {};
 
-  beforeAll(async () => {
+  // Every test starts from the same users (the tests pass in any order, `--sequence.shuffle`).
+  beforeEach(async () => {
+    await pool.query("TRUNCATE gtm.auth_session, gtm.auth_failures, gtm.user_audit, gtm.auth_account, gtm.auth_user CASCADE");
+    keepEmail = uniqueEmail("keeper");
     ids.keep = (await createAdmin(pool, { email: keepEmail, name: "Keeper", password: strongPassword() }, key)).userId;
     await pool.query("INSERT INTO gtm.auth_session (token, user_id, expires_at, updated_at) VALUES ($1, $2, now() + interval '1 day', now())", [
       randomBytes(16).toString("hex"),
@@ -127,7 +130,7 @@ describe("post-rebuild", () => {
     await expect(run(["--keep", keepEmail])).rejects.toMatchObject({ stderr: expect.stringMatching(/--target/) });
     const before = await dataVersion();
     const { stdout, stderr } = await run(["--target", "local", "--keep", keepEmail]);
-    expect(stdout).toMatch(/Disabled 0 other account\(s\)/);
+    expect(stdout).toMatch(/Disabled 3 other account\(s\)/);
     // No counters left for the kept email: the CLI warns about a possible HMAC key mismatch.
     expect(stderr).toMatch(/WARNING: 0 failure counters cleared.*gtm-auth-secret may differ/);
     await pool.query("INSERT INTO gtm.auth_failures (email_hash, scope, count) VALUES ($1, 'global', 3)", [hashEmail(keepEmail, key)]);

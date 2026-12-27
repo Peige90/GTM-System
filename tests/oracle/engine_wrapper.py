@@ -211,6 +211,8 @@ def dump_initial(db):
         'prospects': [{'pidx': p['_pidx'], 'acc': p['_acc'], 'oldKey': p.get('_oldkey') or '', 'cols': rec_cols(p)} for p in db.prospects],
         'reviews': [{c: enc(r.get(c)) for c in gm.REVIEW_COLS} for r in db.review],
         'extraAccountCols': db.extra_acols, 'extraProspectCols': db.extra_pcols,
+        # Deals as DB.__init__ read them, in sheet order (P-9 compares every DEAL_COLS cell, G5 C1).
+        'deals': [{'acc': d['_acc'], 'cols': rec_cols(d)} for d in db.deals],
     }
 
 

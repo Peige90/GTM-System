@@ -31,6 +31,7 @@ import {
 import { accountKey, prospectKey } from "../../src/domain/keys";
 import { loadXlsx } from "../../src/domain/xlsx";
 import { type Cell, num, pyFloat, s, todate } from "../../src/domain/normalize";
+import { DEFAULT_TIMEZONE, wallTimeInZone } from "../../src/domain/time";
 import { TEXT_MAX, actors, events as E, parseHistoryLine, sourceLabels, type TimelineEventInput } from "../../src/domain/timeline";
 import { OUTCOMES, STATUSES, type Status } from "../../src/domain/vocab";
 import { createDb } from "../../src/server/db/safe-db";
@@ -202,7 +203,21 @@ export type MigrateOptions = {
   at: Date;
   /** Note on the marker batch (production: the G-PII choice). */
   markerNote?: string;
+  /** APP_TIMEZONE: PY writes "Ngày chạy" as local "YYYY-MM-DD HH:MM" (default Asia/Ho_Chi_Minh). */
+  tz?: string;
 };
+
+/**
+ * "Ngày chạy" of a merge-log row: a date cell as is; PY's text "YYYY-MM-DD HH:MM" (main, 1191) as that wall time
+ * in APP_TIMEZONE, so the recovery file (M6) writes the same text back (gate G5 C4); a bare date at local midnight.
+ */
+export function logRunAt(v: Cell, tz: string): Date | null {
+  if (v instanceof Date) return v;
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})/.exec(s(v));
+  if (m) return wallTimeInZone(m[1]!, Number(m[2]), Number(m[3]), tz);
+  const d = todate(v);
+  return d ? wallTimeInZone(d, 0, 0, tz) : null;
+}
 
 export type MigrateResult = { counts: LoadCounts; checks: Record<string, number>; normalization: Record<string, number>; ok: boolean };
 
@@ -370,9 +385,8 @@ async function load(tx: Tx, wb: Workbook, opts: MigrateOptions): Promise<Migrate
 
   // "Lịch sử gộp" → committed batches; Sources sheet → sources (M2.5).
   const logRows = sheet(wb, "Lịch sử gộp").rows;
-  for (const r of logRows) {
-    const ran = r[LOG_COLS[0]];
-    const runAt = ran instanceof Date ? ran : todate(ran) ? new Date(`${todate(ran)}T00:00:00Z`) : null;
+  for (const [i, r] of logRows.entries()) {
+    const runAt = logRunAt(r[LOG_COLS[0]] ?? null, opts.tz ?? DEFAULT_TIMEZONE);
     const n = (c: string) => (s(r[c]) ? Math.trunc(num(r[c])) : null);
     await tx.insert(schema.importBatches).values({
       status: "committed",
@@ -388,6 +402,8 @@ async function load(tx: Tx, wb: Workbook, opts: MigrateOptions): Promise<Migrate
       rowsSkipped: n(LOG_COLS[9]),
       note: text(r[LOG_COLS[10]]),
       sourceLabel: sourceLabels.migration,
+      // Sheet order among rows of the same minute (the recovery file lists by run time, then this).
+      createdAt: new Date(opts.at.getTime() + i),
     });
   }
   let mode: "source" | "excluded" | null = null;

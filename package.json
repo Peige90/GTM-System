@@ -46,7 +46,8 @@
     "parity:mutations": "tsx tests/oracle/mutations.ts",
     "parity:synthetic": "tsx tests/oracle/parity-engine.ts --synthetic",
     "parity:real": "tsx tests/oracle/parity-engine.ts --real",
-    "parity:canary": "tsx tests/oracle/canary-parity-real.ts"
+    "parity:canary": "tsx tests/oracle/canary-parity-real.ts",
+    "parity:recovery": "tsx --conditions=react-server tests/oracle/recovery-p9.ts"
   },
   "dependencies": {
     "@tanstack/react-table": "9.3.1",

@@ -101,6 +101,15 @@ export function startOfDay(date: IsoDate, tz: string = DEFAULT_TIMEZONE): Date {
   return new Date(guess);
 }
 
+/** The UTC instant of the wall-clock time `date hh:mm` in `tz` (merge-log "Ngày chạy", gate G5 C4). */
+export function wallTimeInZone(date: IsoDate, hour: number, minute: number, tz: string = DEFAULT_TIMEZONE): Date {
+  const [y, m, d] = parts(date);
+  const naive = Date.UTC(y, m - 1, d, hour, minute);
+  let guess = naive - offsetMs(new Date(naive), tz);
+  guess = naive - offsetMs(new Date(guess), tz);
+  return new Date(guess);
+}
+
 /** [start, end) instants of `date` in `tz`. */
 export function dayBounds(date: IsoDate, tz: string = DEFAULT_TIMEZONE): { start: Date; end: Date } {
   return { start: startOfDay(date, tz), end: startOfDay(addDays(date, 1), tz) };

@@ -16,3 +16,17 @@ describe("uploadRequestProblem", () => {
     expect(uploadRequestProblem(h({ origin: app, "content-length": String(5 * 1024 * 1024) }), app)).toEqual({ status: 413, code: "IMPORT_TOO_LARGE" });
   });
 });
+
+describe("exportRequestProblem (G5)", () => {
+  it("needs the app's own Origin, a JSON body and a Content-Length within the limit", async () => {
+    const { exportRequestProblem } = await import("@/server/export-guard");
+    const ok = { origin: app, "content-type": "application/json", "content-length": "40" };
+    expect(exportRequestProblem(h(ok), app)).toBeNull();
+    expect(exportRequestProblem(h({ ...ok, "content-type": "application/json; charset=utf-8" }), app)).toBeNull();
+    expect(exportRequestProblem(h({ ...ok, origin: "https://evil.test" }), app)).toEqual({ status: 403, code: "ORIGIN" });
+    expect(exportRequestProblem(h({ "content-type": "application/json", "content-length": "40" }), app)).toEqual({ status: 403, code: "ORIGIN" });
+    expect(exportRequestProblem(h({ ...ok, "content-type": "application/x-www-form-urlencoded" }), app)).toEqual({ status: 415, code: "CONTENT_TYPE" });
+    expect(exportRequestProblem(h({ origin: app, "content-type": "application/json" }), app)).toEqual({ status: 411, code: "LENGTH_REQUIRED" });
+    expect(exportRequestProblem(h({ ...ok, "content-length": String(300 * 1024) }), app)).toEqual({ status: 413, code: "TOO_LARGE" });
+  });
+});

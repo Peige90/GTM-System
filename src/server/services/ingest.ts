@@ -23,15 +23,16 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { ALIASES, type AliasField, guessLlm } from "../../domain/aliases";
 import type { ChangeSet } from "../../domain/changeset";
-import { type EngineTable, ingestAppExport, ingestTables, isAppExport } from "../../domain/engine/index";
+import { APP_EXPORT_SHEETS, type EngineTable, ingestAppExport, ingestTables, isAppExport } from "../../domain/engine/index";
 import { DomainError, isDomainError } from "../../domain/errors";
 import { s, type Cell } from "../../domain/normalize";
+import { stripControl } from "../../domain/text";
 import { type ReaderCell, readTableRows } from "../../domain/reader";
 import { composeResearchBody, researchContentHash } from "../../domain/research";
 import type { Snapshot } from "../../domain/snapshot";
 import { SourceLabel, events as E, type TimelineEventInput, sourceLabels } from "../../domain/timeline";
 import { expireStaleImportBatches } from "../cron/daily";
-import { MAX_IMPORT_ROWS, MAX_STAGED_PER_ADMIN, MAX_UPLOAD_BYTES } from "../import-limits";
+import { MAX_APP_EXPORT_ROWS, MAX_IMPORT_ROWS, MAX_STAGED_PER_ADMIN, MAX_UPLOAD_BYTES } from "../import-limits";
 import { log } from "../log";
 import { applyChangeSet, insertEvents } from "./apply";
 import { NoWrite, type ServiceCtx, type Tx, actorOf, assertAdmin, jsonParam, nowOf, readDataVersion, tzOf, withWriteLock } from "./context";
@@ -53,7 +54,8 @@ export type ImportMode = "standard" | "app-export";
 export type TableMapping = [number, string][];
 export const IGNORE = "ignore";
 
-const encode = (c: ReaderCell): StoredCell => (c instanceof Date ? { d: c.toISOString() } : c);
+/** Stored cell; text loses the C0 controls an .xlsx cannot carry (src/domain/text.ts, gate G5 C7). */
+const encode = (c: ReaderCell): StoredCell => (c instanceof Date ? { d: c.toISOString() } : typeof c === "string" ? stripControl(c) : c);
 const decode = (c: StoredCell): Cell => (c !== null && typeof c === "object" ? new Date(c.d) : c);
 
 /** llm_source of the batch row migrate-excel writes (scripts/lib/migrate-excel-core.ts MIGRATE_MARKER). */
@@ -92,19 +94,25 @@ export async function stageUpload(ctx: ServiceCtx, file: { name: string; bytes: 
   await expireStaleImportBatches(ctx.db, now);
   // Cheap early refusal before parsing; the authoritative count runs again under the lock below.
   await assertStagedRoom(ctx.db, ctx.actor.userId);
-  let tables;
+  let read;
   try {
-    tables = await readTableRows(file.bytes, name);
+    read = await readTableRows(file.bytes, name);
   } catch (e) {
     if (isDomainError(e)) throw e;
     throw new DomainError("IMPORT_UNREADABLE", "The file could not be read.");
   }
-  if (!tables.length) throw new DomainError("IMPORT_NO_HEADER", "No header row with a company column was found.");
+  if (!read.length) throw new DomainError("IMPORT_NO_HEADER", "No header row with a company column was found.");
+  // Mode from the headers alone (no rows needed), so the row cap can depend on it.
+  const mode: ImportMode = isAppExport(read.map((t) => ({ sheet: t.sheet, headers: t.headers, mapping: t.mapping, body: [] }))) ? "app-export" : "standard";
+  // App export: only the Accounts and Prospects sheets D9 reads are kept — Deals and any other sheet are neither
+  // counted nor stored in staged_rows (they hold customer data D9 never uses; G5 security review).
+  const tables = mode === "app-export" ? read.filter((t) => t.sheet === APP_EXPORT_SHEETS.accounts || t.sheet === APP_EXPORT_SHEETS.prospects) : read;
   const rows = tables.reduce((n, t) => n + t.body.length, 0);
-  if (rows > MAX_IMPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The file has more than 5,000 rows.", { rows });
-  const stored: StoredTable[] = tables.map((t) => ({ sheet: t.sheet, headers: t.headers, body: t.body.map((r) => r.map(encode)) }));
   const mapping: TableMapping[] = tables.map((t) => [...t.mapping]);
-  const mode: ImportMode = isAppExport(engineTables(stored, mapping)) ? "app-export" : "standard";
+  // Caps: an app export 20,000 Accounts + Prospects rows (user, 27/12); a research file 5,000 rows.
+  if (mode === "app-export" && rows > MAX_APP_EXPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The exported file has more than 20,000 account and prospect rows.", { rows });
+  if (mode === "standard" && rows > MAX_IMPORT_ROWS) throw new DomainError("IMPORT_TOO_MANY_ROWS", "The file has more than 5,000 rows.", { rows });
+  const stored: StoredTable[] = tables.map((t) => ({ sheet: t.sheet, headers: t.headers, body: t.body.map((r) => r.map(encode)) }));
   let llm = guessLlm(name);
   if (!llm) for (const t of tables) for (const [i, f] of t.mapping) if (f === "source") for (const r of t.body) llm ||= guessLlm(r[i] ?? null);
   // Count and insert under one transaction-scoped lock (per admin), so parallel uploads cannot pass the cap.

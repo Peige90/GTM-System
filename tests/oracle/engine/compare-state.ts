@@ -47,7 +47,8 @@ export function slug(col: string): string {
   );
 }
 
-function sameValue(col: string, py: string | null, ts: string | null): boolean {
+/** Value equality by column (lists split, dates via todate, empty = null); also used by P-9 (recovery-p9.ts). */
+export function sameValue(col: string, py: string | null, ts: string | null): boolean {
   if (LIST_COLS.has(col)) return splitList(py).join("\u0000") === splitList(ts).join("\u0000");
   if (DATE_COLS.has(col)) {
     const a = todate(py);

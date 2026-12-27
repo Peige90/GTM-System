@@ -1,7 +1,7 @@
 "use client";
 
 // Step 1 of the import wizard: the file goes to the upload route (admin,
-// ≤ 4 MB, ≤ 5,000 rows, same-origin POST with a Content-Length), which stages
+// ≤ 4 MB, ≤ 5,000 rows (app export: 20,000 Accounts + Prospects rows), same-origin POST with a Content-Length), which stages
 // it and answers with the batch id; the wizard continues on /import/<batch>.
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { Button, ErrorText, type WriteError } from "../write/kit";
 
 const UPLOAD_ERROR: Record<string, string> = {
   IMPORT_TOO_LARGE: "The file is larger than 4 MB.",
-  IMPORT_TOO_MANY_ROWS: "The file has more than 5,000 rows. Split it and import the parts.",
+  IMPORT_TOO_MANY_ROWS: "Too many rows: a research file takes up to 5,000, a file exported from this app up to 20,000 account and prospect rows. Split it and import the parts.",
   IMPORT_NO_HEADER: "No header row with a company column was found.",
   IMPORT_UNREADABLE: "The file could not be read. Use .xlsx or .csv.",
   IMPORT_TOO_MANY_STAGED: "You have 5 imports waiting. Commit them, or wait 24 hours for them to expire.",
@@ -53,7 +53,7 @@ export function UploadCard() {
         </span>
         <div className="min-w-0 flex-1">
           <p className="font-semibold text-forest">Research file (.xlsx or .csv)</p>
-          <p className="text-2xs text-cool-gray">Up to 4 MB and 5,000 rows. Columns are matched to fields by name; you check the mapping and the preview before anything is written.</p>
+          <p className="text-2xs text-cool-gray">Up to 4 MB and 5,000 rows (a file exported from this app: 20,000 account and prospect rows). Columns are matched to fields by name; you check the mapping and the preview before anything is written.</p>
         </div>
         <input ref={input} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" data-testid="import-file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <Button onClick={() => input.current?.click()}>{file ? file.name : "Choose a file"}</Button>

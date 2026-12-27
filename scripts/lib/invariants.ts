@@ -8,8 +8,12 @@ import { checkInvariants } from "../../src/domain/engine/index";
 import type { DbOrTx } from "../../src/server/services/context";
 import { loadSnapshot } from "../../src/server/services/snapshot";
 import { STATUSES, sqlList } from "../../src/domain/vocab";
+import { C0_CONTROL_SQL } from "../../src/domain/text";
 
 const RANK = sql.raw(`ARRAY[${sqlList(STATUSES)}]::text[]`);
+
+/** jsonb escapes control characters as \\u00XX: match those escapes (tab, LF, CR excluded). */
+const C0_CONTROL_JSON = "\\\\u00(0[0-8bcBCeEfF]|1[0-9a-fA-F])";
 
 export type InvariantResult = { ok: boolean; failures: Record<string, number>; counts: Record<string, number> };
 
@@ -30,7 +34,12 @@ export async function invariantReport(db: DbOrTx): Promise<InvariantResult> {
       (SELECT count(*)::int - count(DISTINCT account_key)::int FROM gtm.accounts) AS duplicate_account_keys,
       (SELECT count(*)::int - count(DISTINCT prospect_key)::int FROM gtm.prospects) AS duplicate_prospect_keys,
       (SELECT count(*)::int FROM gtm.account_aliases al JOIN gtm.accounts a ON a.account_key = al.alias_key AND a.id <> al.account_id) AS alias_on_live_key,
-      (SELECT count(*)::int FROM gtm.prospect_aliases al JOIN gtm.prospects p3 ON al.kind = 'email' AND lower(btrim(p3.email)) = al.value AND p3.id <> al.prospect_id) AS prospect_alias_on_live_email`);
+      (SELECT count(*)::int FROM gtm.prospect_aliases al JOIN gtm.prospects p3 ON al.kind = 'email' AND lower(btrim(p3.email)) = al.value AND p3.id <> al.prospect_id) AS prospect_alias_on_live_email,
+      -- Records holding a C0 control character an .xlsx cannot carry (gate G5 C7; stripped on input).
+      (SELECT count(*)::int FROM gtm.accounts x WHERE x::text ~ ${C0_CONTROL_SQL}) +
+      (SELECT count(*)::int FROM gtm.prospects x WHERE x::text ~ ${C0_CONTROL_SQL}) +
+      (SELECT count(*)::int FROM gtm.deals x WHERE x::text ~ ${C0_CONTROL_SQL}) +
+      (SELECT count(*)::int FROM gtm.timeline_events x WHERE x.payload::text ~ ${C0_CONTROL_JSON}) AS control_characters`);
   const failures = { ...rows[0]! };
   const engine = checkInvariants(await loadSnapshot(db));
   failures.engine_alias_on_live_value = engine.counts.prospectAliasOnLiveValue ?? 0;

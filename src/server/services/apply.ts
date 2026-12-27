@@ -327,8 +327,17 @@ function eventRow(e: ChangeSetEvent, ctx: EventContext, accountId: (r: string) =
 }
 
 /** Inserts timeline rows in order; returns their ids in the same order. */
+/**
+ * Inserts timeline events in order. field_conflict events of one call share their
+ * time, and the History column (M6 export) lists them by time: each one is put
+ * k microseconds after the call's time (k = its position among them), so a
+ * record's History lines keep the order they were written in (gate G5 C3).
+ * A microsecond is below what a JS Date shows; at most a few hundred are used.
+ */
 export async function insertEvents(tx: Tx, rows: readonly TimelineEventInput[]): Promise<string[]> {
   const ids: string[] = [];
+  let k = 0;
+  const ordered = (e: TimelineEventInput) => (e.type === "field_conflict" ? { createdAt: sql`coalesce(${e.createdAt ?? null}::timestamptz, now()) + make_interval(secs => ${k++}::float8 / 1000000)` } : {});
   for (const part of chunked(rows, 500)) {
     const out = await tx.insert(schema.timelineEvents).values(
       part.map((e) => ({
@@ -341,6 +350,7 @@ export async function insertEvents(tx: Tx, rows: readonly TimelineEventInput[]):
         actor: e.actor,
         contentHash: e.contentHash ?? null,
         ...(e.createdAt ? { createdAt: e.createdAt } : {}),
+        ...ordered(e),
       })),
     ).returning({ id: schema.timelineEvents.id });
     ids.push(...out.map((r) => r.id));

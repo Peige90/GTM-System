@@ -14,6 +14,7 @@
 //   setOutcome, setNextAction (text + due, both locked), unlockField.
 // Every write holds the business write lock and raises data_version.
 import { sql } from "drizzle-orm";
+import { stripControl } from "../../domain/text";
 import { z } from "zod";
 import { ACCOUNT_LOCKABLE, PROSPECT_LOCKABLE } from "../../domain/fields";
 import { editFields, type KeyCollision } from "../../domain/engine/index";
@@ -34,7 +35,7 @@ const EDITABLE = { account: ACCOUNT_LOCKABLE.filter((f) => !OWN_COMMAND.has(f)),
 const DATE_FIELDS = new Set([...ACCOUNT_COLUMNS, ...PROSPECT_COLUMNS].filter((f) => f.kind === "date").map((f) => f.id));
 
 const Id = z.uuid();
-const Value = z.string().max(TEXT_MAX).nullable();
+const Value = z.string().max(TEXT_MAX).transform(stripControl).nullable();
 
 export function parsePatch(entity: Entity, patch: unknown): Record<string, string | null> {
   const allowed = new Set<string>(EDITABLE[entity]);

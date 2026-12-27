@@ -10,5 +10,16 @@ export const IMPORT_ENGINE_BUDGET_MS = (IMPORT_MAX_DURATION_S * 1000) / 2;
 /** PLAN M3b / §8: upload limits. */
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 export const MAX_IMPORT_ROWS = 5_000;
+/**
+ * Re-import of a file the app exported (D9), decided by the user 27/12 (gate G5, PLAN §8 changed): only the
+ * Accounts and Prospects rows count (D9 skips Deals), with a cap of 20,000 — a full export of the real database
+ * (≈ 4,750 such rows) fits several times over. Perf: tests/integration/perf-app-export.test.ts.
+ */
+export const MAX_APP_EXPORT_ROWS = 20_000;
 /** Staged (not yet committed) imports one admin may hold at a time (G3 security review). */
 export const MAX_STAGED_PER_ADMIN = 5;
+
+/** Export route (G5, PLAN M6): same Vercel Hobby maximum; the real-size export must stay well under it (perf test). */
+export const EXPORT_MAX_DURATION_S = 300;
+/** Request body of POST /api/export: a selection of ≤ 5,000 ids is ≈ 200 KB of JSON. */
+export const MAX_EXPORT_BODY_BYTES = 256 * 1024;
