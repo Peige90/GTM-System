@@ -6,10 +6,10 @@ import { blobPresignGet, blobStore } from "@/server/backup/store";
 
 // Database side of POST /api/backup/access (src/server/backup/access.ts), as gtm_app:
 // - the per-IP limit and the used signatures live in gtm.auth_rate_limit, next to Better Auth's own
-//   counters (keys `backup-access:ip:<keyed hash>` / `backup-access:sig:<signature>`, never a raw IP);
+//   counters (keys `backup-access:ip:<keyed hash>` / `backup-access:sig:<sha256 of the MAC>`, never a raw IP);
 //   the daily cron deletes rows older than an hour, which outlasts both windows (10 min, ±120 s);
-// - each successful call writes a user_audit row (actor `script`): the operation and the pathname or
-//   the count, nothing secret.
+// - each successful call writes a user_audit row (actor `script`): the operation, the pathname or
+//   the count, and the keyed IP hash; nothing secret.
 
 type Store = Pick<BackupAccessDeps, "limit" | "firstUse" | "audit">;
 
@@ -26,9 +26,9 @@ export function backupAccessStore(db: () => Db): Store {
         RETURNING count`);
       return rows[0]!.count <= rate.max;
     },
-    async firstUse(signature: string, nowMs: number) {
+    async firstUse(replayId: string, nowMs: number) {
       const { rows } = await db().execute(sql`
-        INSERT INTO gtm.auth_rate_limit (key, count, last_request) VALUES (${`backup-access:sig:${signature}`}, 1, ${nowMs})
+        INSERT INTO gtm.auth_rate_limit (key, count, last_request) VALUES (${`backup-access:sig:${replayId}`}, 1, ${nowMs})
         ON CONFLICT (key) DO NOTHING
         RETURNING 1 AS inserted`);
       return rows.length === 1;

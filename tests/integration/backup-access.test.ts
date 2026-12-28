@@ -63,14 +63,14 @@ describe("POST /api/backup/access", () => {
     expect(((await got.json()) as { url: string }).url).toContain(name("01-03"));
     expect(presigned).toEqual([name("01-03")]);
     const rows = await auditRows(name("01-03"));
-    expect(rows).toEqual([{ actor_kind: "script", actor_user_id: null, action: "backup_access_get", target_label: name("01-03"), detail: { op: "get", pathname: name("01-03") } }]);
+    expect(rows).toEqual([{ actor_kind: "script", actor_user_id: null, action: "backup_access_get", target_label: name("01-03"), detail: { op: "get", pathname: name("01-03"), ipBucket: expect.stringMatching(/^[0-9a-f]{16}$/) } }]);
     expect(JSON.stringify(rows)).not.toContain(d.key);
 
     // Not in the store: 404 and no audit row.
     expect((await call(d, { op: "get", pathname: name("01-09") }, ip)).status).toBe(404);
     expect(await auditRows(name("01-09"))).toEqual([]);
     const listAudit = await h.ownerPool.query("SELECT detail FROM gtm.user_audit WHERE action = 'backup_access_list' AND detail->>'count' = '2' ORDER BY created_at DESC LIMIT 1");
-    expect(listAudit.rows[0]?.detail).toEqual({ op: "list", count: 2 });
+    expect(listAudit.rows[0]?.detail).toMatchObject({ op: "list", count: 2 });
   });
 
   it("a replayed request is refused (the used signature is stored); a wrong key writes nothing", async () => {
@@ -92,7 +92,17 @@ describe("POST /api/backup/access", () => {
     expect(await auditRows(name("02-01"))).toHaveLength(1);
   });
 
-  it("rate limit per IP in gtm.auth_rate_limit: the request over the limit is 429, another IP is not, the window resets; no raw IP stored", async () => {
+  it("concurrent identical requests: exactly one 200, the others are replays", async () => {
+    const { d, store } = deps();
+    await store.put(name("03-01"), new Uint8Array(1));
+    const raw = JSON.stringify({ op: "get", pathname: name("03-01") });
+    const headers = { "content-type": "application/json", "x-forwarded-for": freshIp(), ...signBackupRequest(d.key, raw) };
+    const statuses = await Promise.all(Array.from({ length: 6 }, () => handleBackupAccess(new Request(`http://localhost:3000${BACKUP_ACCESS_PATH}`, { method: "POST", headers, body: raw }), d).then((r) => r.status)));
+    expect(statuses.sort()).toEqual([200, 401, 401, 401, 401, 401]);
+    expect(await auditRows(name("03-01"))).toHaveLength(1);
+  });
+
+  it("rate limit per IP in gtm.auth_rate_limit (signed requests only): the request over the limit is 429, another IP is not, the window resets; no raw IP stored", async () => {
     let now = Date.now();
     const { d } = deps(() => now);
     const limited = { ...d, rate: { windowMs: 60_000, max: 3 } };
@@ -102,8 +112,13 @@ describe("POST /api/backup/access", () => {
     expect(over.status).toBe(429);
     expect(await over.json()).toEqual({ code: "RATE_LIMITED" });
     expect((await call(limited, { op: "list" }, freshIp(), now - 6000)).status).toBe(200);
-    // Even a garbage request counts (limit before signature work).
-    expect((await handleBackupAccess(new Request(`http://localhost:3000${BACKUP_ACCESS_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: "{}" }), limited)).status).toBe(429);
+    // An unsigned request is refused before any database work: it writes no row.
+    const count = async () => (await h.ownerPool.query<{ n: number }>("SELECT count(*)::int AS n FROM gtm.auth_rate_limit WHERE key LIKE 'backup-access:%'")).rows[0]!.n;
+    const rowsBefore = await count();
+    for (const ipx of [ip, freshIp()]) {
+      expect((await handleBackupAccess(new Request(`http://localhost:3000${BACKUP_ACCESS_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ipx }, body: "{}" }), limited)).status).toBe(401);
+    }
+    expect(await count()).toBe(rowsBefore);
     now += 61_000;
     expect((await call(limited, { op: "list" }, ip, now)).status).toBe(200);
     const keys = (await h.ownerPool.query<{ key: string }>("SELECT key FROM gtm.auth_rate_limit WHERE key LIKE 'backup-access:%'")).rows.map((r) => r.key);

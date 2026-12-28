@@ -123,7 +123,7 @@ describe("backup:status through the app", () => {
     await store.put(nameOf(now), backupFile(now));
     const s = await storeStatus(remote(), new Date(now), signers);
     expect(s).toMatchObject({ ok: true, count: 2, newest: dateOf(now), ageDays: 0, signer: "cron", newestSignedAt: new Date(now).toISOString() });
-    expect(audits).toEqual([{ op: "list", count: 2 }, { op: "get", pathname: nameOf(now) }]);
+    expect(audits).toEqual([{ op: "list", count: 2, ipBucket: expect.any(String) }, { op: "get", pathname: nameOf(now), ipBucket: expect.any(String) }]);
   });
 
   it("FAIL: an old genuine file re-uploaded under today's name (rollback), or one signed by an unpinned key", async () => {
