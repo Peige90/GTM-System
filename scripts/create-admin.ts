@@ -8,7 +8,7 @@
 // (user request 28/12): an admin with no password at all, who signs in with
 // Google once Google sign-in is configured (SETUP.md phase 9).
 import { createAdmin, createGoogleOnlyAdmin, parseCreateAdminArgs, validateGoogleOnlyAdmin, validateNewAdmin } from "./lib/create-admin-core";
-import { ask, askHidden, confirmDatabase } from "./lib/prompt";
+import { ask, askHidden, confirmAdminEmail, confirmDatabase } from "./lib/prompt";
 import { openTarget, readHashKey } from "./lib/target-db";
 
 async function main() {
@@ -16,20 +16,21 @@ async function main() {
   if (args.googleOnly) {
     const problem = validateGoogleOnlyAdmin(args);
     if (problem) throw new Error(problem);
-  } else if (!process.stdin.isTTY) {
-    throw new Error("Run this in an interactive terminal (the password prompt must be hidden).");
   }
+  if (!process.stdin.isTTY) throw new Error("Run this in an interactive terminal (the email is retyped and the password prompt must be hidden).");
   const target = openTarget();
   try {
     if (target.kind === "production") await confirmDatabase(target.database);
     const hashKey = readHashKey(target.kind);
     const signIn = target.kind === "production" ? "GTM_PROD_URL/login" : "/login";
     if (args.googleOnly) {
+      await confirmAdminEmail(args.email);
       await createGoogleOnlyAdmin(target.pool, { email: args.email, name: args.name }, hashKey);
       console.log(`Google-only admin created (no password). Sign in with Google at ${signIn} once Google sign-in is configured (SETUP.md phase 9).`);
       return;
     }
     const email = await ask("Admin email: ");
+    await confirmAdminEmail(email);
     const name = (await ask("Display name: ")) || "Admin";
     const password = await askHidden("Password (12-128 characters, hidden): ");
     const confirm = await askHidden("Repeat password: ");

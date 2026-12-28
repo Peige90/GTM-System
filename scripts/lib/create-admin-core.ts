@@ -1,6 +1,6 @@
 // Core of scripts/create-admin.ts, separate from prompting so it is tested.
 import { hashPassword } from "better-auth/crypto";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Pool } from "pg";
 import { createDb } from "../../src/server/db/safe-db";
 import { auth_account, auth_user, userAudit } from "../../src/server/db/schema";
@@ -93,12 +93,21 @@ export async function createAdmin(pool: Pool, input: NewAdmin, hashKey: string):
     const now = new Date();
     if (existing.length > 0) {
       // After post-rebuild (G6 security S1): the kept admin has no sign-in method left and gets a fresh password here.
+      // The same holds for a --google-only admin before its first Google sign-in: a fallback password.
       const u = existing[0]!;
       const methods = await tx.select({ id: auth_account.id }).from(auth_account).where(eq(auth_account.userId, u.id));
       if (u.role !== "admin" || u.status !== "approved" || u.banned || methods.length > 0) throw new Error("A user with this email already exists.");
+      // Which of the two, by the latest of its create_admin / post_rebuild audit rows (security review 28/12).
+      const [last] = await tx
+        .select({ action: userAudit.action, detail: userAudit.detail })
+        .from(userAudit)
+        .where(and(eq(userAudit.targetUserId, u.id), eq(userAudit.actorKind, "script"), inArray(userAudit.action, ["create_admin", "post_rebuild"])))
+        .orderBy(desc(userAudit.createdAt))
+        .limit(1);
+      const after = last?.action === "create_admin" && last.detail?.google_only === true ? "google_only_fallback" : "post-rebuild";
       await tx.insert(auth_account).values({ accountId: u.id, providerId: "credential", userId: u.id, password: passwordHash, createdAt: now, updatedAt: now });
       await tx.update(auth_user).set({ emailVerified: true, mustChangePassword: false, updatedAt: now }).where(eq(auth_user.id, u.id));
-      await tx.insert(userAudit).values({ actorKind: "script", actorUserId: null, action: "create_admin_password", targetUserId: u.id, targetLabel: email, detail: { script: "create-admin", after: "post-rebuild" } });
+      await tx.insert(userAudit).values({ actorKind: "script", actorUserId: null, action: "create_admin_password", targetUserId: u.id, targetLabel: email, detail: { script: "create-admin", after } });
       await clearFailures(tx, email, hashKey);
       return { userId: u.id };
     }

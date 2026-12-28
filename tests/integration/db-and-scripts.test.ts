@@ -169,6 +169,21 @@ describe("create-admin", () => {
     expect((await signIn(h, email, strongPassword())).status).toBe(401);
   });
 
+  it("a --google-only admin that never signed in can get a fallback password, audited as google_only_fallback (not post-rebuild)", async () => {
+    const email = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
+    const { userId } = await createGoogleOnlyAdmin(h.ownerPool, { email, name: "Owner" }, h.secret);
+    const password = strongPassword();
+    expect((await createAdmin(h.ownerPool, { email, name: "Owner", password }, h.secret)).userId).toBe(userId);
+    expect((await h.ownerPool.query("SELECT provider_id FROM gtm.auth_account WHERE user_id = $1", [userId])).rows).toEqual([{ provider_id: "credential" }]);
+    const audit = await h.ownerPool.query("SELECT action, detail FROM gtm.user_audit WHERE target_user_id = $1 ORDER BY created_at", [userId]);
+    expect(audit.rows).toEqual([
+      { action: "create_admin", detail: { script: "create-admin", google_only: true } },
+      { action: "create_admin_password", detail: { script: "create-admin", after: "google_only_fallback" } },
+    ]);
+    expect(JSON.stringify(audit.rows)).not.toContain(password);
+    expect((await signIn(h, email, password)).status).toBe(200);
+  });
+
   it("--google-only refuses a non-@gmail.com address, an existing email (any user) and a short key, writing nothing", async () => {
     const workspace = uniqueEmail("g-only-workspace");
     await expect(createGoogleOnlyAdmin(h.ownerPool, { email: workspace, name: "W" }, h.secret)).rejects.toThrow(/needs an @gmail\.com address/);

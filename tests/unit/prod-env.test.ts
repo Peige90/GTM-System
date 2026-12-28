@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { childEnvFor, loadProdEnv, parseProdEnv } from "../../scripts/lib/prod-env";
 import { openTarget, productionPoolConfig, readHashKey } from "../../scripts/lib/target-db";
-import { confirmDatabase } from "../../scripts/lib/prompt";
+import { confirmAdminEmail, confirmDatabase } from "../../scripts/lib/prompt";
 
 const dir = mkdtempSync(path.join(tmpdir(), "gtm-prodenv-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -183,5 +183,19 @@ describe("confirmDatabase", () => {
     await expect(confirmDatabase("neondb", async () => "neondb")).resolves.toBeUndefined();
     await expect(confirmDatabase("neondb", async () => "neondb2")).rejects.toThrow(/does not match/);
     await expect(confirmDatabase("neondb", async () => "")).rejects.toThrow(/does not match/);
+  });
+});
+
+describe("confirmAdminEmail", () => {
+  it("prints the address and passes only when it is retyped (trimmed, any case)", async () => {
+    const lines: string[] = [];
+    await expect(confirmAdminEmail(" Owner.Synthetic@Gmail.com", async () => "owner.synthetic@GMAIL.com ", (l) => lines.push(l))).resolves.toBeUndefined();
+    expect(lines.join("\n")).toContain("owner.synthetic@gmail.com");
+  });
+
+  it("refuses a mismatch, such as a typo in the first entry", async () => {
+    const quiet = () => {};
+    await expect(confirmAdminEmail("owner.synthetlc@gmail.com", async () => "owner.synthetic@gmail.com", quiet)).rejects.toThrow(/do not match. Nothing was changed/);
+    await expect(confirmAdminEmail("owner.synthetic@gmail.com", async () => "", quiet)).rejects.toThrow(/do not match/);
   });
 });

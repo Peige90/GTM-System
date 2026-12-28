@@ -6,7 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
-import { createAdmin } from "../../scripts/lib/create-admin-core";
+import { createAdmin, createGoogleOnlyAdmin } from "../../scripts/lib/create-admin-core";
 import { runMigrations } from "../../scripts/lib/migrate";
 import { POST_REBUILD_BAN_REASON, postRebuild } from "../../scripts/lib/post-rebuild-core";
 import { hashEmail } from "@/server/auth/policy";
@@ -127,7 +127,7 @@ describe("post-rebuild", () => {
     await expect(createAdmin(pool, { email: (await pool.query("SELECT email FROM gtm.auth_user WHERE id = $1", [ids.viewer])).rows[0].email, name: "V", password: strongPassword() }, key)).rejects.toThrow(/already exists/);
   });
 
-  it("a --google-only admin made by the command is kept (nothing to remove) and can then get a fallback password; other refusals stay", async () => {
+  it("a --google-only admin is kept by post-rebuild (nothing to remove) and can then get a fallback password; the command checks before writing", async () => {
     const repo = path.resolve(import.meta.dirname, "../..");
     const createAdminCli = (args: string[]) =>
       promisify(execFile)(process.execPath, ["--import", "tsx", "scripts/create-admin.ts", ...args], {
@@ -135,14 +135,13 @@ describe("post-rebuild", () => {
         env: { NODE_ENV: "test", PATH: process.env.PATH, HOME: process.env.HOME, GTM_LOCAL_DATABASE_URL: dbUrl, BETTER_AUTH_SECRET: key },
       });
     const email = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
-    // Refused before the database is opened: not @gmail.com, or a password-mode flag.
+    // Refused before the database is opened: not @gmail.com, a password-mode flag, or no terminal to retype the email in.
     await expect(createAdminCli(["--google-only", "--email", uniqueEmail("g-only"), "--name", "W"])).rejects.toMatchObject({ stderr: expect.stringMatching(/needs an @gmail\.com address/) });
     await expect(createAdminCli(["--email", email])).rejects.toMatchObject({ stderr: expect.stringMatching(/go with --google-only/) });
-    // No terminal: the password mode refuses; --google-only asks nothing.
     await expect(createAdminCli([])).rejects.toMatchObject({ stderr: expect.stringMatching(/interactive terminal/) });
-    const { stdout } = await createAdminCli(["--google-only", "--email", email, "--name", "Owner Synthetic"]);
-    expect(stdout).toMatch(/Google-only admin created \(no password\).*SETUP\.md phase 9/);
-    await expect(createAdminCli(["--google-only", "--email", email])).rejects.toMatchObject({ stderr: expect.stringMatching(/already exists/) });
+    await expect(createAdminCli(["--google-only", "--email", email, "--name", "Owner Synthetic"])).rejects.toMatchObject({ stderr: expect.stringMatching(/interactive terminal \(the email is retyped/) });
+    expect((await pool.query("SELECT 1 FROM gtm.auth_user WHERE email = $1", [email])).rowCount).toBe(0);
+    await createGoogleOnlyAdmin(pool, { email, name: "Owner Synthetic" }, key);
     const id = (await pool.query("SELECT id FROM gtm.auth_user WHERE email = $1 AND role = 'admin' AND status = 'approved' AND NOT banned AND email_verified", [email])).rows[0].id as string;
     expect((await pool.query("SELECT count(*)::int AS n FROM gtm.auth_account WHERE user_id = $1", [id])).rows[0].n).toBe(0);
 

@@ -55,6 +55,18 @@ export async function confirmDatabase(expected: string, prompt: Ask = askOnTty):
   if (typed !== expected) throw new Error("The database name does not match. Nothing was changed.");
 }
 
+/**
+ * create-admin (security review 28/12): the admin email is printed and must be
+ * retyped (trimmed, case-insensitive) before anything is written. A mistyped
+ * Gmail would otherwise make whoever owns it an admin at its first Google sign-in.
+ */
+export async function confirmAdminEmail(email: string, prompt: Ask = askOnTty, print: (line: string) => void = console.log): Promise<void> {
+  const expected = email.trim().toLowerCase();
+  print(`Admin email: ${expected}. Whoever owns this address gets admin rights (with --google-only, at its first Google sign-in).`);
+  const typed = await prompt("Retype the admin email to continue: ");
+  if (typed.trim().toLowerCase() !== expected) throw new Error("The emails do not match. Nothing was changed.");
+}
+
 const askOnTty: Ask = async (question) => {
   requireTty();
   return ask(question);
