@@ -100,8 +100,8 @@ export function parseVercelEnvList(json: string): VercelEnvEntry[] {
 }
 
 const DB_VAR = /^(DATABASE_URL.*|POSTGRES_.*|PG.*|NEON_.*)$/;
-/** Variables the Blob store connection adds (BLOB_STORE_ID, BLOB_WEBHOOK_PUBLIC_KEY, …): checked by checkBlobStoreVar. */
-const BLOB_VAR = /^BLOB_/;
+/** The two variables the Blob store connection adds: checked by checkBlobStoreVar, not by the app-variables row. */
+const BLOB_CONNECTION_VARS: ReadonlySet<string> = new Set(["BLOB_STORE_ID", "BLOB_WEBHOOK_PUBLIC_KEY"]);
 
 const fmt = (e: VercelEnvEntry) => `${e.key} (${e.targets.join(",") || "?"})`;
 
@@ -140,7 +140,7 @@ export function checkVercelEnv(entries: VercelEnvEntry[], expected: readonly str
       "Vercel > Storage > database > Projects > the GTM project: environments Production only."));
   }
 
-  const outside = entries.filter((e) => !DB_VAR.test(e.key) && !BLOB_VAR.test(e.key) && e.targets.some((t) => t !== "production")).map(fmt);
+  const outside = entries.filter((e) => !DB_VAR.test(e.key) && !BLOB_CONNECTION_VARS.has(e.key) && e.targets.some((t) => t !== "production")).map(fmt);
   rows.push(
     outside.length
       ? row("Vercel: app variables only in Production", "FAIL", outside.join(", "), "Delete these from Preview/Development in the Vercel dashboard.")
@@ -292,7 +292,7 @@ export function checkLocalBackupCopy(ageDays: number | null, maxAgeDays: number)
 
 /**
  * The private backup store is connected to the project (28/12: Blob by OIDC, so the connection adds BLOB_STORE_ID and
- * no token; names only). Connected to other environments too: their deployments could reach the store by OIDC (WARN).
+ * no token; names only). Connected to other environments too: their deployments could delete or plant backups by OIDC (FAIL).
  * A BLOB_READ_WRITE_TOKEN left from the old design is a static key to the store: FAIL until deleted.
  */
 export function checkBlobStoreVar(entries: VercelEnvEntry[]): Row {
@@ -301,8 +301,8 @@ export function checkBlobStoreVar(entries: VercelEnvEntry[]): Row {
   if (token) return row(name, "FAIL", `BLOB_READ_WRITE_TOKEN is set (${token.targets.join(",") || "?"}): a static key to the store`, "Delete BLOB_READ_WRITE_TOKEN in Vercel > project > Settings > Environment Variables; the app uses OIDC");
   const e = entries.find((x) => x.key === "BLOB_STORE_ID");
   if (!e || !e.targets.includes("production")) return row(name, "TODO", "BLOB_STORE_ID not in Production", "SETUP.md phase 5b: connect the private Blob store to the project");
-  const others = e.targets.filter((t) => t !== "production");
+  const others = [...new Set(entries.filter((x) => BLOB_CONNECTION_VARS.has(x.key)).flatMap((x) => x.targets.filter((t) => t !== "production")))];
   return others.length
-    ? row(name, "WARN", `also connected to ${others.join(", ")}: deployments there can reach the backups by OIDC`, "Vercel > Storage > the backup store > Projects > this project: environments Production only")
+    ? row(name, "FAIL", `also connected to ${others.join(", ")}: deployments there can delete or plant backups by OIDC`, "Vercel > Storage > backup store > Projects: Production only")
     : row(name, "PASS");
 }

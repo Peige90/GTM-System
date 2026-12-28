@@ -8,10 +8,10 @@
 // in src/server/backup/trust.ts, or nothing is written (G6 security S1, S3).
 import { Pool } from "pg";
 import { buildPoolConfig } from "../db/pool-config";
-import { encryptBackup, keyIdOfPublicKey } from "./envelope";
+import { type TrustedSigner, encryptBackup, keyIdOfPublicKey, readEnvelopeHeader, verifyEnvelope } from "./envelope";
 import { backupDatabase, serializeBackup } from "./logical";
-import { BACKUP_PREFIX, type BackupStore, backupPathname, retentionPlan } from "./store";
-import { BACKUP_ENCRYPTION_KEY_ID } from "./trust";
+import { BACKUP_NAME_RE, BACKUP_PREFIX, type BackupStore, backupPathname, retentionPlan } from "./store";
+import { BACKUP_ENCRYPTION_KEY_ID, BACKUP_SIGNERS } from "./trust";
 
 export type DailyBackupResult =
   | { status: "written"; pathname: string; bytes: number; tables: number; rows: number; deleted: number }
@@ -26,12 +26,36 @@ export type DailyBackupDeps = {
   signingKey: string | undefined;
   /** Pinned key id (default src/server/backup/trust.ts); tests inject their own. */
   pinnedKeyId?: string | null;
+  /** Pinned signers (default src/server/backup/trust.ts); tests inject their own. */
+  pinnedSigners?: readonly TrustedSigner[];
   store: BackupStore;
   vercelEnv: string | undefined;
   now?: Date;
 };
 
 export const BACKUP_ROLE = "gtm_backup";
+
+/**
+ * Today's file was already in the store (an earlier run, or someone with access to the store planted it): it must be a
+ * genuine backup for that day before the cron calls it done — a pinned signature, encrypted to the pinned key, signed on
+ * the day its name says (the same checks restore and backup:status make). Otherwise the run fails loudly, and nothing
+ * is deleted.
+ */
+async function assertGenuine(store: BackupStore, pathname: string, signers: readonly TrustedSigner[], keyId: string): Promise<void> {
+  const bytes = await store.get(pathname);
+  const refuse = (why: string) => new Error(`Today's backup ${pathname} is in the store but ${why}: not trusting it. Inspect the store (docs/operations.md §1.5).`);
+  if (!bytes) throw refuse("could not be read");
+  let header: ReturnType<typeof readEnvelopeHeader>;
+  try {
+    verifyEnvelope(bytes, signers);
+    header = readEnvelopeHeader(bytes);
+  } catch (err) {
+    throw refuse(`does not verify (${err instanceof Error ? err.message : "unknown"})`);
+  }
+  if (header.keyId !== keyId) throw refuse("is encrypted to another key than the pinned one");
+  const signedDay = new Date(header.createdAt).toISOString().slice(0, 10);
+  if (signedDay !== BACKUP_NAME_RE.exec(pathname)?.[1]) throw refuse(`was signed on ${signedDay} (rollback)`);
+}
 
 export async function runDailyBackup(deps: DailyBackupDeps): Promise<DailyBackupResult> {
   if (!deps.connectionString || !deps.publicKey || !deps.signingKey) {
@@ -60,7 +84,10 @@ export async function runDailyBackup(deps: DailyBackupDeps): Promise<DailyBackup
         await deps.store.del(plan.delete);
         return plan.delete.length;
       };
-      if (existing.some((b) => b.pathname === pathname)) return { status: "exists", pathname, deleted: await retention(existing.map((b) => b.pathname)) };
+      if (existing.some((b) => b.pathname === pathname)) {
+        await assertGenuine(deps.store, pathname, deps.pinnedSigners ?? BACKUP_SIGNERS, pinned);
+        return { status: "exists", pathname, deleted: await retention(existing.map((b) => b.pathname)) };
+      }
       const backup = await backupDatabase(client, { now, host: new URL(deps.connectionString).hostname });
       if (!backup) return { status: "no_schema" };
       const bytes = encryptBackup(serializeBackup(backup), { publicKey: deps.publicKey, signingKey: deps.signingKey }, now);

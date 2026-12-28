@@ -57,7 +57,7 @@ const keys = generateBackupKeyPair();
 const cronSigner = generateSigningKeyPair();
 const pinnedSigners = [{ name: "cron", publicKey: cronSigner.verifyKey }];
 /** What the cron gets in production: the public key with the pinned id, and its signing key. */
-const signed = { signingKey: cronSigner.signingKey, pinnedKeyId: keys.keyId };
+const signed = { signingKey: cronSigner.signingKey, pinnedKeyId: keys.keyId, pinnedSigners };
 const authSecret = randomBytes(32).toString("hex");
 const adminEmail = `drill-admin-${suffix}@example.test`;
 let src: Pool;
@@ -381,5 +381,29 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
     expect(left).toContain(`${BACKUP_PREFIX}gtm-2027-02-01.gtmbak`);
     expect(await runDailyBackup({ connectionString: undefined, publicKey: undefined, signingKey: undefined, store, vercelEnv: undefined })).toEqual({ status: "not_configured" });
     await expect(runDailyBackup({ connectionString: undefined, publicKey: keys.publicKey, ...signed, store, vercelEnv: "production" })).rejects.toThrow(/not configured/);
+  }, 120_000);
+
+  it("a file already under today's name must verify (pinned signer, pinned key, signed that day); otherwise the run fails and deletes nothing", async () => {
+    const as = { connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }), publicKey: keys.publicKey, ...signed, vercelEnv: undefined, now: new Date("2027-03-10T19:00:00Z") };
+    const today = `${BACKUP_PREFIX}gtm-2027-03-10.gtmbak`;
+    const old = `${BACKUP_PREFIX}gtm-2026-01-01.gtmbak`;
+    const plain = new TextEncoder().encode("{}");
+    const planted: Array<[string, Uint8Array, RegExp]> = [
+      ["garbage", new Uint8Array([1, 2, 3]), /does not verify/],
+      ["an unpinned signer", encryptBackup(plain, { publicKey: keys.publicKey, signingKey: generateSigningKeyPair().signingKey }, as.now), /does not verify.*unknown signer/],
+      ["an old genuine file renamed", encryptBackup(plain, { publicKey: keys.publicKey, signingKey: cronSigner.signingKey }, new Date("2027-01-02T19:00:00Z")), /signed on 2027-01-02 \(rollback\)/],
+      ["another encryption key", encryptBackup(plain, { publicKey: generateBackupKeyPair().publicKey, signingKey: cronSigner.signingKey }, as.now), /another key/],
+    ];
+    for (const [what, bytes, why] of planted) {
+      const store = memoryStore();
+      await store.put(old, new Uint8Array([9]));
+      await store.put(today, bytes);
+      await expect(runDailyBackup({ ...as, store }), what).rejects.toThrow(why);
+      expect([...store.files.keys()].sort(), what).toEqual([old, today]);
+    }
+    // A genuine file for today: "exists", as before.
+    const store = memoryStore();
+    expect((await runDailyBackup({ ...as, store })).status).toBe("written");
+    expect(await runDailyBackup({ ...as, store, now: new Date("2027-03-10T22:00:00Z") })).toMatchObject({ status: "exists", pathname: today });
   }, 120_000);
 });

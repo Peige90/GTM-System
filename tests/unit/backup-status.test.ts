@@ -41,11 +41,12 @@ describe("doctor rows", () => {
     expect(checkLocalBackupCopy(9.2, 7).status).toBe("WARN");
     expect(checkLocalBackupCopy(1.5, 7).status).toBe("PASS");
   });
-  it("Blob store (OIDC): TODO without BLOB_STORE_ID in Production, WARN when also elsewhere, FAIL while a static token exists", () => {
+  it("Blob store (OIDC): TODO without BLOB_STORE_ID in Production, FAIL when connected elsewhere too, FAIL while a static token exists", () => {
     expect(checkBlobStoreVar([]).status).toBe("TODO");
     expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["preview"] }]).status).toBe("TODO");
     expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production"] }]).status).toBe("PASS");
-    expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production", "preview", "development"] }])).toMatchObject({ status: "WARN", detail: expect.stringMatching(/preview, development.*OIDC/) });
+    expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production", "preview", "development"] }])).toMatchObject({ status: "FAIL", detail: expect.stringMatching(/preview, development.*delete or plant backups by OIDC/), fix: "Vercel > Storage > backup store > Projects: Production only" });
+    expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production"] }, { key: "BLOB_WEBHOOK_PUBLIC_KEY", targets: ["production", "preview"] }]).status).toBe("FAIL");
     expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production"] }, { key: "BLOB_READ_WRITE_TOKEN", targets: ["production"] }]).status).toBe("FAIL");
   });
   it("backup keys vs trust.ts: TODO when nothing pinned, FAIL on any difference, PASS when all match", () => {
