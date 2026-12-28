@@ -78,10 +78,20 @@ describe("backup envelope", () => {
     expect(() => decryptBackup(Buffer.from("hello world, not a backup at all, really not"), keys.privateKey, pinned)).toThrow(/Not a signed GTM backup/);
   });
 
-  it("the repo's trust file pins nothing until setup:keychain --backup-key fills it (then every restore refuses)", () => {
-    expect(BACKUP_ENCRYPTION_KEY_ID).toBeNull();
-    expect(BACKUP_SIGNERS).toEqual([]);
-    expect(() => verifyEnvelope(file, BACKUP_SIGNERS)).toThrow(/No backup signer is pinned/);
+  it("the repo's trust file is either empty (every restore refuses) or pins exactly a cron and a mac signer and one key id", () => {
+    if (BACKUP_ENCRYPTION_KEY_ID === null) {
+      // Before setup:keychain --backup-key fills it.
+      expect(BACKUP_SIGNERS).toEqual([]);
+      expect(() => verifyEnvelope(file, BACKUP_SIGNERS)).toThrow(/No backup signer is pinned/);
+      return;
+    }
+    // Pinned (production, 28/12): public values only, in the shape setup:keychain writes.
+    expect(BACKUP_ENCRYPTION_KEY_ID).toMatch(/^[0-9a-f]{16}$/);
+    expect(BACKUP_SIGNERS.map((s) => s.name).sort()).toEqual(["cron", "mac"]);
+    for (const s of BACKUP_SIGNERS) expect(s.publicKey).toMatch(/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/); // Ed25519 SPKI, base64
+    expect(new Set(BACKUP_SIGNERS.map((s) => s.publicKey)).size).toBe(2);
+    // A file from any other signer is still refused against the pinned list.
+    expect(() => verifyEnvelope(file, BACKUP_SIGNERS)).toThrow(/unknown signer/);
   });
 });
 

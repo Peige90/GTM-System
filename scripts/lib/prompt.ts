@@ -22,53 +22,130 @@ export interface HiddenInput {
   value: string;
   /** Terminal control sequences or control characters that were dropped, not typed into the value. */
   ignored: number;
-  /** Bytes of an escape sequence that has started but not ended yet (it can span chunks). */
+  /** Characters removed by Backspace, Option+Backspace or Ctrl-U. Input methods (EVKey, OpenKey, Unikey…) send Backspaces too. */
+  deleted: number;
+  /** An escape sequence that has started but not ended yet (it can span chunks). */
   pending: string;
+  /** Inside a string sequence (OSC/DCS/APC: ESC ] … BEL or ESC \) or past an over-long CSI: skip until it ends. */
+  skip: "" | "string" | "csi";
   state: "reading" | "done" | "cancelled";
 }
 
 export function hiddenInput(): HiddenInput {
-  return { value: "", ignored: 0, pending: "", state: "reading" };
+  return { value: "", ignored: 0, deleted: 0, pending: "", skip: "", state: "reading" };
 }
 
-// An escape sequence is complete once its final byte arrives:
+const ESC = "\u001b";
+// Complete once the final byte arrives:
 //   CSI  ESC [ params intermediates final(@-~)   arrows, focus in/out (ESC[I / ESC[O), bracketed paste ESC[200~ / ESC[201~
 //   SS3  ESC O x                                 arrows/F-keys in application mode
-//   other ESC x (Alt+key)
-const COMPLETE_ESCAPE = /^\u001b(?:\[[0-?]*[ -/]*[@-~]|O.|[^[O])$/;
+//   other ESC x (Alt+key), x not ESC, [, O, ], P, _ (those start longer sequences)
+const COMPLETE_ESCAPE = /^\u001b(?:\[[0-?]*[ -/]*[@-~]|O[^\u001b]|[^\u001b[O\]P_])$/;
+const STRING_START = /^\u001b[\]P_]$/;
 const MAX_ESCAPE = 32;
+const LINE_END = new Set(["\r", "\n", "\u0003"]);
+
+/** Option+Backspace / Ctrl-W: the word before the cursor, as a shell deletes it. */
+function deleteWord(value: string): string {
+  return value.replace(/\S*\s*$/u, "");
+}
 
 /**
  * Feed one chunk of raw keystrokes. Enter ends the line, Ctrl-C cancels,
- * Backspace deletes one character, Ctrl-U clears the line. Escape sequences the
- * terminal sends on its own (focus reports when the pane is clicked, arrows,
- * paste markers) and other control characters are dropped and counted, never
- * typed into the password. The value is NFC-normalized when the line ends, as
- * a browser form submits it.
+ * Backspace deletes one character, Option+Backspace or Ctrl-W one word, Ctrl-U
+ * the line. Escape sequences the terminal sends on its own (focus reports when
+ * the pane is clicked, arrows, paste markers, replies to queries) and other
+ * control characters are dropped and counted, never typed into the password;
+ * Enter and Ctrl-C always work, even right after Esc. Better Auth hashes the
+ * NFKC form (scrypt over password.normalize("NFKC")), so a browser and these
+ * scripts agree whatever the form; NFC here only keeps the length shown and the
+ * 12-character check honest.
  */
 export function feedHidden(input: HiddenInput, chunk: string): HiddenInput {
-  let { value, ignored, pending } = input;
-  for (const ch of chunk) {
+  let { value, ignored, deleted, pending, skip } = input;
+  const remove = (next: string) => {
+    deleted += Array.from(value).length - Array.from(next).length;
+    value = next;
+  };
+  const chars = Array.from(chunk);
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]!;
+    if (skip === "string") {
+      // Ends at BEL or ST (ESC \). Enter / Ctrl-C still end the line.
+      if (ch === "\u0007") skip = "";
+      else if (ch === ESC) pending = ESC;
+      else if (pending === ESC && ch === "\\") {
+        skip = "";
+        pending = "";
+      } else if (LINE_END.has(ch)) {
+        skip = "";
+        pending = "";
+        i--;
+      } else pending = "";
+      continue;
+    }
+    if (skip === "csi") {
+      if (LINE_END.has(ch)) {
+        skip = "";
+        i--;
+      } else if (/[@-~]/.test(ch)) skip = "";
+      continue;
+    }
     if (pending) {
-      pending += ch;
-      if (COMPLETE_ESCAPE.test(pending) || pending.length > MAX_ESCAPE) {
+      if (LINE_END.has(ch)) {
+        // A lone Esc must not swallow Enter or Ctrl-C.
         ignored++;
         pending = "";
+        i--;
+        continue;
+      }
+      if (ch === ESC) {
+        // ESC ESC [A (Alt+arrow): the first ESC alone, the second starts the sequence.
+        ignored++;
+        pending = ESC;
+        continue;
+      }
+      if (pending === ESC && (ch === "\u007f" || ch === "\b")) {
+        // Option+Backspace with "Use Option as Meta": delete a word, as the user meant.
+        pending = "";
+        remove(deleteWord(value));
+        continue;
+      }
+      pending += ch;
+      if (STRING_START.test(pending)) {
+        ignored++;
+        pending = "";
+        skip = "string";
+      } else if (COMPLETE_ESCAPE.test(pending)) {
+        ignored++;
+        pending = "";
+      } else if (pending.length > MAX_ESCAPE) {
+        ignored++;
+        pending = "";
+        skip = "csi";
       }
       continue;
     }
-    if (ch === "\u001b") {
+    if (ch === ESC) {
       pending = ch;
       continue;
     }
-    if (ch === "\r" || ch === "\n") return { value: value.normalize("NFC"), ignored, pending: "", state: "done" };
-    if (ch === "\u0003") return { value: "", ignored, pending: "", state: "cancelled" };
+    if (ch === "\r" || ch === "\n") {
+      // Keys after Enter in the same chunk belong to no line: count them, never keep them.
+      const rest = chars.length - i - 1;
+      return { value: value.normalize("NFC"), ignored: ignored + (rest > 0 ? 1 : 0), deleted, pending: "", skip: "", state: "done" };
+    }
+    if (ch === "\u0003") return { value: "", ignored, deleted, pending: "", skip: "", state: "cancelled" };
     if (ch === "\u007f" || ch === "\b") {
-      value = Array.from(value).slice(0, -1).join("");
+      remove(Array.from(value).slice(0, -1).join(""));
+      continue;
+    }
+    if (ch === "\u0017") {
+      remove(deleteWord(value));
       continue;
     }
     if (ch === "\u0015") {
-      value = "";
+      remove("");
       continue;
     }
     const code = ch.codePointAt(0)!;
@@ -78,19 +155,23 @@ export function feedHidden(input: HiddenInput, chunk: string): HiddenInput {
     }
     value += ch;
   }
-  return { value, ignored, pending, state: "reading" };
+  return { value, ignored, deleted, pending, skip, state: "reading" };
 }
 
 /**
  * A note shown after a hidden entry, never the entry itself. A browser turns
- * input methods off in password fields, a terminal does not: with a Vietnamese
- * input method on (Telex/VNI), keys like "w", "dd" or "s" after a vowel arrive as
- * "ư", "đ", "é", so the same keys give a different password than at /login.
+ * input methods off in password fields, a terminal does not. With a Vietnamese
+ * input method on (Telex/VNI, EVKey, OpenKey, Unikey) the same keys can give
+ * another password than at /login: "dd" → "đ", "s" after a vowel → a tone, and
+ * a doubled tone key cancels itself ("pass" → "pas"), still plain ASCII. The
+ * length and the Backspace count are the clues.
  */
 export function hiddenEntryNote(input: HiddenInput): string {
-  const parts = [`${Array.from(input.value).length} characters`];
+  const parts = [`${Array.from(input.value).length} characters received: check that is the length you typed`];
+  if (input.deleted) parts.push(`${input.deleted} removed by Backspace: if you did not press Backspace, an input method rewrote your keys`);
   if (input.ignored) parts.push(`${input.ignored} terminal control sequence(s) ignored`);
-  if (/[^\x20-\x7e]/.test(input.value)) parts.push("contains non-ASCII letters: if a Vietnamese input method (Telex/VNI) is on, switch to ABC and type it again");
+  if (/[^\x20-\x7e]/.test(input.value)) parts.push("contains non-ASCII letters");
+  if (input.deleted || /[^\x20-\x7e]/.test(input.value)) parts.push("if a Vietnamese input method is on, switch to ABC and type it again");
   return `(${parts.join("; ")})`;
 }
 

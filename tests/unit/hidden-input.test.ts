@@ -37,14 +37,17 @@ describe("feedHidden", () => {
     expect(feed("wrong-start\u0015right-pass-12\r").value).toBe("right-pass-12");
   });
 
-  it("an escape sequence that never ends is dropped once it grows past its limit", () => {
-    const r = feed(`${ESC}[${"1;".repeat(40)}`, "tail-pass-123\r");
-    expect(r.ignored).toBe(1);
-    expect(r.value.endsWith("pass-123")).toBe(true);
-    expect(r.value).not.toContain(ESC);
+  it("an over-long CSI is skipped up to its final byte, nothing of it reaches the value", () => {
+    const r = feed(`${ESC}[${"1;".repeat(40)}`, "1m", "tail-pass-123\r");
+    expect(r).toMatchObject({ value: "tail-pass-123", ignored: 1, state: "done" });
   });
 
-  it("normalizes to NFC, as a browser form submits the same keys", () => {
+  it("string sequences (OSC/DCS replies) are skipped to BEL or ESC \\", () => {
+    expect(feed(`${ESC}]11;rgb:ffff/ffff/ffff\u0007pw-after-osc-1\r`).value).toBe("pw-after-osc-1");
+    expect(feed(`${ESC}P1$r0m${ESC}\\`, "pw-after-dcs-1\r").value).toBe("pw-after-dcs-1");
+  });
+
+  it("normalizes to NFC so the length shown and the 12-character check count letters (the server hashes NFKC either way)", () => {
     const decomposed = "Mat-khau-dep-2027".replace("a", "a\u0302"); // â typed as a + combining circumflex
     expect(feed(`${decomposed}\r`).value).toBe(decomposed.normalize("NFC"));
   });
@@ -53,16 +56,42 @@ describe("feedHidden", () => {
     expect(feed("half\u0003more\r")).toMatchObject({ state: "cancelled", value: "" });
   });
 
-  it("stops at the first Enter: later keys are not read into this line", () => {
-    expect(feed("first-pass-12\rsecond")).toMatchObject({ value: "first-pass-12", state: "done" });
+  it("Esc never swallows Enter or Ctrl-C", () => {
+    expect(feed("abc", ESC, "\r")).toMatchObject({ value: "abc", state: "done", ignored: 1 });
+    expect(feed("abc", ESC, "\u0003")).toMatchObject({ state: "cancelled" });
+    expect(feed(`abc${ESC}]partial`, "\r")).toMatchObject({ value: "abc", state: "done" });
   });
 
-  it("the note after an entry gives its length and warnings, never the value", () => {
-    expect(hiddenEntryNote(feed("canh-tre-xanh-2027\r"))).toBe("(18 characters)");
-    const telex = feed(`${ESC}[Itésst-pa\u01b0\u0111-2027\r`); // what Telex makes of "tessst-paw-dd-2027"-style keys
+  it("ESC ESC [A (Alt+arrow) leaks nothing; SS3 and CSI with an intermediate byte split across chunks", () => {
+    expect(feed(`abc${ESC}${ESC}[A\r`)).toMatchObject({ value: "abc", ignored: 2 });
+    expect(feed("ab", ESC, "O", "B", "cd\r")).toMatchObject({ value: "abcd", ignored: 1 });
+    expect(feed(`ab${ESC}[1;2 q`, "cd\r")).toMatchObject({ value: "abcd", ignored: 1 });
+    const mid = feed("ab", `${ESC}[1`);
+    expect(mid).toMatchObject({ state: "reading", pending: `${ESC}[1` });
+    expect(feedHidden(mid, ";5Hcd\r")).toMatchObject({ value: "abcd", ignored: 1 });
+  });
+
+  it("Option+Backspace (ESC DEL) and Ctrl-W delete a word; deletions are counted", () => {
+    expect(feed("hai tu", ESC, "\u007f", "\r")).toMatchObject({ value: "hai ", deleted: 2 });
+    expect(feed("hai tu\u0017\r")).toMatchObject({ value: "hai ", deleted: 2 });
+    // An input method (EVKey/OpenKey) rewriting "pas" + "s": Backspace, then the accented letter.
+    expect(feed("pa", "s", "\u007f", "\u00e1", "\r")).toMatchObject({ value: "pa\u00e1", deleted: 1 });
+  });
+
+  it("keys after Enter in the same chunk are counted, never kept", () => {
+    expect(feed("first-pass-12\rsecond")).toMatchObject({ value: "first-pass-12", ignored: 1 });
+  });
+
+  it("the note gives the length and the clues, never the value", () => {
+    expect(hiddenEntryNote(feed("canh-tre-xanh-2027\r"))).toBe("(18 characters received: check that is the length you typed)");
+    const telex = feed(`${ESC}[Iteeesst-pa\u01b0\u0111-2027\r`);
     const note = hiddenEntryNote(telex);
     expect(note).toMatch(/1 terminal control sequence\(s\) ignored/);
-    expect(note).toMatch(/non-ASCII letters: .*switch to ABC/);
+    expect(note).toMatch(/contains non-ASCII letters; if a Vietnamese input method is on, switch to ABC/);
     expect(note).not.toContain(telex.value);
+    // Telex cancelling a doubled tone key leaves plain ASCII; an input method's Backspaces still show.
+    const rewritten = hiddenEntryNote(feed("pa", "s", "\u007f", "s", "\r"));
+    expect(rewritten).toMatch(/1 removed by Backspace: if you did not press Backspace, an input method rewrote your keys/);
+    expect(rewritten).toMatch(/switch to ABC/);
   });
 });
