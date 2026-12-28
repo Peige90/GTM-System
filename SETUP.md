@@ -141,8 +141,14 @@ Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings �
 1. `pnpm db:migrate:prod` → gõ lại `neondb`. Script chạy backup trước (lần đầu "bỏ qua" vì chưa có schema), kiểm nhãn `app_meta.environment` **trước** khi áp migration, rồi ghi nhãn `production`.
 2. `pnpm check:db --target production` → P-6 đầy đủ PASS.
 3. **Redeploy** production: Vercel → Deployments → bản mới nhất → Redeploy (hoặc `pnpm vercel deploy --prod`), **sau** lần đổi biến cuối cùng.
-4. `pnpm create-admin --target production` (U9) → gõ lại `neondb`, nhập email, tên, mật khẩu (ẩn, 12–128 ký tự).
-5. Đăng nhập trên `GTM_PROD_URL`.
+4. **Tạo admin (U9).** Cách khuyên dùng cho bạn — **admin chỉ đăng nhập bằng Google, không giữ mật khẩu** (yêu cầu 28/12):
+   `pnpm create-admin --google-only --email <gmail-của-bạn>@gmail.com --name "<tên hiển thị>" --target production`
+   → gõ lại `neondb`; macOS hỏi quyền đọc `gtm-auth-secret`: **Allow**. Script không hỏi, không tạo, không lưu mật khẩu nào: chỉ tạo một admin đã duyệt, email coi như đã xác minh, **chưa có cách đăng nhập nào**, kèm dòng `user_audit` `create_admin` (`google_only: true`).
+   - Chỉ nhận email **`@gmail.com`**: Google chỉ tự liên kết vào admin `@gmail.com`; email khác cần `sub` Google nằm trong `GTM_GOOGLE_ADMIN_SUBS` (phase 9 bước 4b), mà `sub` chưa biết trước lần đăng nhập đầu — với email đó dùng cách có mật khẩu bên dưới. Email đã có trong database ⇒ từ chối, không đổi gì.
+   - Admin này **chưa vào được app cho tới khi làm xong phase 9** (đăng nhập Google). Làm phase 9, rồi mới tới bước 5: bấm **Sign in with Google** bằng đúng Gmail đó ⇒ Google được liên kết vào chính admin này (cùng người dùng, quyền admin, không pending, không tạo mật khẩu). Đăng nhập email/mật khẩu với email này luôn bị từ chối.
+   - **Mật khẩu dự phòng (tuỳ chọn):** `pnpm create-admin --target production` (không `--google-only`), nhập **cùng email** và mật khẩu mới. Lệnh chỉ chạy được khi admin chưa có cách đăng nhập nào: **trước lần đăng nhập Google đầu tiên**, hoặc ngay sau `post-rebuild`. Đã liên kết Google rồi thì lệnh báo "already exists". Lưu ý: `smoke:prod --perf --admin <email>` (G7b, M7.5) đăng nhập bằng mật khẩu, nên cần một admin có mật khẩu.
+   - Cách có mật khẩu: `pnpm create-admin --target production` → gõ lại `neondb`, nhập email, tên, mật khẩu (ẩn, 12–128 ký tự).
+5. Đăng nhập trên `GTM_PROD_URL` (admin `--google-only`: sau phase 9, bằng nút Google).
 6. `pnpm check:db --target production --cron` → 401 (không header), 401 (sai secret), 200 (đúng secret).
 7. **Canary HMAC:** trên web, đăng nhập **sai mật khẩu một lần** với một email canary (không cần tồn tại). Rồi
    `pnpm check:db --target production --hmac-canary <email>` (chỉ đọc) phải PASS: có dòng `auth_failures` với hash khớp khoá trong Keychain.
@@ -164,7 +170,8 @@ Quyết định 27/12: giữ email/mật khẩu, thêm nút **"Sign in with Goog
 
 Cách app xử lý:
 - Email Google (đã được Google xác minh) **trùng** tài khoản đã có (kể cả admin tạo bằng `create-admin`) ⇒ Google được **liên kết** vào đúng tài khoản đó: cùng người dùng, giữ vai trò và trạng thái. Không tạo người dùng thứ hai.
-- **Admin:** chỉ liên kết tự động khi email admin là **`@gmail.com`**. Admin dùng email khác (ví dụ email công ty trên Google Workspace) thì Google bị từ chối, trừ khi `sub` (mã tài khoản Google) của bạn nằm trong `GTM_GOOGLE_ADMIN_SUBS` (bước 4b). Luật này kiểm ở **mỗi lần** đăng nhập Google: người đã liên kết Google rồi mới được nâng lên admin, hoặc `sub` bị gỡ khỏi danh sách, sẽ không vào được bằng Google nữa (ghi `google_admin_sign_in_refused`). Admin vẫn đăng nhập bằng mật khẩu như cũ.
+- **Admin:** chỉ liên kết tự động khi email admin là **`@gmail.com`**. Admin dùng email khác (ví dụ email công ty trên Google Workspace) thì Google bị từ chối, trừ khi `sub` (mã tài khoản Google) của bạn nằm trong `GTM_GOOGLE_ADMIN_SUBS` (bước 4b). Luật này kiểm ở **mỗi lần** đăng nhập Google: người đã liên kết Google rồi mới được nâng lên admin, hoặc `sub` bị gỡ khỏi danh sách, sẽ không vào được bằng Google nữa (ghi `google_admin_sign_in_refused`). Admin vẫn đăng nhập bằng mật khẩu như cũ, nếu có.
+- Admin tạo bằng `create-admin --google-only` (phase 7 bước 4) **không có mật khẩu**: lần đăng nhập Google đầu tiên bằng đúng Gmail đó liên kết vào admin đó; trước lần đó không ai đăng nhập được vào tài khoản này.
 - Email chưa có ⇒ tạo tài khoản **pending**, admin duyệt ở trang Users như đăng ký bằng email. Người bị khoá (disabled) hay chưa duyệt không vào được bằng Google.
 - Google chưa xác minh email ⇒ từ chối, không liên kết.
 - Tài khoản đăng ký bằng email/mật khẩu (app không gửi email nên email **chưa được xác minh**) khi được liên kết Google thì **mật khẩu cũ bị xoá và mọi phiên cũ bị đăng xuất**, dù đang pending hay đã duyệt: người đặt mật khẩu chưa chứng minh sở hữu email, Google vừa chứng minh. Từ đó tài khoản đó đăng nhập bằng Google. Admin tạo bằng `create-admin` được coi là đã xác minh (migration `0008_google_sign_in` đánh dấu admin cũ), nên **giữ mật khẩu** khi liên kết.
@@ -192,7 +199,7 @@ Cách app xử lý:
 - **Kiểm:** `pnpm setup:doctor` — "Keychain: Google OAuth client (optional)" và "Vercel: Google sign-in variables (optional)" PASS (thiếu chỉ là WARN). Trang Users → Log có dòng `link google`.
 - **Lỗi `redirect_uri_mismatch`** trên trang Google: redirect URI ở bước 2 không khớp `BETTER_AUTH_URL` — sửa trong Console rồi thử lại (không cần redeploy).
 - **Cấm:** thêm scope ngoài openid/email/profile; đặt biến Google ở Preview/Development; dán Client secret vào chat hay file; dùng chung OAuth client với app khác.
-- **Gỡ Google:** xoá hai biến trên Vercel rồi redeploy ⇒ nút ẩn, endpoint 404; tài khoản đã liên kết vẫn đăng nhập bằng mật khẩu nếu có. Đổi secret: tạo secret mới trong Console, xoá item `gtm-google-client-secret`, chạy lại bước 3–5, rồi tắt secret cũ.
+- **Gỡ Google:** xoá hai biến trên Vercel rồi redeploy ⇒ nút ẩn, endpoint 404; tài khoản đã liên kết vẫn đăng nhập bằng mật khẩu nếu có (admin `--google-only` không có mật khẩu thì không vào được cho tới khi bật lại Google). Đổi secret: tạo secret mới trong Console, xoá item `gtm-google-client-secret`, chạy lại bước 3–5, rồi tắt secret cũ.
 
 ---
 

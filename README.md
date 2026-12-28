@@ -26,6 +26,8 @@ Commands:
 - `pnpm create-admin` — prompts for email, name and a hidden password (12–128), creates an approved admin
   in one transaction with a `user_audit` row. Needs the app's `BETTER_AUTH_SECRET` in the environment
   (email hashes in `auth_failures` are keyed with it). Production: `--target production` (below).
+  `--google-only --email <address>@gmail.com [--name <name>]` creates the admin with no password at all
+  (no `auth_account` row); its first Google sign-in links into it (SETUP.md phase 7 step 4, phase 9).
 - `pnpm test` — unit tests. `pnpm test:integration` — starts a throwaway Postgres (`embedded-postgres`),
   creates `gtm_app` / `gtm_backup`, migrates, and runs the auth/grants tests as `gtm_app`.
 - `pnpm test:macos` — macOS-only tests (Keychain through `/usr/bin/security`, each in a throwaway keychain
