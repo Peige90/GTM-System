@@ -4,7 +4,7 @@
 // file per UTC day, never overwritten. Retention keeps the 14 newest daily files and
 // the newest file of each of the 8 ISO weeks before those; nothing else is ever deleted.
 // `memoryStore` is the same interface for tests (no network).
-import { del, get, list, put } from "@vercel/blob";
+import { del, get, issueSignedToken, list, presignUrl, put } from "@vercel/blob";
 import { MAX_BACKUP_FILE_BYTES } from "./logical";
 
 export type StoredBackup = { pathname: string; size: number; uploadedAt: Date };
@@ -101,8 +101,10 @@ export async function readAll(stream: ReadableStream<Uint8Array>, max: number = 
 }
 
 /**
- * The private Vercel Blob store. `token`: BLOB_READ_WRITE_TOKEN of the backup store (on Vercel from the
- * project's store connection; on the Mac from Keychain gtm-blob-token). Only BACKUP_PREFIX names are accepted.
+ * The private Vercel Blob store, used on Vercel only (the daily cron and POST /api/backup/access; the Mac reads
+ * through that endpoint, scripts/lib/backup-remote.ts). Called with no token: @vercel/blob then authenticates
+ * each call by OIDC, the function's per-request Vercel OIDC token plus BLOB_STORE_ID from the store connection
+ * (no static read-write token exists). Only BACKUP_PREFIX names are accepted.
  */
 export function blobStore(opts: { token?: string } = {}): BackupStore {
   const token = opts.token;
@@ -135,3 +137,19 @@ export function blobStore(opts: { token?: string } = {}): BackupStore {
     },
   };
 }
+
+/** A short-lived URL that can only GET `pathname` (presigned by the store). */
+export type BackupPresigner = (pathname: string, validUntil: Date) => Promise<string>;
+
+/**
+ * Presigned GET URL of one backup in the private store, by OIDC like blobStore(): a delegation scoped to this
+ * pathname and the `get` operation only, valid until `validUntil`; the URL carries the same expiry. Served from
+ * origin (no CDN cache).
+ */
+export const blobPresignGet: BackupPresigner = async (pathname, validUntil) => {
+  if (!BACKUP_NAME_RE.test(pathname)) throw new Error("not a backup pathname");
+  const until = validUntil.getTime();
+  const token = await issueSignedToken({ pathname, operations: ["get"], validUntil: until });
+  const { presignedUrl } = await presignUrl(token, { operation: "get", pathname, access: "private", validUntil: until, useCache: false });
+  return presignedUrl;
+};

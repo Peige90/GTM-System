@@ -7,7 +7,8 @@ import { isCronAuthorized } from "@/server/cron/secret";
 // `Authorization: Bearer <CRON_SECRET>` (plan M0.9). Responses carry no body.
 // One cron entry runs both daily jobs, each with its own result: the cleanup (as
 // gtm_app) and the encrypted backup to the private Blob store (as gtm_backup,
-// src/server/backup/daily.ts; user decision 27/12). Either failing answers 500.
+// src/server/backup/daily.ts; user decision 27/12), reached by OIDC per request
+// (blobStore(), no static token). Either failing answers 500.
 export const maxDuration = 300;
 
 export async function GET(request: Request): Promise<Response> {
@@ -27,7 +28,7 @@ export async function GET(request: Request): Promise<Response> {
       connectionString: process.env.GTM_BACKUP_DATABASE_URL,
       publicKey: process.env.GTM_BACKUP_PUBLIC_KEY,
       signingKey: process.env.GTM_BACKUP_SIGNING_KEY,
-      store: blobStore({ token: process.env.BLOB_READ_WRITE_TOKEN }),
+      store: blobStore(),
       vercelEnv: process.env.VERCEL_ENV,
     });
     console.info(JSON.stringify({ event: "cron_backup", ...result }));
