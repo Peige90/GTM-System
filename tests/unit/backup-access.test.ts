@@ -1,5 +1,5 @@
 // POST /api/backup/access, pure half (OIDC switch 28/12): request signing and verification
-// (HMAC over method|path|timestamp|sha256(body), ±120 s), the key check (missing or short: 503,
+// (HMAC over method|path|timestamp in ms|sha256(body), ±120 s), the key check (missing or short: 503,
 // never accepted), the op allowlist and pathname validation, with in-memory limit/replay/audit.
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -65,7 +65,7 @@ describe("request signing", () => {
 
   it("signs method|path|timestamp|sha256(body) and verifies a good signature", () => {
     const h = signBackupRequest(KEY, body, NOW);
-    expect(h[TIMESTAMP_HEADER]).toBe(String(NOW / 1000));
+    expect(h[TIMESTAMP_HEADER]).toBe(String(NOW));
     expect(h[SIGNATURE_HEADER]).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(signingString("POST", BACKUP_ACCESS_PATH, "1", "")).toBe("POST|/api/backup/access|1|e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     expect(verifyBackupRequest(KEY, headersOf(h), body, NOW)).toBe("ok");
@@ -75,14 +75,14 @@ describe("request signing", () => {
     const h = signBackupRequest(KEY, body, NOW);
     expect(verifyBackupRequest(randomBytes(32).toString("base64url"), headersOf(h), body, NOW)).toBe("bad_signature");
     expect(verifyBackupRequest(KEY, headersOf(h), JSON.stringify({ op: "get", pathname: day("2027-05-09") }), NOW)).toBe("bad_signature");
-    expect(verifyBackupRequest(KEY, headersOf({ ...h, [TIMESTAMP_HEADER]: String(NOW / 1000 + 1) }), body, NOW)).toBe("bad_signature");
+    expect(verifyBackupRequest(KEY, headersOf({ ...h, [TIMESTAMP_HEADER]: String(NOW + 1) }), body, NOW)).toBe("bad_signature");
     expect(verifyBackupRequest(KEY, headersOf({ ...h, [SIGNATURE_HEADER]: "short" }), body, NOW)).toBe("bad_signature");
     expect(verifyBackupRequest(KEY, headersOf({ [TIMESTAMP_HEADER]: h[TIMESTAMP_HEADER]! }), body, NOW)).toBe("bad_signature");
   });
 
   it("accepts a skew of 120 s either way, refuses 121 s and a missing or non-numeric timestamp", () => {
     for (const skew of [-120_000, 120_000]) expect(verifyBackupRequest(KEY, headersOf(signBackupRequest(KEY, body, NOW + skew)), body, NOW)).toBe("ok");
-    for (const skew of [-121_000, 121_000]) expect(verifyBackupRequest(KEY, headersOf(signBackupRequest(KEY, body, NOW + skew)), body, NOW)).toBe("stale");
+    for (const skew of [-120_001, 120_001]) expect(verifyBackupRequest(KEY, headersOf(signBackupRequest(KEY, body, NOW + skew)), body, NOW)).toBe("stale");
     const h = signBackupRequest(KEY, body, NOW);
     expect(verifyBackupRequest(KEY, headersOf({ [SIGNATURE_HEADER]: h[SIGNATURE_HEADER]! }), body, NOW)).toBe("stale");
     expect(verifyBackupRequest(KEY, headersOf({ ...h, [TIMESTAMP_HEADER]: "1e9" }), body, NOW)).toBe("stale");

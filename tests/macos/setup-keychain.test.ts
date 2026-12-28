@@ -37,13 +37,13 @@ function deps(services: ReturnType<typeof keychainServices>, clipboard: string, 
 }
 
 describe("setup:keychain", () => {
-  it("creates the five secrets and stores the owner password from the clipboard, then clears it", async () => {
+  it("creates the six secrets and stores the owner password from the clipboard, then clears it", async () => {
     const services = keychainServices(`gtm-test-${randomBytes(3).toString("hex")}-`);
     const owner = `npg_MARKowner${randomBytes(10).toString("hex")}`;
     const { d, log, calls } = deps(services, `${owner}\n`);
     const r = await setupKeychain(d);
-    // Everything but the Blob token (that comes later, pnpm setup:keychain --blob-token).
-    const firstRun = Object.values(services).filter((s) => s !== services.blobToken).sort();
+    // Every item in one run (no Blob token any more: the store is reached by OIDC).
+    const firstRun = Object.values(services).sort();
     expect(r.created.sort()).toEqual(firstRun);
     expect(calls).toEqual({ read: 1, clear: 1 });
     // Silent items are readable without a dialog and meet the policy.
@@ -51,8 +51,8 @@ describe("setup:keychain", () => {
     expect(meetsPolicy(keychainPassword(services.backup, { keychain: kc.file }))).toBe(true);
     expect(meetsPolicy(keychainPassword(services.cronSecret, { keychain: kc.file }), 48)).toBe(true);
     // admin and auth-secret ask on every read: check the ACL, do not read them (that opens a dialog).
-    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.backupPublicKey, services.app]);
-    expect(acl).toEqual({ [services.admin]: [], [services.authSecret]: [], [services.prePiiKey]: [], [services.backupPrivateKey]: [], [services.backupPublicKey]: ["/usr/bin/security"], [services.app]: ["/usr/bin/security"] });
+    const acl = parseDecryptAcl(dumpAcl(kc.file), [services.admin, services.authSecret, services.prePiiKey, services.backupAccessKey, services.backupPrivateKey, services.backupPublicKey, services.app]);
+    expect(acl).toEqual({ [services.admin]: [], [services.authSecret]: [], [services.prePiiKey]: [], [services.backupAccessKey]: [], [services.backupPrivateKey]: [], [services.backupPublicKey]: ["/usr/bin/security"], [services.app]: ["/usr/bin/security"] });
     expect(log.join("\n")).not.toContain(owner);
 
     // Re-run: nothing overwritten, clipboard untouched.
@@ -63,6 +63,12 @@ describe("setup:keychain", () => {
     expect(r2.existing.sort()).toEqual(firstRun);
     expect(again.calls).toEqual({ read: 0, clear: 0 });
     expect(keychainPassword(services.app, { keychain: kc.file })).toBe(appBefore);
+
+    // Upgrade from the Blob-token design: an install without gtm-backup-access-key gets only that item.
+    await again.d.store.remove(services.backupAccessKey);
+    const up = deps(services, "SHOULD-NOT-BE-READ");
+    expect((await setupKeychain(up.d)).created).toEqual([services.backupAccessKey]);
+    expect(up.calls).toEqual({ read: 0, clear: 0 });
   });
 
   it("explains the 17/12 source (Vercel PGPASSWORD) once, asks no reset confirmation, and reads nothing if cancelled", async () => {
@@ -95,8 +101,8 @@ describe("setup:keychain", () => {
     expect(await d.store.has(services.admin)).toBe(false);
   });
 
-  it("backup key: a new RSA pair (private asks on read, public silent), never overwritten; --blob-token checks the clipboard", async () => {
-    const { setupBackupKey, setupBlobToken } = await import("../../scripts/setup/keychain-core");
+  it("backup key: a new RSA pair (private asks on read, public silent), never overwritten", async () => {
+    const { setupBackupKey } = await import("../../scripts/setup/keychain-core");
     const { keyIdOfPublicKey } = await import("../../src/server/backup/envelope");
     const services = keychainServices(`gtm-test-${randomBytes(3).toString("hex")}-`);
     const { d, log } = deps(services, "not a token");
@@ -119,14 +125,6 @@ describe("setup:keychain", () => {
     expect(keychainPassword(services.backupPublicKey, { keychain: kc.file })).toBe(pub);
     const acl = parseDecryptAcl(dumpAcl(kc.file), [services.backupPrivateKey, services.backupCronSigningKey, services.backupMacSigningKey, services.backupCronVerifyKey]);
     expect(acl).toEqual({ [services.backupPrivateKey]: [], [services.backupCronSigningKey]: [], [services.backupMacSigningKey]: [], [services.backupCronVerifyKey]: ["/usr/bin/security"] });
-    // Blob token: anything but vercel_blob_rw_… is refused and the clipboard cleared.
-    await expect(setupBlobToken(d)).rejects.toThrow(/clipboard was cleared/);
-    expect(await d.store.has(services.blobToken)).toBe(false);
-    const token = `vercel_blob_rw_${randomBytes(12).toString("hex")}_${randomBytes(16).toString("hex")}`;
-    const ok = deps(services, `${token}\n`);
-    expect((await setupBlobToken(ok.d)).created).toEqual([services.blobToken]);
-    expect(ok.calls).toEqual({ read: 1, clear: 1 });
-    expect(ok.log.join("\n")).not.toContain(token);
   });
 });
 

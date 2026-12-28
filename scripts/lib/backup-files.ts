@@ -3,10 +3,11 @@
 // live in the private Blob store; this folder holds the pre-change backups of
 // db:migrate:prod / migrate-excel (pnpm backup:now) and the files pnpm backup:pull fetched.
 import { execFileSync } from "node:child_process";
-import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type TrustedSigner, decryptBackup, readEnvelopeHeader, verifyEnvelope } from "../../src/server/backup/envelope";
 import { type Backup, MAX_BACKUP_FILE_BYTES, backupProblems, parseBackup } from "../../src/server/backup/logical";
+import { BACKUP_NAME_RE, BACKUP_PREFIX, type BackupStore } from "../../src/server/backup/store";
 import { BACKUP_SIGNERS } from "../../src/server/backup/trust";
 
 export const BACKUP_DIR = path.join(process.env.HOME ?? "", "GTM-backups");
@@ -97,4 +98,30 @@ export function newestLocalBackupAgeDays(dir: string = BACKUP_DIR, now: Date = n
     return null;
   }
   return newest ? (now.getTime() - newest) / 86_400_000 : null;
+}
+
+export type PullResult = { file: string; bytes: number; count: number; backup: Backup; signer: string; createdAt: string };
+
+/**
+ * pnpm backup:pull: the newest (or `date`'s) daily backup from the store into `dir`. The signature and the signed
+ * date are checked BEFORE the file is kept (an old backup re-uploaded under a newer name is refused), then the file
+ * on disk is opened whole: decrypted with `privateKey()` (read only now; macOS asks) and checked table by table.
+ */
+export async function pullBackup(
+  store: Pick<BackupStore, "list" | "get">,
+  opts: { date?: string; dir?: string; privateKey: () => string; signers?: readonly TrustedSigner[] },
+): Promise<PullResult> {
+  const dir = opts.dir ?? BACKUP_DIR;
+  const names = (await store.list(BACKUP_PREFIX)).map((b) => b.pathname).filter((p) => BACKUP_NAME_RE.test(p)).sort();
+  if (!names.length) throw new Error("No backup in the store yet.");
+  const pick = opts.date ? names.find((p) => BACKUP_NAME_RE.exec(p)![1] === opts.date) : names.at(-1);
+  if (!pick) throw new Error(`No backup for ${opts.date}. Newest: ${BACKUP_NAME_RE.exec(names.at(-1)!)![1]}.`);
+  const bytes = await store.get(pick);
+  if (!bytes) throw new Error("The backup could not be read from the store.");
+  const name = path.basename(pick);
+  checkSignedName(pick, bytes, { signers: opts.signers });
+  const target = path.join(dir, name);
+  const file = existsSync(target) && Buffer.compare(readFileSync(target), Buffer.from(bytes)) === 0 ? target : writeBackupFile(name, bytes, dir);
+  const opened = openBackupFile(file, opts.privateKey(), { signers: opts.signers });
+  return { file, bytes: bytes.byteLength, count: names.length, ...opened };
 }

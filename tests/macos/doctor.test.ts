@@ -25,7 +25,7 @@ describe("setup:doctor (S-1)", () => {
     for (const [key, service] of Object.entries(services)) {
       const value = `MARK${randomBytes(12).toString("hex")}`;
       markers.push(value);
-      await addGenericPassword({ service, value, keychain: kc.file, askOnRead: ["admin", "authSecret", "prePiiKey", "backupPrivateKey", "blobToken", "backupCronSigningKey", "backupMacSigningKey"].includes(key) });
+      await addGenericPassword({ service, value, keychain: kc.file, askOnRead: ["admin", "authSecret", "prePiiKey", "backupPrivateKey", "backupAccessKey", "backupCronSigningKey", "backupMacSigningKey"].includes(key) });
     }
     const prodEnv = path.join(dir, "prod.env");
     writeFileSync(

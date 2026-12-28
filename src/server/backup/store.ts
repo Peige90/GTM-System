@@ -106,18 +106,17 @@ export async function readAll(stream: ReadableStream<Uint8Array>, max: number = 
  * each call by OIDC, the function's per-request Vercel OIDC token plus BLOB_STORE_ID from the store connection
  * (no static read-write token exists). Only BACKUP_PREFIX names are accepted.
  */
-export function blobStore(opts: { token?: string } = {}): BackupStore {
-  const token = opts.token;
+export function blobStore(): BackupStore {
   const own = (p: string) => {
     if (!BACKUP_NAME_RE.test(p)) throw new Error("not a backup pathname");
     return p;
   };
   return {
     async put(pathname, bytes) {
-      await put(own(pathname), Buffer.from(bytes), { access: "private", addRandomSuffix: false, allowOverwrite: false, contentType: "application/octet-stream", token });
+      await put(own(pathname), Buffer.from(bytes), { access: "private", addRandomSuffix: false, allowOverwrite: false, contentType: "application/octet-stream" });
     },
     async get(pathname) {
-      const r = await get(own(pathname), { access: "private", useCache: false, token });
+      const r = await get(own(pathname), { access: "private", useCache: false });
       if (!r || r.statusCode !== 200) return null;
       return readAll(r.stream);
     },
@@ -126,14 +125,14 @@ export function blobStore(opts: { token?: string } = {}): BackupStore {
       const out: StoredBackup[] = [];
       let cursor: string | undefined;
       do {
-        const page = await list({ prefix, cursor, limit: 1000, token });
+        const page = await list({ prefix, cursor, limit: 1000 });
         out.push(...page.blobs.map((b) => ({ pathname: b.pathname, size: b.size, uploadedAt: b.uploadedAt })));
         cursor = page.hasMore ? page.cursor : undefined;
       } while (cursor);
       return out;
     },
     async del(pathnames) {
-      if (pathnames.length) await del(pathnames.map(own), { token });
+      if (pathnames.length) await del(pathnames.map(own));
     },
   };
 }

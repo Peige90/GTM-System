@@ -77,7 +77,7 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
 
   const all = [
     services.admin, services.app, services.backup, services.authSecret, services.cronSecret, services.prePiiKey,
-    services.backupPrivateKey, services.backupPublicKey, services.blobToken,
+    services.backupPrivateKey, services.backupPublicKey, services.backupAccessKey,
     services.backupCronSigningKey, services.backupCronVerifyKey, services.backupMacSigningKey, services.backupMacVerifyKey,
   ];
   const present = Object.fromEntries(all.map((s) => [s, probes.keychainHas(s)]));
@@ -87,7 +87,7 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
   rows.push(
     checkKeychainAcl(
       probes.keychainDump(),
-      [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.blobToken, services.backupCronSigningKey, services.backupMacSigningKey, google.clientSecret],
+      [services.admin, services.authSecret, services.prePiiKey, services.backupPrivateKey, services.backupAccessKey, services.backupCronSigningKey, services.backupMacSigningKey, google.clientSecret],
       [services.app, services.backup, services.cronSecret, services.backupPublicKey, services.backupCronVerifyKey, services.backupMacVerifyKey, google.clientId],
     ),
   );

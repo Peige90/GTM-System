@@ -30,8 +30,8 @@ export function keychainServices(prefix: string = keychainPrefix()) {
     backupPrivateKey: `${prefix}backup-private-key`,
     /** Its public half, base64 SPKI (not secret; pushed to Vercel as GTM_BACKUP_PUBLIC_KEY). */
     backupPublicKey: `${prefix}backup-public-key`,
-    /** BLOB_READ_WRITE_TOKEN of the private backup store, for pnpm backup:pull / backup:status. ACL: asks on every read. */
-    blobToken: `${prefix}blob-token`,
+    /** BACKUP_ACCESS_KEY: signs pnpm backup:status / backup:pull requests to POST /api/backup/access (pushed to Vercel). ACL: asks on every read. */
+    backupAccessKey: `${prefix}backup-access-key`,
     /** Ed25519 signing key of the daily cron (pushed to Vercel as GTM_BACKUP_SIGNING_KEY). ACL: asks on every read. */
     backupCronSigningKey: `${prefix}backup-cron-signing-key`,
     /** Its verify key (not secret; pinned in src/server/backup/trust.ts). */

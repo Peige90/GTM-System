@@ -1,6 +1,6 @@
 // pnpm setup:keychain (setup plan §3.2 phase 4): create the missing random
 // secrets directly in Keychain (gtm-app, gtm-backup, gtm-cron-secret,
-// gtm-auth-secret, gtm-pre-pii-key, the backup key pair) and store the neondb_owner password (copied from the Vercel
+// gtm-auth-secret, gtm-pre-pii-key, gtm-backup-access-key, the backup key pair) and store the neondb_owner password (copied from the Vercel
 // integration variable PGPASSWORD, decision 17/12) from the clipboard
 // as gtm-admin, then clear the clipboard. Existing items are never overwritten.
 // pnpm setup:keychain --google: only the Google OAuth client (ID, then secret)
@@ -10,7 +10,7 @@ import { googleKeychainServices, keychainHas, keychainServices } from "../lib/ke
 import { ask, requireTty } from "../lib/prompt";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { type BackupTrust, renderTrustFile, setupBackupKey, setupBlobToken, setupGoogleKeychain, setupKeychain } from "./keychain-core";
+import { type BackupTrust, renderTrustFile, setupBackupKey, setupGoogleKeychain, setupKeychain } from "./keychain-core";
 import { keychainStore } from "./keychain-write";
 
 /** src/server/backup/trust.ts pins the backup keys just made (public values only); the user commits and deploys it. */
@@ -31,6 +31,11 @@ function clearClipboard(): Promise<void> {
 
 async function main() {
   if (process.platform !== "darwin") throw new Error("setup:keychain runs on the Mac only.");
+  if (process.argv.includes("--blob-token")) {
+    // Blob is reached by OIDC now (28/12): there is no static token to store.
+    console.log("--blob-token is no longer needed: the Mac reads backups through the app (gtm-backup-access-key, created by pnpm setup:keychain). Nothing changed.");
+    return;
+  }
   requireTty();
   const common = {
     store: keychainStore(),
@@ -40,16 +45,11 @@ async function main() {
     log: (line: string) => console.log(line),
   };
   const deps = { ...common, services: keychainServices() };
-  // --backup-key: only the backup key pair (phase 4 already done); --blob-token: the backup store's token;
+  // --backup-key: only the backup key pair (phase 4 already done);
   // --google: only the Google OAuth client (ID, then secret).
   if (process.argv.slice(2).includes("--google")) {
     const result = await setupGoogleKeychain({ ...common, services: googleKeychainServices() });
     console.log(`Done: ${result.created.length} created, ${result.existing.length} already present. Next: pnpm setup:vercel-env --target production`);
-    return;
-  }
-  if (process.argv.includes("--blob-token")) {
-    const r = await setupBlobToken(deps);
-    console.log(`Done: ${r.created.length} created, ${r.existing.length} already present.`);
     return;
   }
   if (process.argv.includes("--backup-key")) {

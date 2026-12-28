@@ -36,7 +36,7 @@ function deps(now: () => number = Date.now) {
 let second = 0;
 function call(d: BackupAccessDeps & { key: string }, body: unknown, ip: string, atMs?: number): Promise<Response> {
   const raw = JSON.stringify(body);
-  // Distinct timestamps: two identical bodies in the same second would be one signature (a replay).
+  // Distinct timestamps: two identical bodies signed at the same millisecond would be one signature (a replay).
   const at = atMs ?? Date.now() - 1000 * (second++ % 100);
   const headers = { "content-type": "application/json", "x-forwarded-for": ip, ...signBackupRequest(d.key, raw, at) };
   return handleBackupAccess(new Request(`http://localhost:3000${BACKUP_ACCESS_PATH}`, { method: "POST", headers, body: raw }), d);

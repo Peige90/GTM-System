@@ -21,7 +21,7 @@ export type KeychainSetupResult = { created: string[]; existing: string[] };
 /** Neon role passwords (e.g. npg_…): anything else in the clipboard is not stored. */
 export const OWNER_PASSWORD_RE = /^[A-Za-z0-9_]{12,128}$/;
 
-/** Generated items. auth-secret and pre-pii-key ask on every read (rare, user-run commands only). */
+/** Generated items. auth-secret, pre-pii-key and backup-access-key ask on every read (rare, user-run commands only). */
 function generatedItems(s: KeychainServices) {
   return [
     { service: s.app, length: 32, askOnRead: false },
@@ -29,6 +29,8 @@ function generatedItems(s: KeychainServices) {
     { service: s.cronSecret, length: 48, askOnRead: false },
     { service: s.authSecret, length: 48, askOnRead: true },
     { service: s.prePiiKey, length: 48, askOnRead: true },
+    // BACKUP_ACCESS_KEY (28/12): the Mac signs its backup requests with it; the same value goes to Vercel.
+    { service: s.backupAccessKey, length: 48, askOnRead: true },
   ];
 }
 
@@ -113,33 +115,6 @@ export const BACKUP_SIGNERS: readonly TrustedSigner[] = [
   { name: "mac", publicKey: ${JSON.stringify(t.macVerifyKey)} },
 ];
 `;
-}
-
-/** Vercel Blob token pattern (vercel_blob_rw_…). */
-export const BLOB_TOKEN_RE = /^vercel_blob_rw_[A-Za-z0-9_]{16,200}$/;
-
-/** BLOB_READ_WRITE_TOKEN of the backup store, from the clipboard (for pnpm backup:pull). Never overwritten. */
-export async function setupBlobToken(deps: KeychainSetupDeps): Promise<KeychainSetupResult> {
-  const { store, services, log } = deps;
-  const result: KeychainSetupResult = { created: [], existing: [] };
-  if (await store.has(services.blobToken)) {
-    result.existing.push(services.blobToken);
-    log(`${services.blobToken}: already present, left unchanged`);
-    return result;
-  }
-  log("Vercel > Storage > the private backup store > Settings (or .env.local tab) > BLOB_READ_WRITE_TOKEN: copy ONLY the token (vercel_blob_rw_...).");
-  await deps.ask("Copy the token, then press Enter here (Ctrl-C to stop): ");
-  let value: string;
-  try {
-    value = (await deps.readClipboard()).replace(/[\r\n]+$/, "").trim();
-  } finally {
-    await deps.clearClipboard();
-  }
-  if (!BLOB_TOKEN_RE.test(value)) throw new Error("The clipboard does not look like a Vercel Blob read-write token (vercel_blob_rw_...). Nothing stored; the clipboard was cleared.");
-  await store.add(services.blobToken, value, { askOnRead: true });
-  result.created.push(services.blobToken);
-  log(`${services.blobToken}: stored from the clipboard; clipboard cleared`);
-  return result;
 }
 
 /** Google OAuth client ID and secret as Google Cloud Console shows them. */

@@ -1,8 +1,8 @@
 // POST /api/backup/access (user decision 28/12, Blob by OIDC): how the Mac reads the private backup
 // store now that no static Blob token exists. The Mac signs each request with BACKUP_ACCESS_KEY
 // (Keychain gtm-backup-access-key = the Vercel variable): HMAC-SHA256 over
-// `POST|/api/backup/access|<unix seconds>|<sha256 hex of the body>`, sent in x-gtm-timestamp and
-// x-gtm-signature. The server refuses a missing or short key (503), a clock skew over 120 s, a
+// `POST|/api/backup/access|<unix milliseconds>|<sha256 hex of the body>`, sent in x-gtm-timestamp and
+// x-gtm-signature (milliseconds, so two identical requests a moment apart are not taken for a replay). The server refuses a missing or short key (503), a clock skew over 120 s, a
 // wrong signature and a signature already used (401), and more than 20 requests per IP in
 // 10 minutes (429). Two operations only: `list` (backup names, sizes, times) and `get` (a
 // presigned GET URL for one listed backup, valid 10 minutes). No bytes pass through the
@@ -55,7 +55,7 @@ function mac(key: string, method: string, path: string, timestamp: string, body:
 /** Headers for one request (Mac side). */
 export function signBackupRequest(key: string, body: string, nowMs: number = Date.now()): Record<string, string> {
   if (!usableKey(key)) throw new Error(`The backup access key must be at least ${BACKUP_ACCESS_KEY_MIN_LENGTH} characters.`);
-  const timestamp = String(Math.floor(nowMs / 1000));
+  const timestamp = String(Math.floor(nowMs));
   return { [TIMESTAMP_HEADER]: timestamp, [SIGNATURE_HEADER]: mac(key, "POST", BACKUP_ACCESS_PATH, timestamp, body).toString("base64url") };
 }
 
@@ -66,7 +66,7 @@ export function verifyBackupRequest(key: string | undefined, headers: Headers, b
   if (!usableKey(key)) return "no_key";
   const timestamp = headers.get(TIMESTAMP_HEADER) ?? "";
   const signature = headers.get(SIGNATURE_HEADER) ?? "";
-  if (!/^\d{1,12}$/.test(timestamp) || Math.abs(Math.floor(nowMs / 1000) - Number(timestamp)) > BACKUP_ACCESS_MAX_SKEW_S) return "stale";
+  if (!/^\d{1,15}$/.test(timestamp) || Math.abs(nowMs - Number(timestamp)) > BACKUP_ACCESS_MAX_SKEW_S * 1000) return "stale";
   if (!/^[A-Za-z0-9_-]{43}$/.test(signature)) return "bad_signature";
   const given = Buffer.from(signature, "base64url");
   const expected = mac(key, "POST", BACKUP_ACCESS_PATH, timestamp, body);

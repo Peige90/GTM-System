@@ -1,5 +1,6 @@
 // Is the daily backup running? (G6 review S4/C1: nobody would notice a failing cron; Vercel keeps
-// logs only briefly.) `pnpm backup:status` lists the private Blob store (names, no contents),
+// logs only briefly.) `pnpm backup:status` lists the private Blob store (names; through the app's
+// POST /api/backup/access since 28/12) and checks the newest file's signature,
 // FAILs when the newest gtm-YYYY-MM-DD file is older than 2 days, and records the result in
 // ~/.config/gtm/backup-status.json (mode 600) for setup:doctor, which reads it without any secret.
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TrustedSigner } from "../../src/server/backup/envelope";
-import { BACKUP_NAME_RE } from "../../src/server/backup/store";
+import { BACKUP_NAME_RE, BACKUP_PREFIX, type BackupStore } from "../../src/server/backup/store";
 import { checkSignedName } from "./backup-files";
 
 export const MAX_BACKUP_AGE_DAYS = 2;
@@ -48,6 +49,14 @@ export function withNewestSignature(s: BackupStatus, newestPathname: string | nu
   } catch (err) {
     return { ...s, ok: false, newestSignedAt: null, signer: null, problem: err instanceof Error ? err.message : "signature check failed" };
   }
+}
+
+/** The whole check against a store (the Mac: the remote store of scripts/lib/backup-remote.ts). */
+export async function storeStatus(store: Pick<BackupStore, "list" | "get">, now: Date, signers?: readonly TrustedSigner[]): Promise<BackupStatus> {
+  const names = (await store.list(BACKUP_PREFIX)).map((b) => b.pathname);
+  const base = backupStatus(names, now);
+  const newestPath = base.newest ? names.find((p) => BACKUP_NAME_RE.exec(p)?.[1] === base.newest) ?? null : null;
+  return withNewestSignature(base, newestPath, newestPath ? await store.get(newestPath) : null, signers);
 }
 
 export function statusRecordPath(): string {
