@@ -1,5 +1,6 @@
 // Where encrypted backups live (user decision 27/12): a private Vercel Blob store,
-// separate from anything else, connected to the project in Production only. The app
+// separate from anything else, connected to the project in Production only (by OIDC any deployment of a
+// connected environment could delete or plant backups; the doctor FAILs another environment). The app
 // only ever touches pathnames under BACKUP_PREFIX that match BACKUP_NAME_RE; one
 // file per UTC day, never overwritten. Retention keeps the 14 newest daily files and
 // the newest file of each of the 8 ISO weeks before those; nothing else is ever deleted.

@@ -69,6 +69,9 @@ GTM_PROD_OWNER_ROLE=neondb_owner
 GTM_PROD_URL=https://<domain-production-của-bạn>
 # Major version Postgres ghi ở bước 1
 GTM_PROD_PG_MAJOR=17
+# ID của Blob store backup (Vercel → Storage → store → ID, dạng store_…; không bí mật). Thêm sau phase 5b.
+# backup:status / backup:pull chỉ tải từ <id>.private.blob.vercel-storage.com.
+# GTM_BLOB_STORE_ID=store_xxxxxxxxxxxxxxxx
 EOF
 chmod 600 ~/.config/gtm/prod.env
 ```
@@ -127,10 +130,12 @@ Vercel Blob giờ xác thực bằng **OIDC**: function của app tự có token
 1. Vercel → **Storage** → **Create** → **Blob** → đặt tên (ví dụ `gtm-backups`), chọn **Private** (không phải Public), vùng gần `cle1` (US East).
 2. Nối store vào project: tab **Projects** của store → **Connect Project** → project GTM → environments **chỉ Production** (hoặc `pnpm vercel storage connect` rồi chỉnh environments trong dashboard). Việc nối thêm biến `BLOB_STORE_ID` (và `BLOB_WEBHOOK_PUBLIC_KEY`), **không có token để copy**. Đây là store **riêng** cho backup; không dùng chung cho thứ khác.
 3. `pnpm setup:keychain` (tạo `gtm-backup-access-key` nếu chưa có; item cũ giữ nguyên) rồi `pnpm setup:vercel-env --target production` (đẩy `BACKUP_ACCESS_KEY`).
+3b. Ghi ID của store vào `~/.config/gtm/prod.env`: `GTM_BLOB_STORE_ID=store_…` (trang store trên Vercel; không bí mật). Mac chỉ tải backup từ đúng host của store này; thiếu dòng này `backup:status`/`backup:pull` từ chối chạy.
 4. **Redeploy** production (biến mới chỉ có hiệu lực sau deploy).
-- **Kiểm:** doctor: `GTM_BACKUP_DATABASE_URL`, `GTM_BACKUP_PUBLIC_KEY`, `GTM_BACKUP_SIGNING_KEY`, `BACKUP_ACCESS_KEY` có ở Production ("Production variables set" PASS); "Backup Blob store connected to Production (BLOB_STORE_ID, OIDC)" PASS (WARN nếu store còn nối Preview/Development: deploy ở đó cũng chạm được backup bằng OIDC); Keychain `gtm-backup-access-key` PASS; "Backup keys pinned" PASS. Hôm sau (sau 19:00–19:59 UTC): `pnpm backup:status` PASS; `pnpm backup:pull` tải, kiểm chữ ký và giải mã được bản đó. Sau đó **mỗi tuần** `pnpm backup:status`.
+- **Kiểm:** doctor: `GTM_BACKUP_DATABASE_URL`, `GTM_BACKUP_PUBLIC_KEY`, `GTM_BACKUP_SIGNING_KEY`, `BACKUP_ACCESS_KEY` có ở Production ("Production variables set" PASS); "Backup Blob store connected to Production (BLOB_STORE_ID, OIDC)" PASS (**FAIL** nếu store còn nối Preview/Development: deploy ở đó xoá hoặc cài file backup giả được bằng OIDC — sửa: Vercel → Storage → store backup → Projects: chỉ Production); "prod.env GTM_BLOB_STORE_ID" PASS; Keychain `gtm-backup-access-key` PASS; "Backup keys pinned" PASS. Hôm sau (sau 19:00–19:59 UTC): `pnpm backup:status` PASS; `pnpm backup:pull` tải, kiểm chữ ký và giải mã được bản đó. Sau đó **mỗi tuần** `pnpm backup:status`.
 - **Lỗi thường gặp:** `backup:status` báo "refused the signature" ⇒ `BACKUP_ACCESS_KEY` trên Vercel khác Keychain: chạy lại bước 3–4. "no BACKUP_ACCESS_KEY yet" (503) ⇒ chưa đẩy biến hoặc chưa redeploy. "request time" ⇒ đồng hồ Mac lệch quá 120 giây.
 - **Rủi ro đã chấp nhận:** Blob nằm chung tài khoản Vercel với app; function của app (OIDC) xoá được backup. Vì vậy giữ 14 bản theo ngày + 8 theo tuần, và thỉnh thoảng `pnpm backup:pull` để có bản trên Mac. Ai có `BACKUP_ACCESS_KEY` chỉ **đọc** được file đã mã hoá (không ghi, không xoá, không giải mã).
+- **Cron tự kiểm:** nếu tên file của hôm nay đã có trong store, cron kiểm chữ ký (signer ghim), khoá mã hoá ghim và ngày ký; không khớp ⇒ lần chạy báo lỗi (`cron_backup_failed`, HTTP 500), không xoá gì. Gặp lỗi này: xem mục 1.5 của docs/operations.md.
 - **Cấm:** store Public; nối store vào Preview/Development; tạo lại `BLOB_READ_WRITE_TOKEN` (doctor FAIL khi còn biến này); đưa khoá giải mã lên Vercel hay vào chat.
 
 ## Phase 6 — Gate M0.11 (P-7)

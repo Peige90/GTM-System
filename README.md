@@ -60,7 +60,8 @@ No when `vercel link` offers to pull variables into `.env.local` (all of these c
 to disk; the doctor FAILs when `.env`, `.env*.local` or `.vercel/.env*` exists).
 
 Non-secret coordinates live in `~/.config/gtm/prod.env` (mode 600; `GTM_PROD_POOLER_HOST`, `GTM_PROD_DIRECT_HOST`,
-`GTM_PROD_DATABASE`, `GTM_PROD_OWNER_ROLE`, `GTM_PROD_URL`, `GTM_PROD_PG_MAJOR`), read by one loader
+`GTM_PROD_DATABASE`, `GTM_PROD_OWNER_ROLE`, `GTM_PROD_URL`, `GTM_PROD_PG_MAJOR`; optional `GTM_BLOB_STORE_ID`, the only
+host backups are downloaded from), read by one loader
 (`scripts/lib/prod-env.ts`). Secrets only in Keychain, account `gtm`: `gtm-admin` (owner role) and
 `gtm-auth-secret` (`BETTER_AUTH_SECRET`), `gtm-pre-pii-key`, `gtm-backup-private-key` and `gtm-backup-access-key` ask on every read; `gtm-app`, `gtm-backup`, `gtm-cron-secret`, `gtm-backup-public-key` do not.
 Evidence logs go to `~/GTM-evidence/`. Every `--target production` command refuses a non-default
