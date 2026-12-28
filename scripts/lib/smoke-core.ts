@@ -170,7 +170,20 @@ export async function signIn(page: Page, baseUrl: string, c: Credentials): Promi
   await page.getByLabel("Email").fill(c.email);
   await page.getByLabel("Password").fill(c.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByTestId("dashboard").waitFor({ timeout: 30_000 });
+  // Say why a sign-in failed (the login page's own message: wrong password, locked,
+  // rate limited, not approved) instead of a bare 30 s timeout. Never the password.
+  const dashboard = page.getByTestId("dashboard");
+  const refused = page.getByTestId("auth-message");
+  const first = await Promise.race([
+    dashboard.waitFor({ timeout: 30_000 }).then(() => "dashboard" as const),
+    refused.waitFor({ timeout: 30_000 }).then(() => "refused" as const),
+  ]).catch(() => "timeout" as const);
+  if (first === "dashboard") return;
+  if (first === "refused") {
+    const message = (await refused.innerText({ timeout: 2_000 }).catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 200);
+    throw new Error(`Sign-in as ${c.email} was refused: ${message || "the login page showed an error"}`);
+  }
+  throw new Error(`Sign-in as ${c.email} did not reach the dashboard within 30 s and the login page showed no error (still on ${new URL(page.url()).pathname}).`);
 }
 
 const WRITE_CONTROL = /^(import|add note|tag|edit|unlock|delete|new campaign|mark as final|approve|reject|disable|temp password|add tag|remove tag)\b/i;
