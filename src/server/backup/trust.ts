@@ -5,6 +5,9 @@
 //   BACKUP_SIGNERS            Ed25519 verify keys of the two writers: the cron (Vercel) and backup:now (Mac)
 import type { TrustedSigner } from "./envelope";
 
-export const BACKUP_ENCRYPTION_KEY_ID: string | null = null;
+export const BACKUP_ENCRYPTION_KEY_ID: string | null = "f18bd97e4eb960e6";
 
-export const BACKUP_SIGNERS: readonly TrustedSigner[] = [];
+export const BACKUP_SIGNERS: readonly TrustedSigner[] = [
+  { name: "cron", publicKey: "MCowBQYDK2VwAyEASqy2QEDaHQf+8fxJtmfXcDf5vA+QEDTInR8f7LIUp+U=" },
+  { name: "mac", publicKey: "MCowBQYDK2VwAyEAbBViLLC3tfrLnS+TuX12EcQVNTcBDhpFNNruyY80GOg=" },
+];
