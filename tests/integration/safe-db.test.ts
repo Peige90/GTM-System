@@ -74,7 +74,8 @@ describe("failed queries never expose values (H1)", () => {
     expect(atCommit.error).toMatchObject({ code: "23505", constraint: "accounts_account_key_key" });
     const nested = await printed(() => db.transaction((tx) => tx.transaction((t2) => t2.execute(sql`SELECT ${MARKERS[2]}::uuid`))));
     expect(findLeaks("output", nested.output)).toEqual([]);
-    const left = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.accounts`);
+    // Only this test's own rows (marker key / company): other files write gtm.accounts in the shared database meanwhile.
+    const left = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM gtm.accounts WHERE account_key = ${MARKERS[0]} OR company = ${MARKERS[1]}`);
     expect(left.rows[0]!.n).toBe(0);
   });
 
