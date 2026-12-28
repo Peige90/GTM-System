@@ -20,3 +20,11 @@ test("the app reaches its database (cron cleanup as gtm_app)", async ({ request 
   const ok = await request.get("/api/cron/daily", { headers: { authorization: `Bearer ${process.env.E2E_CRON_SECRET}` } });
   expect(ok.status()).toBe(200);
 });
+
+test("the backup access endpoint needs no session (no redirect to /login) and answers 503, no-store, while BACKUP_ACCESS_KEY is unset", async ({ request }) => {
+  const res = await request.post("/api/backup/access", { data: { op: "list" }, maxRedirects: 0 });
+  expect(res.status()).toBe(503);
+  expect(res.headers()["cache-control"]).toBe("no-store");
+  expect(await res.json()).toEqual({ code: "NOT_CONFIGURED" });
+  expect((await request.get("/api/backup/access", { maxRedirects: 0 })).status()).toBe(405);
+});
