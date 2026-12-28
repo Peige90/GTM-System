@@ -2,7 +2,7 @@
 // route handlers and the Better Auth paths that stay enabled. A test checks
 // that the app directory and the Better Auth instance match this list.
 
-export type Access = "public" | "user" | "user:password-change" | "admin" | "cron";
+export type Access = "public" | "user" | "user:password-change" | "admin" | "cron" | "backup-key";
 
 /** Pages under src/app, by route. `public` pages still redirect signed-in users where useful. */
 export const PAGES = {
@@ -74,6 +74,8 @@ export const ACTIONS = {
 export const ROUTES = {
   "/api/auth/[...all]": "public",
   "/api/cron/daily": "cron",
+  // The Mac reads backups by OIDC through the app (28/12): HMAC-signed with BACKUP_ACCESS_KEY, no session.
+  "/api/backup/access": "backup-key",
   "/api/import/upload": "admin",
   // G5 (M6): data export and recovery file.
   "/api/export": "admin",

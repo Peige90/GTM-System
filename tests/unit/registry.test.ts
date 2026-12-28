@@ -94,6 +94,7 @@ describe("entry-point registry (P-4)", () => {
       const access = ROUTES[route as keyof typeof ROUTES] as Access;
       const src = readFileSync(path.join(appDir, "api", file), "utf8");
       if (access === "cron") expect(src, route).toMatch(/if \(!isCronAuthorized\(request\.headers\.get\("authorization"\), process\.env\.CRON_SECRET\)\)/);
+      else if (access === "backup-key") expect(src, route).toMatch(/^\s*return handleBackupAccess\(request, backupAccessDeps\(process\.env\.BACKUP_ACCESS_KEY\)\);$/m);
       else if (access !== "public") expect(src, route).toMatch(/routeGuard\(/);
     }
   });

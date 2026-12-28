@@ -6,8 +6,9 @@ import { config, proxy } from "@/proxy";
 const matcher = new RegExp(`^${config.matcher[0]}$`);
 
 describe("proxy (cookie-presence redirect, not a security layer)", () => {
-  it("does not run on API routes, including /api/cron/daily", () => {
+  it("does not run on API routes, including /api/cron/daily and /api/backup/access", () => {
     expect(matcher.test("/api/cron/daily")).toBe(false);
+    expect(matcher.test("/api/backup/access")).toBe(false);
     expect(matcher.test("/api/auth/sign-in/email")).toBe(false);
     expect(matcher.test("/_next/static/chunk.js")).toBe(false);
     expect(matcher.test("/")).toBe(true);
