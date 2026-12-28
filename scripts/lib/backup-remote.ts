@@ -40,7 +40,9 @@ export function isBlobDownloadUrl(url: URL, storeId: string): boolean {
 
 /** A minute, plus one second per 128 KiB of the listed size (a 256 MB backup: about 35 minutes). */
 export function downloadTimeoutMs(size: number): number {
-  return 60_000 + Math.ceil(size / (128 * 1024)) * 1000;
+  // The size comes from the server's listing: clamp it so a bad value cannot make the timeout throw or run for hours.
+  const s = Number.isFinite(size) && size > 0 ? Math.min(size, MAX_BACKUP_FILE_BYTES) : 0;
+  return 60_000 + Math.ceil(s / (128 * 1024)) * 1000;
 }
 
 function explain(status: number, code: unknown): string {

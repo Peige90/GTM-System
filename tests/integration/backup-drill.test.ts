@@ -384,7 +384,9 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
   }, 120_000);
 
   it("a file already under today's name must verify (pinned signer, pinned key, signed that day); otherwise the run fails and deletes nothing", async () => {
-    const as = { connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }), publicKey: keys.publicKey, ...signed, vercelEnv: undefined, now: new Date("2027-03-10T19:00:00Z") };
+    // The Mac key is pinned (restore accepts it), but the store only ever holds cron-signed files.
+    const macSigner = generateSigningKeyPair();
+    const as = { connectionString: url(inject("ownerUrl"), srcDb, { name: "gtm_backup", password: backupPassword }), publicKey: keys.publicKey, ...signed, pinnedSigners: [...pinnedSigners, { name: "mac", publicKey: macSigner.verifyKey }], vercelEnv: undefined, now: new Date("2027-03-10T19:00:00Z") };
     const today = `${BACKUP_PREFIX}gtm-2027-03-10.gtmbak`;
     const old = `${BACKUP_PREFIX}gtm-2026-01-01.gtmbak`;
     const plain = new TextEncoder().encode("{}");
@@ -392,6 +394,7 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
       ["garbage", new Uint8Array([1, 2, 3]), /does not verify/],
       ["an unpinned signer", encryptBackup(plain, { publicKey: keys.publicKey, signingKey: generateSigningKeyPair().signingKey }, as.now), /does not verify.*unknown signer/],
       ["an old genuine file renamed", encryptBackup(plain, { publicKey: keys.publicKey, signingKey: cronSigner.signingKey }, new Date("2027-01-02T19:00:00Z")), /signed on 2027-01-02 \(rollback\)/],
+      ["a genuine file signed by the Mac key", encryptBackup(plain, { publicKey: keys.publicKey, signingKey: macSigner.signingKey }, as.now), /does not verify.*unknown signer/],
       ["another encryption key", encryptBackup(plain, { publicKey: generateBackupKeyPair().publicKey, signingKey: cronSigner.signingKey }, as.now), /another key/],
     ];
     for (const [what, bytes, why] of planted) {

@@ -85,7 +85,8 @@ export async function runDailyBackup(deps: DailyBackupDeps): Promise<DailyBackup
         return plan.delete.length;
       };
       if (existing.some((b) => b.pathname === pathname)) {
-        await assertGenuine(deps.store, pathname, deps.pinnedSigners ?? BACKUP_SIGNERS, pinned);
+        // Only the cron writes the store: a genuine Mac-signed file (another host's backup) must not hold the day.
+        await assertGenuine(deps.store, pathname, (deps.pinnedSigners ?? BACKUP_SIGNERS).filter((s) => s.name === "cron"), pinned);
         return { status: "exists", pathname, deleted: await retention(existing.map((b) => b.pathname)) };
       }
       const backup = await backupDatabase(client, { now, host: new URL(deps.connectionString).hostname });

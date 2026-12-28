@@ -253,6 +253,9 @@ describe("the remote store", () => {
   it("download timeouts grow with the listed size", () => {
     expect(downloadTimeoutMs(0)).toBe(60_000);
     expect(downloadTimeoutMs(256 * 1024 * 1024)).toBe(60_000 + 2048_000);
+    // A bad listed size is clamped instead of throwing or waiting for hours.
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) expect(downloadTimeoutMs(bad)).toBe(60_000);
+    expect(downloadTimeoutMs(10 * 1024 * 1024 * 1024)).toBe(60_000 + 2048_000);
   });
 });
 
