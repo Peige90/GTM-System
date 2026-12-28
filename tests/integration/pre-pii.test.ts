@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { Sql } from "../../scripts/lib/db-checks";
 import { runMigrations } from "../../scripts/lib/migrate";
 import { type Fingerprint, SYSTEM_DATABASES, databaseNames, fingerprint, forensicChecks } from "../../scripts/lib/pre-pii";
+import { dropDatabaseWhenIdle } from "../support/drop-db";
 
 const suffix = randomBytes(4).toString("hex");
 const admin = new Pool({ connectionString: inject("ownerUrl"), max: 1 });
@@ -39,7 +40,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await target.end();
-  for (const db of [baseDb, targetDb]) await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+  for (const db of [baseDb, targetDb]) await dropDatabaseWhenIdle(admin, db);
   await admin.end();
 });
 

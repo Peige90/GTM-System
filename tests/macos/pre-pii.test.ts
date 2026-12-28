@@ -16,13 +16,14 @@ import { assertPiiGate, readPrePiiKey, writePrePiiPass } from "../../scripts/lib
 import { forensicChecks } from "../../scripts/lib/pre-pii";
 import { addGenericPassword } from "../../scripts/setup/keychain-write";
 import { throwawayKeychain } from "./throwaway-keychain";
+import { dropDatabaseWhenIdle } from "../support/drop-db";
 
 const kc = throwawayKeychain();
 const admin = new Pool({ connectionString: inject("ownerUrl"), max: 1 });
 const db = `gtm_pp_mac_${randomBytes(4).toString("hex")}`;
 afterAll(async () => {
   kc.cleanup();
-  await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+  await dropDatabaseWhenIdle(admin, db);
   await admin.end();
 });
 

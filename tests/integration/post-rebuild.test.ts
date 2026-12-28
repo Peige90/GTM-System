@@ -11,6 +11,7 @@ import { runMigrations } from "../../scripts/lib/migrate";
 import { POST_REBUILD_BAN_REASON, postRebuild } from "../../scripts/lib/post-rebuild-core";
 import { hashEmail } from "@/server/auth/policy";
 import { strongPassword, uniqueEmail } from "./helpers";
+import { dropDatabaseWhenIdle } from "../support/drop-db";
 
 const admin = new Pool({ connectionString: inject("ownerUrl"), max: 1 });
 const dbName = `gtm_rebuild_${randomBytes(4).toString("hex")}`;
@@ -29,7 +30,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await pool.end();
-  await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  await dropDatabaseWhenIdle(admin, dbName);
   await admin.end();
 });
 

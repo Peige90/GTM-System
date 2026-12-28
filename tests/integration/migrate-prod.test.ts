@@ -4,11 +4,12 @@ import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { migrateWithBackup, readEnvironmentLabel } from "../../scripts/lib/migrate";
+import { dropDatabaseWhenIdle } from "../support/drop-db";
 
 const admin = new Pool({ connectionString: inject("ownerUrl"), max: 1 });
 const created: string[] = [];
 afterAll(async () => {
-  for (const db of created) await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => {});
+  for (const db of created) await dropDatabaseWhenIdle(admin, db).catch(() => {});
   await admin.end();
 });
 

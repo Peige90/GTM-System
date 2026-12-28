@@ -36,6 +36,7 @@ import { setStatus } from "@/server/services/records";
 import { bulkTag } from "@/server/services/tags";
 import { freePort } from "../support/test-db";
 import { serviceCtx } from "../support/business-fixture";
+import { dropDatabaseWhenIdle } from "../support/drop-db";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const suffix = randomBytes(4).toString("hex");
@@ -63,22 +64,6 @@ let src: Pool;
 let backup: Backup;
 let encrypted: Uint8Array;
 
-/**
- * DROP ... WITH (FORCE) terminates any backend still connected. A pg Pool's
- * end() can resolve while a client's own disconnect is still in flight; the
- * server-side termination then reaches that client with no error listener and
- * surfaces as an unhandled 57P01 (seen once in CI). Wait until the database has
- * no backends left, then drop it.
- */
-async function dropWhenIdle(db: string): Promise<void> {
-  for (let i = 0; i < 100; i++) {
-    const { rows } = await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", [db]);
-    if (rows[0]!.n === 0) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
-}
-
 /** A fresh, empty Postgres for the restore: a new embedded cluster (dev Mac) or a new database on the CI server. */
 async function freshTarget(): Promise<{ url: string; stop: () => Promise<void> }> {
   const roles = async (u: string) => {
@@ -92,7 +77,7 @@ async function freshTarget(): Promise<{ url: string; stop: () => Promise<void> }
   const db = `gtm_bk_dst_${randomBytes(4).toString("hex")}`;
   if (process.env.TEST_PG_OWNER_URL) {
     await admin.query(`CREATE DATABASE ${db}`);
-    return { url: url(inject("ownerUrl"), db), stop: () => dropWhenIdle(db) };
+    return { url: url(inject("ownerUrl"), db), stop: () => dropDatabaseWhenIdle(admin, db) };
   }
   const dir = await mkdtemp(path.join(tmpdir(), "gtm-restore-"));
   const port = await freePort();
@@ -176,7 +161,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await src.end();
-  await dropWhenIdle(srcDb);
+  await dropDatabaseWhenIdle(admin, srcDb);
   await admin.end();
 });
 
@@ -373,7 +358,7 @@ describe("P-11 / AC-19 restore drill (encrypted app backup)", () => {
       }
     } finally {
       await pool.end();
-      await dropWhenIdle(db);
+      await dropDatabaseWhenIdle(admin, db);
     }
   }, 120_000);
 
