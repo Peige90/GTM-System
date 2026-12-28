@@ -7,7 +7,7 @@ Nguyên tắc chung (áp cho mọi phase):
 
 - **Không bao giờ** dán mật khẩu/secret vào chat, terminal, file `.env`, ghi chú, SQL editor hay issue. Secret được sinh thẳng vào Keychain và chỉ đi ra qua stdin của tiến trình con hoặc kết nối TLS.
 - Mọi thao tác tài khoản trên web (tạo/đổi mật khẩu, MFA, nối/gỡ tích hợp, xoá biến) là **bạn** làm.
-- Khi macOS hỏi quyền đọc Keychain cho `gtm-admin`, `gtm-auth-secret`, `gtm-pre-pii-key`, `gtm-backup-private-key`, `gtm-backup-cron-signing-key`, `gtm-backup-mac-signing-key` hoặc `gtm-blob-token`: chỉ bấm **Allow**. **Không bấm "Always Allow"** (bấm là `security` được tin vĩnh viễn, mất lớp bảo vệ; doctor sẽ báo FAIL).
+- Khi macOS hỏi quyền đọc Keychain cho `gtm-admin`, `gtm-auth-secret`, `gtm-pre-pii-key`, `gtm-backup-private-key`, `gtm-backup-cron-signing-key`, `gtm-backup-mac-signing-key` hoặc `gtm-backup-access-key`: chỉ bấm **Allow**. **Không bấm "Always Allow"** (bấm là `security` được tin vĩnh viễn, mất lớp bảo vệ; doctor sẽ báo FAIL).
 - Lệnh ghi vào production (`db:migrate:prod`, `setup:roles`, `setup:vercel-env`, `create-admin`, `unlock-user`, `post-rebuild`) hỏi bạn **gõ lại tên database** (`neondb`). Không có cờ bỏ qua.
 - Push lên `main` = deploy production. Chỉ push khi bạn chủ động muốn.
 - Chạy `pnpm setup:doctor` bất cứ lúc nào: chỉ đọc, in PASS / WARN / FAIL / TODO kèm cách sửa, không in secret. WARN = rủi ro bạn đã chấp nhận, không chặn.
@@ -85,7 +85,7 @@ Không còn bước này: backup giờ do app tự làm (cron hằng ngày → B
 Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings → General → AirDrop & Handoff → tắt "Allow Handoff between this Mac and your iCloud devices") để clipboard không đồng bộ sang iPhone/iPad, và **tạm dừng mọi trình quản lý clipboard** (Raycast, Alfred, Paste, Maccy…) để chúng không lưu lịch sử. Bật lại sau phase 4.
 
 1. `pnpm setup:keychain`
-   - Sinh thẳng vào Keychain (bỏ qua item đã có, **không bao giờ ghi đè**): `gtm-app`, `gtm-backup`, `gtm-cron-secret`, `gtm-auth-secret` và `gtm-pre-pii-key` (hai item này ACL hỏi mỗi lần đọc), và **cặp khoá backup** RSA 4096: `gtm-backup-private-key` (khoá giải mã, ACL hỏi mỗi lần đọc, **không bao giờ rời Mac**) + `gtm-backup-public-key` (khoá công khai, không bí mật, đẩy lên Vercel ở phase 5), và **hai cặp khoá ký** Ed25519: `gtm-backup-cron-signing-key` (đẩy lên Vercel ở phase 5 cho cron) và `gtm-backup-mac-signing-key` (chỉ cho `backup:now` trên Mac), cả hai ACL hỏi mỗi lần đọc, kèm khoá kiểm chữ ký (`…-verify-key`, không bí mật). Đã chạy phase 4 từ trước: `pnpm setup:keychain --backup-key` chỉ tạo các khoá backup.
+   - Sinh thẳng vào Keychain (bỏ qua item đã có, **không bao giờ ghi đè**): `gtm-app`, `gtm-backup`, `gtm-cron-secret`, `gtm-auth-secret`, `gtm-pre-pii-key` và `gtm-backup-access-key` (ba item sau ACL hỏi mỗi lần đọc; `gtm-backup-access-key` là khoá ký các yêu cầu `backup:status`/`backup:pull` gửi tới app, đẩy lên Vercel ở phase 5), và **cặp khoá backup** RSA 4096: `gtm-backup-private-key` (khoá giải mã, ACL hỏi mỗi lần đọc, **không bao giờ rời Mac**) + `gtm-backup-public-key` (khoá công khai, không bí mật, đẩy lên Vercel ở phase 5), và **hai cặp khoá ký** Ed25519: `gtm-backup-cron-signing-key` (đẩy lên Vercel ở phase 5 cho cron) và `gtm-backup-mac-signing-key` (chỉ cho `backup:now` trên Mac), cả hai ACL hỏi mỗi lần đọc, kèm khoá kiểm chữ ký (`…-verify-key`, không bí mật). Đã chạy phase 4 từ trước: `pnpm setup:keychain --backup-key` chỉ tạo các khoá backup.
    - Lệnh **ghi khoá công khai vào `src/server/backup/trust.ts`** (key id mã hoá + hai khoá kiểm chữ ký; không có gì bí mật). **Commit và deploy file đó**: chưa ghim thì cron không ghi backup và `restore` từ chối mọi file. Không bao giờ thay khoá trong file mà không có lý do (doctor FAIL khi Keychain và file lệch nhau).
    - **Cất một bản khoá giải mã ngoài máy ngay** (bắt buộc): Keychain Access → tìm `gtm-backup-private-key` → mở → tick "Show password" (macOS hỏi mật khẩu máy) → copy → dán vào trình quản lý mật khẩu (ghi chú bảo mật, tên "GTM backup private key", kèm key id script in ra) → xoá clipboard (`pbcopy </dev/null`). Mất Mac **và** mất bản này = mọi backup không đọc được, không ai (kể cả Vercel) khôi phục được.
    - Mật khẩu `neondb_owner` (theo quyết định 17/12: không reset) lấy từ **biến tích hợp trên Vercel**: Vercel → project GTM → Settings → Environment Variables → `PGPASSWORD` (hoặc phần mật khẩu trong `DATABASE_URL_UNPOOLED`, giữa `neondb_owner:` và `@`) → **Reveal** → copy **chỉ mật khẩu**. Script giải thích nguồn này một lần, bạn nhấn Enter ⇒ script đọc clipboard, lưu `gtm-admin` (ACL hỏi mỗi lần đọc), **xoá clipboard**. Không có câu hỏi "đã reset chưa".
@@ -100,7 +100,7 @@ Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings �
 
 ## Phase 5 — Biến môi trường Vercel
 
-`pnpm setup:vercel-env --target production` → **gõ lại tên database** (`neondb`, như các lệnh ghi khác; chọn tên database thay vì tên project Vercel để mọi lệnh production hỏi cùng một thứ). macOS hỏi quyền đọc `gtm-auth-secret`: bấm **Allow**. Đẩy lên **Production** qua stdin, không xuống dòng:
+`pnpm setup:vercel-env --target production` → **gõ lại tên database** (`neondb`, như các lệnh ghi khác; chọn tên database thay vì tên project Vercel để mọi lệnh production hỏi cùng một thứ). macOS hỏi quyền đọc `gtm-auth-secret`, `gtm-backup-cron-signing-key`, `gtm-backup-access-key`: bấm **Allow**. Đẩy lên **Production** qua stdin, không xuống dòng:
 
 | Biến | Giá trị | Loại |
 |---|---|---|
@@ -113,21 +113,25 @@ Trước khi chạy: **tắt Handoff / Universal Clipboard** (System Settings �
 | `GTM_BACKUP_DATABASE_URL` | host **direct**, role chỉ đọc `gtm_backup`, mật khẩu Keychain, `?channel_binding=require` (cron backup) | secret |
 | `GTM_BACKUP_PUBLIC_KEY` | Keychain `gtm-backup-public-key` (chỉ khoá công khai: Vercel ghi được backup, không đọc được; cron từ chối khoá khác khoá ghim) | config |
 | `GTM_BACKUP_SIGNING_KEY` | Keychain `gtm-backup-cron-signing-key` (khoá ký backup của cron) | secret |
+| `BACKUP_ACCESS_KEY` | Keychain `gtm-backup-access-key` (app kiểm chữ ký HMAC của `backup:status`/`backup:pull` tại `POST /api/backup/access`; thiếu thì endpoint trả 503) | secret |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Keychain `gtm-google-client-id` / `gtm-google-client-secret`, **chỉ khi đã có cả hai** (phase 9; không có thì lệnh in "skipped") | config / secret |
 
 - **Kiểm:** cuối lệnh in kết quả `vercel env ls`; doctor: "app variables only in Production" và "Production variables set" PASS. Biến tích hợp Neon được chấm theo phase 0 (WARN ở Production là bình thường).
 - **Dự phòng** nếu CLI lỗi: nhập tay trong dashboard Vercel (Settings → Environment Variables, chỉ Production), không để ký tự xuống dòng ở cuối. Cách này **làm lộ secret**: bạn phải mở Keychain Access, bấm "Show password" (secret hiện trên màn hình) và copy qua clipboard. Làm với Handoff và trình quản lý clipboard đang tắt; xong thì **xoá clipboard** (`pbcopy </dev/null`). `APP_DATABASE_URL` phải đúng dạng `postgresql://gtm_app:<mật khẩu>@<host pooled>/neondb?channel_binding=require`.
 - **Cấm:** đặt biến ở Preview/Development; dán secret vào chat hay file.
 
-## Phase 5b — Blob store private cho backup (quyết định 27/12)
+## Phase 5b — Blob store private cho backup (quyết định 27/12; xác thực OIDC từ 28/12)
+
+Vercel Blob giờ xác thực bằng **OIDC**: function của app tự có token ngắn hạn cho từng request, **không có token tĩnh nào để copy** (CLI 69.2.0 in "Success" cho `--add-rw-token` nhưng không ghi `BLOB_READ_WRITE_TOKEN`). Mac không gọi Blob trực tiếp nữa: `backup:status` và `backup:pull` hỏi app qua `POST /api/backup/access` (ký HMAC bằng `gtm-backup-access-key`), app trả danh sách hoặc một URL tải có chữ ký, hạn 10 phút, chỉ GET đúng một file.
 
 1. Vercel → **Storage** → **Create** → **Blob** → đặt tên (ví dụ `gtm-backups`), chọn **Private** (không phải Public), vùng gần `cle1` (US East).
-2. Tab **Projects** của store → **Connect Project** → chọn project GTM → environments **chỉ Production** → giữ tiền tố biến mặc định (biến tên `BLOB_READ_WRITE_TOKEN`). Đây là store **riêng** cho backup; không dùng chung cho thứ khác.
-3. Token cho Mac (để tải backup về khi cần): trong trang store, copy `BLOB_READ_WRITE_TOKEN` (dạng `vercel_blob_rw_…`, chỉ token) → `pnpm setup:keychain --blob-token` (đọc clipboard một lần, lưu `gtm-blob-token` ACL hỏi mỗi lần đọc, xoá clipboard).
+2. Nối store vào project: tab **Projects** của store → **Connect Project** → project GTM → environments **chỉ Production** (hoặc `pnpm vercel storage connect` rồi chỉnh environments trong dashboard). Việc nối thêm biến `BLOB_STORE_ID` (và `BLOB_WEBHOOK_PUBLIC_KEY`), **không có token để copy**. Đây là store **riêng** cho backup; không dùng chung cho thứ khác.
+3. `pnpm setup:keychain` (tạo `gtm-backup-access-key` nếu chưa có; item cũ giữ nguyên) rồi `pnpm setup:vercel-env --target production` (đẩy `BACKUP_ACCESS_KEY`).
 4. **Redeploy** production (biến mới chỉ có hiệu lực sau deploy).
-- **Kiểm:** doctor: `GTM_BACKUP_DATABASE_URL`, `GTM_BACKUP_PUBLIC_KEY`, `GTM_BACKUP_SIGNING_KEY` và `BLOB_READ_WRITE_TOKEN` có ở Production; Keychain `gtm-blob-token` PASS; "Backup keys pinned" PASS. Hôm sau (sau 19:00–19:59 UTC): `pnpm backup:status` PASS; `pnpm backup:pull` tải, kiểm chữ ký và giải mã được bản đó. Sau đó **mỗi tuần** `pnpm backup:status`.
-- **Rủi ro đã chấp nhận:** Blob nằm chung tài khoản Vercel với app; token ghi của app xoá được backup. Vì vậy giữ 14 bản theo ngày + 8 theo tuần, và thỉnh thoảng `pnpm backup:pull` để có bản trên Mac.
-- **Cấm:** store Public; nối store vào Preview/Development; đưa khoá giải mã lên Vercel hay vào chat.
+- **Kiểm:** doctor: `GTM_BACKUP_DATABASE_URL`, `GTM_BACKUP_PUBLIC_KEY`, `GTM_BACKUP_SIGNING_KEY`, `BACKUP_ACCESS_KEY` có ở Production ("Production variables set" PASS); "Backup Blob store connected to Production (BLOB_STORE_ID, OIDC)" PASS (WARN nếu store còn nối Preview/Development: deploy ở đó cũng chạm được backup bằng OIDC); Keychain `gtm-backup-access-key` PASS; "Backup keys pinned" PASS. Hôm sau (sau 19:00–19:59 UTC): `pnpm backup:status` PASS; `pnpm backup:pull` tải, kiểm chữ ký và giải mã được bản đó. Sau đó **mỗi tuần** `pnpm backup:status`.
+- **Lỗi thường gặp:** `backup:status` báo "refused the signature" ⇒ `BACKUP_ACCESS_KEY` trên Vercel khác Keychain: chạy lại bước 3–4. "no BACKUP_ACCESS_KEY yet" (503) ⇒ chưa đẩy biến hoặc chưa redeploy. "request time" ⇒ đồng hồ Mac lệch quá 120 giây.
+- **Rủi ro đã chấp nhận:** Blob nằm chung tài khoản Vercel với app; function của app (OIDC) xoá được backup. Vì vậy giữ 14 bản theo ngày + 8 theo tuần, và thỉnh thoảng `pnpm backup:pull` để có bản trên Mac. Ai có `BACKUP_ACCESS_KEY` chỉ **đọc** được file đã mã hoá (không ghi, không xoá, không giải mã).
+- **Cấm:** store Public; nối store vào Preview/Development; tạo lại `BLOB_READ_WRITE_TOKEN` (doctor FAIL khi còn biến này); đưa khoá giải mã lên Vercel hay vào chat.
 
 ## Phase 6 — Gate M0.11 (P-7)
 
@@ -207,7 +211,7 @@ Cách app xử lý:
 
 ## Còn lại cho G7 (bạn làm, theo thứ tự)
 
-1. Phase 1–8 ở trên nếu chưa xong (phase 9 Google tuỳ chọn), **gồm phase 5b mới** (Blob store private + `setup:keychain --blob-token`) và cất bản khoá giải mã backup ngoài máy (phase 4). Không còn bước cài Homebrew/libpq (U6 bỏ). Trong bootstrap: `pnpm seed-goals --target production`.
+1. Phase 1–8 ở trên nếu chưa xong (phase 9 Google tuỳ chọn), **gồm phase 5b mới** (Blob store private nối bằng OIDC + `gtm-backup-access-key` / `BACKUP_ACCESS_KEY`) và cất bản khoá giải mã backup ngoài máy (phase 4). Không còn bước cài Homebrew/libpq (U6 bỏ). Trong bootstrap: `pnpm seed-goals --target production`.
 2. **Đóng băng Excel** từ đây tới bước 8 (không sửa workbook).
 3. **G7a:** `pnpm parity:real` (đổi file thì `--accept-new-source`, ghi số đếm mới).
 4. **G7b (production chưa có dữ liệu khách hàng):** `pnpm smoke:prod --target production --mode pre-data --viewer <email viewer thử>` (tạo một tài khoản viewer thử trên trang Register, duyệt ở Users); `pnpm check:db --target production`; `pnpm smoke:prod --target production --perf --admin <email admin tạm> --no-import` (thời gian chuyển trang, G4; admin tạm có mật khẩu như phase 7 bước 4, khoá ngay sau đó); `pnpm backup:now` + `pnpm restore <file>`; diễn tập dựng lại vào một database tạm không nối project (operations §1.4, rồi xoá) và branch con (§1.2: tạo, `backup:now --host`, xoá); `pnpm vercel env ls`.
