@@ -127,6 +127,39 @@ describe("post-rebuild", () => {
     await expect(createAdmin(pool, { email: (await pool.query("SELECT email FROM gtm.auth_user WHERE id = $1", [ids.viewer])).rows[0].email, name: "V", password: strongPassword() }, key)).rejects.toThrow(/already exists/);
   });
 
+  it("a --google-only admin made by the command is kept (nothing to remove) and can then get a fallback password; other refusals stay", async () => {
+    const repo = path.resolve(import.meta.dirname, "../..");
+    const createAdminCli = (args: string[]) =>
+      promisify(execFile)(process.execPath, ["--import", "tsx", "scripts/create-admin.ts", ...args], {
+        cwd: repo,
+        env: { NODE_ENV: "test", PATH: process.env.PATH, HOME: process.env.HOME, GTM_LOCAL_DATABASE_URL: dbUrl, BETTER_AUTH_SECRET: key },
+      });
+    const email = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
+    // Refused before the database is opened: not @gmail.com, or a password-mode flag.
+    await expect(createAdminCli(["--google-only", "--email", uniqueEmail("g-only"), "--name", "W"])).rejects.toMatchObject({ stderr: expect.stringMatching(/needs an @gmail\.com address/) });
+    await expect(createAdminCli(["--email", email])).rejects.toMatchObject({ stderr: expect.stringMatching(/go with --google-only/) });
+    // No terminal: the password mode refuses; --google-only asks nothing.
+    await expect(createAdminCli([])).rejects.toMatchObject({ stderr: expect.stringMatching(/interactive terminal/) });
+    const { stdout } = await createAdminCli(["--google-only", "--email", email, "--name", "Owner Synthetic"]);
+    expect(stdout).toMatch(/Google-only admin created \(no password\).*SETUP\.md phase 9/);
+    await expect(createAdminCli(["--google-only", "--email", email])).rejects.toMatchObject({ stderr: expect.stringMatching(/already exists/) });
+    const id = (await pool.query("SELECT id FROM gtm.auth_user WHERE email = $1 AND role = 'admin' AND status = 'approved' AND NOT banned AND email_verified", [email])).rows[0].id as string;
+    expect((await pool.query("SELECT count(*)::int AS n FROM gtm.auth_account WHERE user_id = $1", [id])).rows[0].n).toBe(0);
+
+    // post-rebuild keeps it like any approved admin: it had no sign-in method to remove.
+    const r = await postRebuild(pool, email, key);
+    expect(r).toMatchObject({ keptUserId: id, accountsRemoved: 0 });
+    expect((await pool.query("SELECT id FROM gtm.auth_user WHERE status = 'approved'")).rows).toEqual([{ id }]);
+    // Without any sign-in method, create-admin's password mode (same email) adds a fallback password, once.
+    expect((await createAdmin(pool, { email, name: "Owner Synthetic", password: strongPassword() }, key)).userId).toBe(id);
+    expect((await pool.query("SELECT provider_id FROM gtm.auth_account WHERE user_id = $1", [id])).rows).toEqual([{ provider_id: "credential" }]);
+    await expect(createAdmin(pool, { email, name: "Owner Synthetic", password: strongPassword() }, key)).rejects.toThrow(/already exists/);
+    expect((await pool.query("SELECT action, detail FROM gtm.user_audit WHERE target_user_id = $1 AND action LIKE 'create_admin%' ORDER BY created_at", [id])).rows).toEqual([
+      { action: "create_admin", detail: { script: "create-admin", google_only: true } },
+      { action: "create_admin_password", detail: { script: "create-admin", after: "post-rebuild" } },
+    ]);
+  });
+
   it("the command needs --keep and an explicit --target, and runs against a local database", async () => {
     const repo = path.resolve(import.meta.dirname, "../..");
     const run = (args: string[]) =>

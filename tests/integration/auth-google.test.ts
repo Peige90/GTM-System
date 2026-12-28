@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAccess } from "@/server/auth/apply-access";
 import { MAX_SESSION_AGE_MS, SESSION_EXPIRES_IN_S } from "@/server/auth/policy";
-import { createAdmin } from "../../scripts/lib/create-admin-core";
+import { createAdmin, createGoogleOnlyAdmin } from "../../scripts/lib/create-admin-core";
 import {
   BASE_URL,
   TEST_GOOGLE,
@@ -216,6 +216,41 @@ describe("Google sign-in: linking", () => {
     ]);
   });
 
+  it("a --google-only admin: the first Google sign-in links into it (same user, admin, no pending, no password); a password never signs in", async () => {
+    const email = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
+    const { userId } = await createGoogleOnlyAdmin(h.ownerPool, { email, name: "Owner Synthetic" }, h.secret);
+    expect((await signIn(h, email, strongPassword())).status).toBe(401);
+
+    const p = profile(email);
+    const res = await googleSignIn(p);
+    expect(res.cb.location).toBe("/");
+    const user = await sessionUser(res.sessionPair);
+    expect(user?.id).toBe(userId);
+    expect(await applyAccess(h.appDb, user, { admin: true })).toEqual({ kind: "ok", role: "admin" });
+    expect(await userRow(h, email)).toMatchObject({ id: userId, role: "admin", status: "approved", banned: false, ban_reason: null, email_verified: true });
+    expect((await h.ownerPool.query("SELECT count(*)::int AS n FROM gtm.auth_user WHERE lower(email) = $1", [email])).rows[0].n).toBe(1);
+    expect((await accounts(userId)).map((a) => [a.provider_id, a.account_id, a.password])).toEqual([["google", p.sub, null]]);
+    expect((await audits(userId)).map((a) => [a.action, a.actor_kind, a.detail])).toEqual([
+      ["create_admin", "script", { script: "create-admin", google_only: true }],
+      ["link_google", "user", { provider: "google", status: "approved", passwordRemoved: false, sessionsRevoked: 0 }],
+    ]);
+    // Still no password after the link; a returning Google sign-in adds nothing.
+    expect((await signIn(h, email, strongPassword())).status).toBe(401);
+    expect((await sessionUser((await googleSignIn(p)).sessionPair))?.id).toBe(userId);
+    expect((await accounts(userId)).map((a) => a.provider_id)).toEqual(["google"]);
+    // Once Google is linked, create-admin's password mode refuses (its re-password path needs no sign-in method left).
+    await expect(createAdmin(h.ownerPool, { email, name: "Owner Synthetic", password: strongPassword() }, h.secret)).rejects.toThrow(/already exists/);
+
+    // What post-rebuild leaves for a kept admin (every session and every sign-in method gone): the next Google sign-in links again.
+    await h.ownerPool.query("DELETE FROM gtm.auth_session WHERE user_id = $1", [userId]);
+    await h.ownerPool.query("DELETE FROM gtm.auth_account WHERE user_id = $1", [userId]);
+    const again = await googleSignIn(p);
+    expect(again.cb.location).toBe("/");
+    expect((await sessionUser(again.sessionPair))?.role).toBe("admin");
+    expect((await sessionUser(again.sessionPair))?.id).toBe(userId);
+    expect((await accounts(userId)).map((a) => a.provider_id)).toEqual(["google"]);
+  });
+
   it("an admin outside @gmail.com is not linked unless its Google sub is on GOOGLE_ADMIN_SUBS", async () => {
     const email = uniqueEmail("g-admin-workspace");
     const password = strongPassword();
@@ -347,9 +382,13 @@ describe("Google sign-in: linking", () => {
     const promoted = await registeredApprovedUser(h, "m-promoted");
     await h.ownerPool.query("UPDATE gtm.auth_user SET role = 'admin' WHERE email = $1", [promoted.email]);
     const viewer = await registeredApprovedUser(h, "m-viewer");
+    const googleOnly = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
+    const g = await createGoogleOnlyAdmin(h.ownerPool, { email: googleOnly, name: "Google-only Admin" }, h.secret);
+    await h.ownerPool.query("UPDATE gtm.auth_user SET email_verified = false WHERE id = $1", [g.userId]);
     await h.ownerPool.query(sql);
     await h.ownerPool.query(sql);
     expect(await userRow(h, scriptAdmin)).toMatchObject({ email_verified: true });
+    expect(await userRow(h, googleOnly)).toMatchObject({ email_verified: true });
     expect(await userRow(h, promoted.email)).toMatchObject({ email_verified: false });
     expect(await userRow(h, viewer.email)).toMatchObject({ email_verified: false });
   });

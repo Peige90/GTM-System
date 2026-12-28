@@ -3,16 +3,32 @@
 // never taken from argv and never logged. Production: owner role via the
 // direct host, HMAC key from Keychain "gtm-auth-secret", and you retype the
 // database name.
-import { createAdmin, validateNewAdmin } from "./lib/create-admin-core";
+//
+// pnpm create-admin --google-only --email <address>@gmail.com --name <name> [--target production]
+// (user request 28/12): an admin with no password at all, who signs in with
+// Google once Google sign-in is configured (SETUP.md phase 9).
+import { createAdmin, createGoogleOnlyAdmin, parseCreateAdminArgs, validateGoogleOnlyAdmin, validateNewAdmin } from "./lib/create-admin-core";
 import { ask, askHidden, confirmDatabase } from "./lib/prompt";
 import { openTarget, readHashKey } from "./lib/target-db";
 
 async function main() {
-  if (!process.stdin.isTTY) throw new Error("Run this in an interactive terminal (the password prompt must be hidden).");
+  const args = parseCreateAdminArgs(process.argv.slice(2));
+  if (args.googleOnly) {
+    const problem = validateGoogleOnlyAdmin(args);
+    if (problem) throw new Error(problem);
+  } else if (!process.stdin.isTTY) {
+    throw new Error("Run this in an interactive terminal (the password prompt must be hidden).");
+  }
   const target = openTarget();
   try {
     if (target.kind === "production") await confirmDatabase(target.database);
     const hashKey = readHashKey(target.kind);
+    const signIn = target.kind === "production" ? "GTM_PROD_URL/login" : "/login";
+    if (args.googleOnly) {
+      await createGoogleOnlyAdmin(target.pool, { email: args.email, name: args.name }, hashKey);
+      console.log(`Google-only admin created (no password). Sign in with Google at ${signIn} once Google sign-in is configured (SETUP.md phase 9).`);
+      return;
+    }
     const email = await ask("Admin email: ");
     const name = (await ask("Display name: ")) || "Admin";
     const password = await askHidden("Password (12-128 characters, hidden): ");
@@ -21,7 +37,7 @@ async function main() {
     const problem = validateNewAdmin({ email, name, password });
     if (problem) throw new Error(problem);
     await createAdmin(target.pool, { email, name, password }, hashKey);
-    console.log(target.kind === "production" ? "Admin created. Sign in at GTM_PROD_URL/login." : "Admin created. Sign in at /login.");
+    console.log(`Admin created. Sign in at ${signIn}.`);
   } finally {
     await target.pool.end();
   }

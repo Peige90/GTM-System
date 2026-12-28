@@ -1,7 +1,8 @@
 // M0.8 database privileges and the create-admin script core.
+import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { createAdmin } from "../../scripts/lib/create-admin-core";
+import { createAdmin, createGoogleOnlyAdmin } from "../../scripts/lib/create-admin-core";
 import { type Sql, catalogChecks } from "../../scripts/lib/db-checks";
 import { buildPoolConfig } from "@/server/db/pool-config";
 import { hashEmail } from "@/server/auth/policy";
@@ -150,5 +151,38 @@ describe("create-admin", () => {
       /BETTER_AUTH_SECRET/,
     );
     expect(await userRow(h, short)).toBeUndefined();
+  });
+
+  it("--google-only: an approved, verified admin with no sign-in method at all, the same create_admin audit and cleared failures", async () => {
+    const email = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
+    await h.ownerPool.query("INSERT INTO gtm.auth_failures (email_hash, count, locked_until) VALUES ($1, 9, now() + interval '1 hour')", [hashEmail(email, h.secret)]);
+
+    const { userId } = await createGoogleOnlyAdmin(h.ownerPool, { email: `  ${email.toUpperCase()} `, name: " Owner " }, h.secret);
+
+    expect(await userRow(h, email)).toMatchObject({ id: userId, name: "Owner", role: "admin", status: "approved", banned: false, ban_reason: null, email_verified: true, must_change_password: false });
+    expect((await h.ownerPool.query("SELECT count(*)::int AS n FROM gtm.auth_account WHERE user_id = $1", [userId])).rows[0].n).toBe(0);
+    const audit = await h.ownerPool.query("SELECT actor_kind, actor_user_id, action, target_label, detail FROM gtm.user_audit WHERE target_user_id = $1", [userId]);
+    // target_label = the stored email, as migration 0008 matches.
+    expect(audit.rows).toEqual([{ actor_kind: "script", actor_user_id: null, action: "create_admin", target_label: email, detail: { script: "create-admin", google_only: true } }]);
+    expect((await h.ownerPool.query("SELECT 1 FROM gtm.auth_failures WHERE email_hash = $1", [hashEmail(email, h.secret)])).rowCount).toBe(0);
+    // No password exists, so no password signs in.
+    expect((await signIn(h, email, strongPassword())).status).toBe(401);
+  });
+
+  it("--google-only refuses a non-@gmail.com address, an existing email (any user) and a short key, writing nothing", async () => {
+    const workspace = uniqueEmail("g-only-workspace");
+    await expect(createGoogleOnlyAdmin(h.ownerPool, { email: workspace, name: "W" }, h.secret)).rejects.toThrow(/needs an @gmail\.com address/);
+    expect(await userRow(h, workspace)).toBeUndefined();
+
+    const gmail = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
+    await expect(createGoogleOnlyAdmin(h.ownerPool, { email: gmail, name: "G" }, "")).rejects.toThrow(/BETTER_AUTH_SECRET/);
+    expect(await userRow(h, gmail)).toBeUndefined();
+
+    const { userId } = await createGoogleOnlyAdmin(h.ownerPool, { email: gmail, name: "G" }, h.secret);
+    await expect(createGoogleOnlyAdmin(h.ownerPool, { email: gmail, name: "G2" }, h.secret)).rejects.toThrow(/already exists/);
+    const withPassword = `owner.synthetic+${randomBytes(4).toString("hex")}@gmail.com`;
+    await createAdmin(h.ownerPool, { email: withPassword, name: "P", password: strongPassword() }, h.secret);
+    await expect(createGoogleOnlyAdmin(h.ownerPool, { email: withPassword, name: "P2" }, h.secret)).rejects.toThrow(/already exists/);
+    expect((await h.ownerPool.query("SELECT count(*)::int AS n FROM gtm.user_audit WHERE target_user_id = $1", [userId])).rows[0].n).toBe(1);
   });
 });

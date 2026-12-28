@@ -5,9 +5,37 @@ import type { Pool } from "pg";
 import { createDb } from "../../src/server/db/safe-db";
 import { auth_account, auth_user, userAudit } from "../../src/server/db/schema";
 import { clearFailures } from "../../src/server/auth/failures";
-import { PASSWORD_MAX, PASSWORD_MIN, normalizeEmail } from "../../src/server/auth/policy";
+import { PASSWORD_MAX, PASSWORD_MIN, mayLinkGoogleToAdmin, normalizeEmail } from "../../src/server/auth/policy";
 
 export type NewAdmin = { email: string; name: string; password: string };
+/** An admin who signs in with Google only: no password is asked for, generated or stored. */
+export type NewGoogleOnlyAdmin = { email: string; name: string };
+
+export type CreateAdminArgs = { googleOnly: false } | { googleOnly: true; email: string; name: string };
+
+const USAGE = "Usage: pnpm create-admin [--target production]  or  pnpm create-admin --google-only --email <address>@gmail.com --name <name> [--target production]";
+
+/** argv of scripts/create-admin.ts. --email and --name belong to --google-only; the password mode asks at the prompt. */
+export function parseCreateAdminArgs(argv: readonly string[]): CreateAdminArgs {
+  const values: Record<string, string> = {};
+  let googleOnly = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--google-only") googleOnly = true;
+    else if (a === "--target" || a === "--email" || a === "--name") {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith("--")) throw new Error(`${a} needs a value. ${USAGE}`);
+      values[a] = v;
+      i++;
+    } else throw new Error(`Unknown argument ${a}. ${USAGE}`);
+  }
+  if (!googleOnly) {
+    if (values["--email"] !== undefined || values["--name"] !== undefined) throw new Error(`--email and --name go with --google-only; without it the script asks at the prompt. ${USAGE}`);
+    return { googleOnly: false };
+  }
+  if (!values["--email"]) throw new Error(`--google-only needs --email. ${USAGE}`);
+  return { googleOnly: true, email: values["--email"], name: values["--name"] ?? "Admin" };
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -17,6 +45,34 @@ export function validateNewAdmin(input: NewAdmin): string | null {
   if (input.password.length < PASSWORD_MIN) return `The password needs at least ${PASSWORD_MIN} characters.`;
   if (input.password.length > PASSWORD_MAX) return `The password can have at most ${PASSWORD_MAX} characters.`;
   return null;
+}
+
+export function validateGoogleOnlyAdmin(input: NewGoogleOnlyAdmin): string | null {
+  const email = normalizeEmail(input.email);
+  if (!EMAIL_RE.test(email)) return "Enter a valid email address.";
+  if (!input.name.trim()) return "Enter a name.";
+  // No Google `sub` is known before the first sign-in, so GOOGLE_ADMIN_SUBS cannot vouch for it: only @gmail.com links.
+  if (!mayLinkGoogleToAdmin(email, "", [])) {
+    return "--google-only needs an @gmail.com address: Google links into an admin outside @gmail.com only when that Google account's sub is on GOOGLE_ADMIN_SUBS (SETUP.md phase 9, step 4b). Use create-admin without --google-only for this email.";
+  }
+  return null;
+}
+
+function adminUserValues(email: string, name: string, now: Date) {
+  return {
+    name: name.trim(),
+    email,
+    // The admin typed this email on the Mac with the owner role: treated as
+    // verified, so a later Google sign-in links without removing anything.
+    emailVerified: true,
+    role: "admin" as const,
+    status: "approved" as const,
+    banned: false,
+    banReason: null,
+    mustChangePassword: false,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 /**
@@ -46,23 +102,7 @@ export async function createAdmin(pool: Pool, input: NewAdmin, hashKey: string):
       await clearFailures(tx, email, hashKey);
       return { userId: u.id };
     }
-    const [user] = await tx
-      .insert(auth_user)
-      .values({
-        name: input.name.trim(),
-        email,
-        // The admin typed this email on the Mac with the owner role: treated as
-        // verified, so a later Google sign-in links without removing the password.
-        emailVerified: true,
-        role: "admin",
-        status: "approved",
-        banned: false,
-        banReason: null,
-        mustChangePassword: false,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning({ id: auth_user.id });
+    const [user] = await tx.insert(auth_user).values(adminUserValues(email, input.name, now)).returning({ id: auth_user.id });
     if (!user) throw new Error("Could not create the user.");
     await tx.insert(auth_account).values({
       accountId: user.id,
@@ -79,6 +119,40 @@ export async function createAdmin(pool: Pool, input: NewAdmin, hashKey: string):
       targetUserId: user.id,
       targetLabel: email,
       detail: { script: "create-admin" },
+    });
+    await clearFailures(tx, email, hashKey);
+    return { userId: user.id };
+  });
+}
+
+/**
+ * Google-only admin (user request 28/12): in one transaction, the same
+ * approved, unbanned, email-verified admin as createAdmin but with NO
+ * auth_account row, so nobody can sign in until that Gmail's first Google
+ * sign-in links into this user (prepareGoogleLink: @gmail.com admin, verified
+ * email, nothing removed). user_audit `create_admin` (actor_kind script, same
+ * target_label as migration 0008 matches) notes `google_only: true`; the
+ * email's failure counters are cleared. Any existing user with this email is
+ * refused, including an admin left without a sign-in method by post-rebuild.
+ */
+export async function createGoogleOnlyAdmin(pool: Pool, input: NewGoogleOnlyAdmin, hashKey: string): Promise<{ userId: string }> {
+  const problem = validateGoogleOnlyAdmin(input);
+  if (problem) throw new Error(problem);
+  if (!hashKey || hashKey.length < 32) throw new Error("BETTER_AUTH_SECRET (at least 32 characters) is required.");
+  const email = normalizeEmail(input.email);
+  const db = createDb(pool);
+  return db.transaction(async (tx) => {
+    const existing = await tx.select({ id: auth_user.id }).from(auth_user).where(eq(auth_user.email, email));
+    if (existing.length > 0) throw new Error("A user with this email already exists.");
+    const [user] = await tx.insert(auth_user).values(adminUserValues(email, input.name, new Date())).returning({ id: auth_user.id });
+    if (!user) throw new Error("Could not create the user.");
+    await tx.insert(userAudit).values({
+      actorKind: "script",
+      actorUserId: null,
+      action: "create_admin",
+      targetUserId: user.id,
+      targetLabel: email,
+      detail: { script: "create-admin", google_only: true },
     });
     await clearFailures(tx, email, hashKey);
     return { userId: user.id };
