@@ -22,8 +22,10 @@ export interface HiddenInput {
   value: string;
   /** Terminal control sequences or control characters that were dropped, not typed into the value. */
   ignored: number;
-  /** Characters removed by Backspace, Option+Backspace or Ctrl-U. Input methods (EVKey, OpenKey, Unikey…) send Backspaces too. */
+  /** Plain Backspaces that removed a character. Input methods (EVKey, OpenKey, Unikey…) rewrite keys by sending Backspaces. */
   deleted: number;
+  /** Characters skipped so far inside a string sequence (capped). */
+  skipped: number;
   /** An escape sequence that has started but not ended yet (it can span chunks). */
   pending: string;
   /** Inside a string sequence (OSC/DCS/APC: ESC ] … BEL or ESC \) or past an over-long CSI: skip until it ends. */
@@ -32,7 +34,7 @@ export interface HiddenInput {
 }
 
 export function hiddenInput(): HiddenInput {
-  return { value: "", ignored: 0, deleted: 0, pending: "", skip: "", state: "reading" };
+  return { value: "", ignored: 0, deleted: 0, skipped: 0, pending: "", skip: "", state: "reading" };
 }
 
 const ESC = "\u001b";
@@ -43,6 +45,7 @@ const ESC = "\u001b";
 const COMPLETE_ESCAPE = /^\u001b(?:\[[0-?]*[ -/]*[@-~]|O[^\u001b]|[^\u001b[O\]P_])$/;
 const STRING_START = /^\u001b[\]P_]$/;
 const MAX_ESCAPE = 32;
+const MAX_STRING = 512;
 const LINE_END = new Set(["\r", "\n", "\u0003"]);
 
 /** Option+Backspace / Ctrl-W: the word before the cursor, as a shell deletes it. */
@@ -62,30 +65,31 @@ function deleteWord(value: string): string {
  * 12-character check honest.
  */
 export function feedHidden(input: HiddenInput, chunk: string): HiddenInput {
-  let { value, ignored, deleted, pending, skip } = input;
-  const remove = (next: string) => {
-    deleted += Array.from(value).length - Array.from(next).length;
-    value = next;
-  };
+  let { value, ignored, deleted, skipped, pending, skip } = input;
   const chars = Array.from(chunk);
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i]!;
     if (skip === "string") {
-      // Ends at BEL or ST (ESC \). Enter / Ctrl-C still end the line.
-      if (ch === "\u0007") skip = "";
-      else if (ch === ESC) pending = ESC;
-      else if (pending === ESC && ch === "\\") {
+      // Ends at BEL or ST (ESC \); any other ESC ends it and starts a new sequence (ECMA-48).
+      // Enter / Ctrl-C still end the line; a string longer than MAX_STRING stops being skipped.
+      if (pending === ESC) {
         skip = "";
-        pending = "";
-      } else if (LINE_END.has(ch)) {
+        skipped = 0;
+        if (ch === "\\") pending = "";
+        else i--; // re-read ch as the second byte of a new escape sequence
+      } else if (ch === "\u0007") {
         skip = "";
-        pending = "";
-        i--;
-      } else pending = "";
+        skipped = 0;
+      } else if (ch === ESC) pending = ESC;
+      else if (LINE_END.has(ch) || ++skipped > MAX_STRING) {
+        skip = "";
+        skipped = 0;
+        if (LINE_END.has(ch)) i--;
+      }
       continue;
     }
     if (skip === "csi") {
-      if (LINE_END.has(ch)) {
+      if (LINE_END.has(ch) || ch === ESC) {
         skip = "";
         i--;
       } else if (/[@-~]/.test(ch)) skip = "";
@@ -108,14 +112,23 @@ export function feedHidden(input: HiddenInput, chunk: string): HiddenInput {
       if (pending === ESC && (ch === "\u007f" || ch === "\b")) {
         // Option+Backspace with "Use Option as Meta": delete a word, as the user meant.
         pending = "";
-        remove(deleteWord(value));
+        value = deleteWord(value);
+        continue;
+      }
+      if (pending.length > 1 && !/[\x20-\x7e]/.test(ch)) {
+        // Not part of a CSI/SS3: the sequence was malformed; re-read ch as typed.
+        ignored++;
+        pending = "";
+        i--;
         continue;
       }
       pending += ch;
       if (STRING_START.test(pending)) {
         ignored++;
         pending = "";
-        skip = "string";
+        // A terminal's reply arrives in one write; a typed Esc then "]", "P" or "_" (or
+        // Option+] as Meta) comes alone, and is an Alt+key, not the start of a string.
+        if (i < chars.length - 1) skip = "string";
       } else if (COMPLETE_ESCAPE.test(pending)) {
         ignored++;
         pending = "";
@@ -133,19 +146,20 @@ export function feedHidden(input: HiddenInput, chunk: string): HiddenInput {
     if (ch === "\r" || ch === "\n") {
       // Keys after Enter in the same chunk belong to no line: count them, never keep them.
       const rest = chars.length - i - 1;
-      return { value: value.normalize("NFC"), ignored: ignored + (rest > 0 ? 1 : 0), deleted, pending: "", skip: "", state: "done" };
+      return { value: value.normalize("NFC"), ignored: ignored + (rest > 0 ? 1 : 0), deleted, skipped: 0, pending: "", skip: "", state: "done" };
     }
-    if (ch === "\u0003") return { value: "", ignored, deleted, pending: "", skip: "", state: "cancelled" };
+    if (ch === "\u0003") return { value: "", ignored, deleted, skipped: 0, pending: "", skip: "", state: "cancelled" };
     if (ch === "\u007f" || ch === "\b") {
-      remove(Array.from(value).slice(0, -1).join(""));
+      if (value) deleted++;
+      value = Array.from(value).slice(0, -1).join("");
       continue;
     }
     if (ch === "\u0017") {
-      remove(deleteWord(value));
+      value = deleteWord(value);
       continue;
     }
     if (ch === "\u0015") {
-      remove("");
+      value = "";
       continue;
     }
     const code = ch.codePointAt(0)!;
@@ -155,7 +169,7 @@ export function feedHidden(input: HiddenInput, chunk: string): HiddenInput {
     }
     value += ch;
   }
-  return { value, ignored, deleted, pending, skip, state: "reading" };
+  return { value, ignored, deleted, skipped, pending, skip, state: "reading" };
 }
 
 /**
@@ -168,7 +182,7 @@ export function feedHidden(input: HiddenInput, chunk: string): HiddenInput {
  */
 export function hiddenEntryNote(input: HiddenInput): string {
   const parts = [`${Array.from(input.value).length} characters received: check that is the length you typed`];
-  if (input.deleted) parts.push(`${input.deleted} removed by Backspace: if you did not press Backspace, an input method rewrote your keys`);
+  if (input.deleted) parts.push(`${input.deleted} Backspace(s): if you did not press Backspace, an input method rewrote your keys`);
   if (input.ignored) parts.push(`${input.ignored} terminal control sequence(s) ignored`);
   if (/[^\x20-\x7e]/.test(input.value)) parts.push("contains non-ASCII letters");
   if (input.deleted || /[^\x20-\x7e]/.test(input.value)) parts.push("if a Vietnamese input method is on, switch to ABC and type it again");

@@ -71,9 +71,11 @@ describe("feedHidden", () => {
     expect(feedHidden(mid, ";5Hcd\r")).toMatchObject({ value: "abcd", ignored: 1 });
   });
 
-  it("Option+Backspace (ESC DEL) and Ctrl-W delete a word; deletions are counted", () => {
-    expect(feed("hai tu", ESC, "\u007f", "\r")).toMatchObject({ value: "hai ", deleted: 2 });
-    expect(feed("hai tu\u0017\r")).toMatchObject({ value: "hai ", deleted: 2 });
+  it("Option+Backspace (ESC DEL) and Ctrl-W delete a word; only plain Backspaces are counted (the input-method clue)", () => {
+    expect(feed("hai tu", ESC, "\u007f", "\r")).toMatchObject({ value: "hai ", deleted: 0 });
+    expect(feed("hai tu\u0017\r")).toMatchObject({ value: "hai ", deleted: 0 });
+    expect(feed("wrong\u0015right-pass-12\r")).toMatchObject({ value: "right-pass-12", deleted: 0 });
+    expect(feed("\u007f\u007fab\u007f\r")).toMatchObject({ value: "a", deleted: 1 });
     // An input method (EVKey/OpenKey) rewriting "pas" + "s": Backspace, then the accented letter.
     expect(feed("pa", "s", "\u007f", "\u00e1", "\r")).toMatchObject({ value: "pa\u00e1", deleted: 1 });
   });
@@ -91,7 +93,26 @@ describe("feedHidden", () => {
     expect(note).not.toContain(telex.value);
     // Telex cancelling a doubled tone key leaves plain ASCII; an input method's Backspaces still show.
     const rewritten = hiddenEntryNote(feed("pa", "s", "\u007f", "s", "\r"));
-    expect(rewritten).toMatch(/1 removed by Backspace: if you did not press Backspace, an input method rewrote your keys/);
+    expect(rewritten).toMatch(/1 Backspace\(s\): if you did not press Backspace, an input method rewrote your keys/);
     expect(rewritten).toMatch(/switch to ABC/);
+  });
+
+  it("a typed Esc then ] / P / _ is an Alt+key, not a string: the keys after it are kept", () => {
+    expect(feed("ab", `${ESC}P`, "cdef", "\r").value).toBe("abcdef");
+    expect(feed("ab", ESC, "_", "cdef", "\r").value).toBe("abcdef");
+    expect(feed(`ab${ESC}]`, "c", "d", "\r").value).toBe("abcd");
+  });
+
+  it("an ESC inside a string ends it and starts a new sequence; an endless string stops being skipped", () => {
+    expect(feed(`${ESC}]x${ESC}[A`, "pw-after-str\r").value).toBe("pw-after-str");
+    const r = feed(`${ESC}]${"x".repeat(600)}`, "\r");
+    expect(r.state).toBe("done");
+    expect(Array.from(r.value).length).toBeLessThan(100);
+  });
+
+  it("malformed sequences: ESC inside an over-long CSI restarts parsing; a non-CSI character aborts a pending CSI", () => {
+    expect(feed(`${ESC}[${"1;".repeat(40)}`, `${ESC}[A`, "tail-pass-1\r").value).toBe("tail-pass-1");
+    expect(feed("ab", `${ESC}[`, "\u007f", "cdef", "\r").value).toBe("acdef");
+    expect(feed("ab", `${ESC}[`, "\u01b0cdef\r").value).toBe("ab\u01b0cdef");
   });
 });
