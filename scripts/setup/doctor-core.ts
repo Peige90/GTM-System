@@ -24,7 +24,7 @@ import {
   checkVercelLinked,
   checkBackupPins,
   checkBackupStatus,
-  checkBlobTokenVar,
+  checkBlobStoreVar,
   checkLocalBackupCopy,
   parseVercelEnvList,
 } from "./checks";
@@ -137,7 +137,7 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
     } else {
       try {
         const entries = parseVercelEnvList(json);
-        rows.push(...checkVercelEnv(entries, PRODUCTION_VAR_NAMES, decisions), checkGoogleVercelEnv(entries), checkBlobTokenVar(entries));
+        rows.push(...checkVercelEnv(entries, PRODUCTION_VAR_NAMES, decisions), checkGoogleVercelEnv(entries), checkBlobStoreVar(entries));
       } catch (err) {
         rows.push({ check: "Vercel environment variables", status: "TODO", detail: err instanceof Error ? err.message : "unreadable" });
       }

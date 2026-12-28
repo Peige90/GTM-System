@@ -1,12 +1,12 @@
 // Noticing failed backups (G6 review S4/C1) and the pinned backup keys (S3): backup:status from Blob names only
 // (FAIL when the newest daily file is older than 2 days; future-dated names ignored), its record for the doctor,
-// the doctor rows (status record, local copy age, BLOB_READ_WRITE_TOKEN in Production, keys vs trust.ts).
+// the doctor rows (status record, local copy age, the Blob store connection by BLOB_STORE_ID, keys vs trust.ts).
 import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { backupStatus, readStatusRecord, writeStatusRecord } from "../../scripts/lib/backup-status";
-import { checkBackupPins, checkBackupStatus, checkBlobTokenVar, checkLocalBackupCopy } from "../../scripts/setup/checks";
+import { checkBackupPins, checkBackupStatus, checkBlobStoreVar, checkLocalBackupCopy } from "../../scripts/setup/checks";
 
 const day = (d: string) => `gtm-backups/gtm-${d}.gtmbak`;
 const now = new Date("2027-05-10T08:00:00Z");
@@ -41,10 +41,12 @@ describe("doctor rows", () => {
     expect(checkLocalBackupCopy(9.2, 7).status).toBe("WARN");
     expect(checkLocalBackupCopy(1.5, 7).status).toBe("PASS");
   });
-  it("BLOB_READ_WRITE_TOKEN: TODO when not in Production, FAIL when also elsewhere", () => {
-    expect(checkBlobTokenVar([]).status).toBe("TODO");
-    expect(checkBlobTokenVar([{ key: "BLOB_READ_WRITE_TOKEN", targets: ["production"] }]).status).toBe("PASS");
-    expect(checkBlobTokenVar([{ key: "BLOB_READ_WRITE_TOKEN", targets: ["production", "preview"] }]).status).toBe("FAIL");
+  it("Blob store (OIDC): TODO without BLOB_STORE_ID in Production, WARN when also elsewhere, FAIL while a static token exists", () => {
+    expect(checkBlobStoreVar([]).status).toBe("TODO");
+    expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["preview"] }]).status).toBe("TODO");
+    expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production"] }]).status).toBe("PASS");
+    expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production", "preview", "development"] }])).toMatchObject({ status: "WARN", detail: expect.stringMatching(/preview, development.*OIDC/) });
+    expect(checkBlobStoreVar([{ key: "BLOB_STORE_ID", targets: ["production"] }, { key: "BLOB_READ_WRITE_TOKEN", targets: ["production"] }]).status).toBe("FAIL");
   });
   it("backup keys vs trust.ts: TODO when nothing pinned, FAIL on any difference, PASS when all match", () => {
     const pinned = { encryptionKeyId: "0123456789abcdef", signerIds: ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"] };

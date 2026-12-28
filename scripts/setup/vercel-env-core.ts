@@ -42,6 +42,8 @@ export const PRODUCTION_VAR_NAMES = [
   "GTM_BACKUP_PUBLIC_KEY",
   // Ed25519 key the cron signs each backup with (G6 security S1); its verify key is pinned in the repo.
   "GTM_BACKUP_SIGNING_KEY",
+  // HMAC key of POST /api/backup/access (28/12): the Mac reads backups through the app, Blob by OIDC.
+  "BACKUP_ACCESS_KEY",
 ] as const;
 
 /** gtm_backup on the direct host, channel binding required (the app's pool-config adds TLS verify). */
@@ -53,7 +55,7 @@ export function backupUrl(env: ProdEnv, password: string): string {
 
 export function buildProductionVars(
   env: ProdEnv,
-  secrets: { appPassword: string; authSecret: string; cronSecret: string; backupPassword: string; backupPublicKey: string; backupSigningKey: string },
+  secrets: { appPassword: string; authSecret: string; cronSecret: string; backupPassword: string; backupPublicKey: string; backupSigningKey: string; backupAccessKey: string },
   opts: { direct: boolean },
 ): EnvVar[] {
   const host = opts.direct ? env.directHost : env.poolerHost;
@@ -73,6 +75,7 @@ export function buildProductionVars(
     { name: "GTM_BACKUP_DATABASE_URL", value: backupUrl(env, secrets.backupPassword), type: "secret" },
     { name: "GTM_BACKUP_PUBLIC_KEY", value: secrets.backupPublicKey, type: "config" },
     { name: "GTM_BACKUP_SIGNING_KEY", value: secrets.backupSigningKey, type: "secret" },
+    { name: "BACKUP_ACCESS_KEY", value: secrets.backupAccessKey, type: "secret" },
   ];
 }
 

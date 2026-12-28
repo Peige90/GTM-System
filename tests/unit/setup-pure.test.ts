@@ -74,6 +74,7 @@ describe("vercel-env.ts (S-7)", () => {
     backupPassword: "MARKbackupQ3wE5rT7yU9iO1pA2sD4",
     backupPublicKey: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAfake",
     backupSigningKey: "MC4CAQAwBQYDK2VwBCIEIMARKsigningkeyfake",
+    backupAccessKey: "MARKaccesskeyfake0123456789abcdefghijklmn",
   };
 
   function fakeSpawn(code = 0, stderr = "") {
@@ -113,7 +114,9 @@ describe("vercel-env.ts (S-7)", () => {
       ["GTM_BACKUP_DATABASE_URL", "secret"],
       ["GTM_BACKUP_PUBLIC_KEY", "config"],
       ["GTM_BACKUP_SIGNING_KEY", "secret"],
+      ["BACKUP_ACCESS_KEY", "secret"],
     ]);
+    expect(vars.find((v) => v.name === "BACKUP_ACCESS_KEY")!.value).toBe(secrets.backupAccessKey);
     // The backup URL: read-only role, DIRECT host even when the app uses the pooler; pool-config accepts it.
     const bk = new URL(vars.find((v) => v.name === "GTM_BACKUP_DATABASE_URL")!.value);
     expect([bk.username, decodeURIComponent(bk.password), bk.hostname, bk.pathname, bk.searchParams.get("channel_binding")]).toEqual(["gtm_backup", secrets.backupPassword, env.directHost, "/neondb", "require"]);
@@ -137,7 +140,7 @@ describe("vercel-env.ts (S-7)", () => {
   it("puts the value on stdin with no newline and never in argv", async () => {
     const { spawnFn, calls } = fakeSpawn();
     for (const v of buildProductionVars(env, secrets, { direct: false })) await addProductionVar(v, spawnFn);
-    expect(calls).toHaveLength(9);
+    expect(calls).toHaveLength(10);
     for (const c of calls) {
       expect(c.cmd).toBe("pnpm");
       expect(c.args.slice(0, VERCEL_BASE.length + 2)).toEqual([...VERCEL_BASE, "env", "add"]);

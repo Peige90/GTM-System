@@ -4,6 +4,8 @@
 //   BETTER_AUTH_SECRET  Keychain gtm-auth-secret (secret; macOS asks: click Allow, not Always Allow)
 //   CRON_SECRET         Keychain gtm-cron-secret (secret)
 //   BETTER_AUTH_URL     GTM_PROD_URL; APP_TIMEZONE; ENABLE_EXPERIMENTAL_COREPACK (config)
+//   GTM_BACKUP_*        backup role URL (direct host), public key, cron signing key
+//   BACKUP_ACCESS_KEY   Keychain gtm-backup-access-key (secret; macOS asks): signs the Mac's backup requests
 //   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  Keychain gtm-google-client-id / -secret, only when both exist
 //                       (pnpm setup:keychain --google; config / secret). Optional: Google sign-in.
 //   GOOGLE_ADMIN_SUBS   prod.env GTM_GOOGLE_ADMIN_SUBS, when set (config).
@@ -34,6 +36,7 @@ async function main() {
       backupPassword: keychainPassword(KEYCHAIN.backup),
       backupPublicKey: keychainPassword(KEYCHAIN.backupPublicKey),
       backupSigningKey: keychainPassword(KEYCHAIN.backupCronSigningKey),
+      backupAccessKey: keychainPassword(KEYCHAIN.backupAccessKey),
     },
     { direct },
   );

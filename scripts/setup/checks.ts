@@ -100,6 +100,8 @@ export function parseVercelEnvList(json: string): VercelEnvEntry[] {
 }
 
 const DB_VAR = /^(DATABASE_URL.*|POSTGRES_.*|PG.*|NEON_.*)$/;
+/** Variables the Blob store connection adds (BLOB_STORE_ID, BLOB_WEBHOOK_PUBLIC_KEY, …): checked by checkBlobStoreVar. */
+const BLOB_VAR = /^BLOB_/;
 
 const fmt = (e: VercelEnvEntry) => `${e.key} (${e.targets.join(",") || "?"})`;
 
@@ -138,7 +140,7 @@ export function checkVercelEnv(entries: VercelEnvEntry[], expected: readonly str
       "Vercel > Storage > database > Projects > the GTM project: environments Production only."));
   }
 
-  const outside = entries.filter((e) => !DB_VAR.test(e.key) && e.targets.some((t) => t !== "production")).map(fmt);
+  const outside = entries.filter((e) => !DB_VAR.test(e.key) && !BLOB_VAR.test(e.key) && e.targets.some((t) => t !== "production")).map(fmt);
   rows.push(
     outside.length
       ? row("Vercel: app variables only in Production", "FAIL", outside.join(", "), "Delete these from Preview/Development in the Vercel dashboard.")
@@ -233,9 +235,9 @@ export function parseDecryptAcl(dump: string, services: string[]): Record<string
   return out;
 }
 
-/** gtm-admin, gtm-auth-secret, gtm-pre-pii-key, gtm-backup-private-key, gtm-blob-token: no trusted app (ask on read). Others: readable by /usr/bin/security without a dialog. */
+/** gtm-admin, gtm-auth-secret, gtm-pre-pii-key, gtm-backup-private-key, gtm-backup-access-key, signing keys: no trusted app (ask on read). Others: readable by /usr/bin/security without a dialog. */
 export function checkKeychainAcl(dump: string | null, askOnRead: string[], silent: string[]): Row {
-  const name = "Keychain ACLs (admin/auth-secret/pre-pii-key/backup-private-key/blob-token ask; others readable by security)";
+  const name = "Keychain ACLs (admin/auth-secret/pre-pii-key/backup-private-key/backup-access-key ask; others readable by security)";
   if (dump === null) return row(name, "TODO", "ACLs not checked (dump-keychain unavailable)", "Do not click Always Allow in Keychain dialogs.");
   const acl = parseDecryptAcl(dump, [...askOnRead, ...silent]);
   const bad: string[] = [];
@@ -288,11 +290,19 @@ export function checkLocalBackupCopy(ageDays: number | null, maxAgeDays: number)
   return ageDays > maxAgeDays ? row(name, "WARN", `newest is ${Math.floor(ageDays)} days old`, "pnpm backup:pull") : row(name, "PASS", `${ageDays.toFixed(1)} days old`);
 }
 
-/** The backup store's token is connected to Production (integration variable, name only). */
-export function checkBlobTokenVar(entries: VercelEnvEntry[]): Row {
-  const name = "BLOB_READ_WRITE_TOKEN (backup store) connected to Production";
-  const e = entries.find((x) => x.key === "BLOB_READ_WRITE_TOKEN");
-  if (!e || !e.targets.includes("production")) return row(name, "TODO", "not in Production", "SETUP.md phase 5b: connect the private Blob store to the project (Production only)");
+/**
+ * The private backup store is connected to the project (28/12: Blob by OIDC, so the connection adds BLOB_STORE_ID and
+ * no token; names only). Connected to other environments too: their deployments could reach the store by OIDC (WARN).
+ * A BLOB_READ_WRITE_TOKEN left from the old design is a static key to the store: FAIL until deleted.
+ */
+export function checkBlobStoreVar(entries: VercelEnvEntry[]): Row {
+  const name = "Backup Blob store connected to Production (BLOB_STORE_ID, OIDC)";
+  const token = entries.find((x) => x.key === "BLOB_READ_WRITE_TOKEN");
+  if (token) return row(name, "FAIL", `BLOB_READ_WRITE_TOKEN is set (${token.targets.join(",") || "?"}): a static key to the store`, "Delete BLOB_READ_WRITE_TOKEN in Vercel > project > Settings > Environment Variables; the app uses OIDC");
+  const e = entries.find((x) => x.key === "BLOB_STORE_ID");
+  if (!e || !e.targets.includes("production")) return row(name, "TODO", "BLOB_STORE_ID not in Production", "SETUP.md phase 5b: connect the private Blob store to the project");
   const others = e.targets.filter((t) => t !== "production");
-  return others.length ? row(name, "FAIL", `also in ${others.join(", ")}`, "Blob store > Projects: Production only") : row(name, "PASS");
+  return others.length
+    ? row(name, "WARN", `also connected to ${others.join(", ")}: deployments there can reach the backups by OIDC`, "Vercel > Storage > the backup store > Projects > this project: environments Production only")
+    : row(name, "PASS");
 }

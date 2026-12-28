@@ -115,6 +115,12 @@ describe("doctor checks", () => {
     expect(rows.find((r) => r.check === "Vercel: app variables only in Production")).toMatchObject({ status: "FAIL", detail: "CRON_SECRET (preview)" });
   });
 
+  it("Blob store connection variables (BLOB_STORE_ID, BLOB_WEBHOOK_PUBLIC_KEY) are left to the Blob store row", () => {
+    const blob = ["BLOB_STORE_ID", "BLOB_WEBHOOK_PUBLIC_KEY"].map((key) => ({ key, targets: ["production", "preview", "development"] }));
+    const rows = checkVercelEnv([...ALL_PROD, ...blob], PRODUCTION_VAR_NAMES, decided("production-only"));
+    expect(rows.find((r) => r.check === "Vercel: app variables only in Production")!.status).toBe("PASS");
+  });
+
   it("vercel env ls: the expected Production set passes; an array shape parses too", () => {
     expect(checkVercelEnv(ALL_PROD, PRODUCTION_VAR_NAMES).every((r) => r.status === "PASS")).toBe(true);
     expect(parseVercelEnvList(JSON.stringify([{ key: "A", target: ["Production"] }]))).toEqual([{ key: "A", targets: ["production"] }]);
