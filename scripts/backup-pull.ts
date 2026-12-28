@@ -15,7 +15,9 @@ async function main() {
   const i = process.argv.indexOf("--date");
   const date = i === -1 ? undefined : process.argv[i + 1];
   if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("--date needs YYYY-MM-DD.");
-  const store = remoteBackupStore({ appUrl: loadProdEnv().url, key: keychainPassword(KEYCHAIN.backupAccessKey) });
+  const env = loadProdEnv();
+  if (!env.blobStoreId) throw new Error("prod.env has no GTM_BLOB_STORE_ID (the backup store id, Vercel > Storage > the store): add it (SETUP.md phase 2).");
+  const store = remoteBackupStore({ appUrl: env.url, key: keychainPassword(KEYCHAIN.backupAccessKey), blobStoreId: env.blobStoreId });
   const r = await pullBackup(store, { date, privateKey: () => keychainPassword(KEYCHAIN.backupPrivateKey) });
   console.log(`Fetched ${r.file} (${r.bytes} bytes; ${r.count} backups in the store), signed by ${r.signer} at ${r.createdAt} — whole: ${describeBackup(r.backup)}`);
   console.log(`Restore test: pnpm restore ${r.file}`);

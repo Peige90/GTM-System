@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { backupStatus, readStatusRecord, writeStatusRecord } from "../../scripts/lib/backup-status";
-import { checkBackupPins, checkBackupStatus, checkBlobStoreVar, checkLocalBackupCopy } from "../../scripts/setup/checks";
+import { checkBackupPins, checkBackupStatus, checkBlobStoreIdEnv, checkBlobStoreVar, checkLocalBackupCopy } from "../../scripts/setup/checks";
 
 const day = (d: string) => `gtm-backups/gtm-${d}.gtmbak`;
 const now = new Date("2027-05-10T08:00:00Z");
@@ -40,6 +40,10 @@ describe("doctor rows", () => {
     expect(checkLocalBackupCopy(null, 7).status).toBe("WARN");
     expect(checkLocalBackupCopy(9.2, 7).status).toBe("WARN");
     expect(checkLocalBackupCopy(1.5, 7).status).toBe("PASS");
+  });
+  it("prod.env GTM_BLOB_STORE_ID: TODO while missing, PASS naming the download host", () => {
+    expect(checkBlobStoreIdEnv(undefined).status).toBe("TODO");
+    expect(checkBlobStoreIdEnv("abcd1234efgh")).toMatchObject({ status: "PASS", detail: "abcd1234efgh.private.blob.vercel-storage.com" });
   });
   it("Blob store (OIDC): TODO without BLOB_STORE_ID in Production, FAIL when connected elsewhere too, FAIL while a static token exists", () => {
     expect(checkBlobStoreVar([]).status).toBe("TODO");

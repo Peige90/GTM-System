@@ -173,6 +173,12 @@ export function checkGoogleAdminSubs(dropped: number | undefined): Row | null {
   return row("prod.env GTM_GOOGLE_ADMIN_SUBS entries", "WARN", `${dropped} entr${dropped === 1 ? "y is" : "ies are"} not a Google account id (digits) and ${dropped === 1 ? "is" : "are"} ignored`, "Fix GTM_GOOGLE_ADMIN_SUBS in prod.env (SETUP.md phase 9, step 4b), then pnpm setup:vercel-env --target production");
 }
 
+/** prod.env GTM_BLOB_STORE_ID: backup:status / backup:pull download only from that store's host (a bad format already FAILs the prod.env row). */
+export function checkBlobStoreIdEnv(id: string | undefined): Row {
+  const name = "prod.env GTM_BLOB_STORE_ID (the only host backups are downloaded from)";
+  return id ? row(name, "PASS", `${id}.private.blob.vercel-storage.com`) : row(name, "TODO", "not set: backup:status and backup:pull refuse to run", "Add GTM_BLOB_STORE_ID=store_… (Vercel > Storage > the backup store, its ID) to prod.env (SETUP.md phase 2)");
+}
+
 /** Keychain items of the Google OAuth client (optional): WARN while missing. */
 export function checkGoogleKeychain(present: Record<string, boolean>): Row {
   const name = "Keychain: Google OAuth client (optional)";

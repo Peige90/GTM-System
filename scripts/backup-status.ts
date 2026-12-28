@@ -12,7 +12,9 @@ import { loadProdEnv } from "./lib/prod-env";
 
 async function main(): Promise<number> {
   assertProductionPrefix();
-  const store = remoteBackupStore({ appUrl: loadProdEnv().url, key: keychainPassword(KEYCHAIN.backupAccessKey) });
+  const env = loadProdEnv();
+  if (!env.blobStoreId) throw new Error("prod.env has no GTM_BLOB_STORE_ID (the backup store id, Vercel > Storage > the store): add it (SETUP.md phase 2).");
+  const store = remoteBackupStore({ appUrl: env.url, key: keychainPassword(KEYCHAIN.backupAccessKey), blobStoreId: env.blobStoreId });
   const s = await storeStatus(store, new Date());
   writeStatusRecord(s);
   console.log(`${s.ok ? "PASS" : "FAIL"}  daily backups: ${s.count} file(s), newest ${s.newest ?? "none"}${s.ageDays === null ? "" : ` (${s.ageDays} day(s) old; limit ${MAX_BACKUP_AGE_DAYS})`}${s.newestSignedAt ? `, signed by ${s.signer} at ${s.newestSignedAt}` : ""}${s.problem ? ` — ${s.problem}` : ""}`);

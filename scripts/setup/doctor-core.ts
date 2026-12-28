@@ -24,6 +24,7 @@ import {
   checkVercelLinked,
   checkBackupPins,
   checkBackupStatus,
+  checkBlobStoreIdEnv,
   checkBlobStoreVar,
   checkLocalBackupCopy,
   parseVercelEnvList,
@@ -71,6 +72,7 @@ export function runDoctor(probes: DoctorProbes, services: KeychainServices, goog
     rows.push(checkProdEnv(null));
     const subs = checkGoogleAdminSubs(env.googleAdminSubsDropped);
     if (subs) rows.push(subs);
+    rows.push(checkBlobStoreIdEnv(env.blobStoreId));
   } catch (err) {
     rows.push(checkProdEnv(err instanceof Error ? err.message : "prod.env invalid"));
   }

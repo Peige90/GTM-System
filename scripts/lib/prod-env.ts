@@ -38,7 +38,16 @@ export type ProdEnv = {
   googleAdminSubs?: string;
   /** How many GTM_GOOGLE_ADMIN_SUBS entries were not Google account ids and were left out (the doctor warns). */
   googleAdminSubsDropped?: number;
+  /**
+   * Optional GTM_BLOB_STORE_ID: id of the private backup store (Vercel > Storage > the store; not secret), as the
+   * Blob SDK forms hosts — without "store_", lowercase. backup:status / backup:pull only download from
+   * `<id>.private.blob.vercel-storage.com` and refuse to run without it.
+   */
+  blobStoreId?: string;
 };
+
+/** Store id as the Blob SDK puts it in hosts (normalizeStoreId strips "store_"); lowercase like URL host names. */
+export const BLOB_STORE_ID_RE = /^(store_)?[A-Za-z0-9]{8,64}$/;
 
 /** `GTM_PROD_ENV_FILE` lets a parent script hand the same file to a child; default ~/.config/gtm/prod.env. */
 export function defaultProdEnvPath(): string {
@@ -97,6 +106,8 @@ export function validateProdEnv(values: Record<string, string>, file: string): P
   const entries = (values.GTM_GOOGLE_ADMIN_SUBS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const subs = entries.filter((s) => GOOGLE_SUB_RE.test(s)).join(",");
   const dropped = entries.filter((s) => !GOOGLE_SUB_RE.test(s)).length;
+  const rawStore = values.GTM_BLOB_STORE_ID?.trim();
+  if (rawStore && !BLOB_STORE_ID_RE.test(rawStore)) throw new Error("GTM_BLOB_STORE_ID must be the backup store id (store_… or its letters and digits).");
   return {
     file,
     poolerHost: v("GTM_PROD_POOLER_HOST"),
@@ -107,6 +118,7 @@ export function validateProdEnv(values: Record<string, string>, file: string): P
     pgMajor,
     ...(subs ? { googleAdminSubs: subs } : {}),
     ...(dropped ? { googleAdminSubsDropped: dropped } : {}),
+    ...(rawStore ? { blobStoreId: rawStore.replace(/^store_/, "").toLowerCase() } : {}),
   };
 }
 

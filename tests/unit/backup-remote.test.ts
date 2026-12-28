@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pullBackup } from "../../scripts/lib/backup-files";
-import { remoteBackupStore } from "../../scripts/lib/backup-remote";
+import { blobDownloadHost, downloadTimeoutMs, isBlobDownloadUrl, remoteBackupStore } from "../../scripts/lib/backup-remote";
 import { storeStatus } from "../../scripts/lib/backup-status";
 import { type AuditEntry, BACKUP_ACCESS_PATH, handleBackupAccess } from "@/server/backup/access";
 import { encryptBackup, generateBackupKeyPair, generateSigningKeyPair } from "@/server/backup/envelope";
@@ -47,7 +47,10 @@ let server: Server;
 let origin = "";
 let serverKey: string | undefined = KEY;
 let urlTtlOverride: number | null = null;
+/** Fake Blob host behaviours: answer with a redirect, stream without Content-Length, or never answer the app call. */
+let mode: "normal" | "redirect" | "chunked" | "hang-api" = "normal";
 const used = new Set<string>();
+const STORE_ID = "abcd1234efgh";
 
 async function toRequest(req: IncomingMessage): Promise<Request> {
   const chunks: Buffer[] = [];
@@ -62,6 +65,7 @@ const blobSig = (pathname: string, until: number) => createHmac("sha256", blobSe
 async function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", origin);
   if (req.method === "POST" && url.pathname === BACKUP_ACCESS_PATH) {
+    if (mode === "hang-api") return;
     const out = await handleBackupAccess(await toRequest(req), {
       key: serverKey,
       store,
@@ -91,6 +95,17 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       res.writeHead(404).end();
       return;
     }
+    if (mode === "redirect") {
+      res.writeHead(302, { location: `${origin}/elsewhere/${pathname}` }).end();
+      return;
+    }
+    if (mode === "chunked") {
+      // No Content-Length: the cap must hold while streaming.
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      for (let i = 0; i < f.bytes.byteLength; i += 1000) res.write(Buffer.from(f.bytes.subarray(i, i + 1000)));
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(f.bytes.byteLength) });
     res.end(Buffer.from(f.bytes));
     return;
@@ -105,10 +120,14 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+afterAll(() => {
+  server.closeAllConnections();
+  return new Promise<void>((resolve) => server.close(() => resolve()));
+});
 
-const remote = (key = KEY) => remoteBackupStore({ appUrl: origin, key, allowDownload: (u) => u.origin === origin });
+const remote = (key = KEY, extra: { maxBytes?: number; apiTimeoutMs?: number } = {}) => remoteBackupStore({ appUrl: origin, key, blobStoreId: STORE_ID, allowDownload: (u) => u.origin === origin, ...extra });
 const reset = () => {
+  mode = "normal";
   store.files.clear();
   audits.length = 0;
   serverKey = KEY;
@@ -198,13 +217,66 @@ describe("the remote store", () => {
     urlTtlOverride = now - 1000;
     await expect(remote().get(nameOf(now))).rejects.toThrow(/download failed \(403\)/);
     urlTtlOverride = null;
-    // Default policy: only https on *.private.blob.vercel-storage.com (this fake host is http://127.0.0.1).
-    await expect(remoteBackupStore({ appUrl: origin, key: KEY }).get(nameOf(now))).rejects.toThrow(/does not point to the private Blob store/);
+    // Default policy: only https on <GTM_BLOB_STORE_ID>.private.blob.vercel-storage.com (this fake host is http://127.0.0.1).
+    await expect(remoteBackupStore({ appUrl: origin, key: KEY, blobStoreId: STORE_ID }).get(nameOf(now))).rejects.toThrow(/does not point to the private Blob store/);
     expect(await remote().get(nameOf(now - 5 * DAY))).toBeNull();
     const huge: typeof fetch = async (input, init) => {
       if (String(input).includes("/blob/")) return new Response(new Uint8Array(8), { status: 200, headers: { "content-length": String(300 * 1024 * 1024) } });
       return fetch(input, init);
     };
-    await expect(remoteBackupStore({ appUrl: origin, key: KEY, fetch: huge, allowDownload: (u) => u.origin === origin }).get(nameOf(now))).rejects.toThrow(/larger than 256 MB/);
+    await expect(remoteBackupStore({ appUrl: origin, key: KEY, blobStoreId: STORE_ID, fetch: huge, allowDownload: (u) => u.origin === origin }).get(nameOf(now))).rejects.toThrow(/larger than 256 MB/);
+  });
+
+  it("a redirect from the Blob host is refused (no bytes from anywhere else)", async () => {
+    reset();
+    const now = Date.now();
+    await store.put(nameOf(now), backupFile(now));
+    mode = "redirect";
+    await expect(remote().get(nameOf(now))).rejects.toThrow(/download failed.*redirected/);
+  });
+
+  it("a stream over the cap without Content-Length is cut off while reading", async () => {
+    reset();
+    const now = Date.now();
+    await store.put(nameOf(now), new Uint8Array(5000));
+    mode = "chunked";
+    await expect(remote(KEY, { maxBytes: 4096 }).get(nameOf(now))).rejects.toThrow(/larger than 256 MB/);
+    expect((await remote(KEY, { maxBytes: 8192 }).get(nameOf(now)))?.byteLength).toBe(5000);
+  });
+
+  it("a call to the app that never answers times out", async () => {
+    reset();
+    mode = "hang-api";
+    await expect(remote(KEY, { apiTimeoutMs: 200 }).list(BACKUP_PREFIX)).rejects.toThrow(/could not be reached \(TimeoutError\)/);
+  });
+
+  it("download timeouts grow with the listed size", () => {
+    expect(downloadTimeoutMs(0)).toBe(60_000);
+    expect(downloadTimeoutMs(256 * 1024 * 1024)).toBe(60_000 + 2048_000);
+  });
+});
+
+describe("isBlobDownloadUrl: only this store's host", () => {
+  const ok = `https://${STORE_ID}.private.blob.vercel-storage.com/gtm-backups/gtm-2027-01-01.gtmbak?vercel-blob-delegation=x`;
+  it("accepts the store's own https host, from an id written with store_ or upper case", () => {
+    expect(blobDownloadHost("store_AbCd1234EfGh")).toBe(`${STORE_ID}.private.blob.vercel-storage.com`);
+    expect(isBlobDownloadUrl(new URL(ok), STORE_ID)).toBe(true);
+    expect(isBlobDownloadUrl(new URL(ok), "store_ABCD1234EFGH")).toBe(true);
+    expect(isBlobDownloadUrl(new URL(ok.replace(".com/", ".com:443/")), STORE_ID)).toBe(true);
+  });
+  it.each([
+    ["another store", "https://zzzz9999yyyy.private.blob.vercel-storage.com/x"],
+    ["a port", `https://${STORE_ID}.private.blob.vercel-storage.com:8443/x`],
+    ["the bare suffix", "https://private.blob.vercel-storage.com/x"],
+    ["user info", `https://u:p@${STORE_ID}.private.blob.vercel-storage.com/x`],
+    ["a user name only", `https://u@${STORE_ID}.private.blob.vercel-storage.com/x`],
+    ["a suffix attack", `https://${STORE_ID}.private.blob.vercel-storage.com.evil.example/x`],
+    ["a prefix attack", `https://evil${STORE_ID}.private.blob.vercel-storage.com/x`],
+    ["a sub-subdomain", `https://a.${STORE_ID}.private.blob.vercel-storage.com/x`],
+    ["a trailing dot", `https://${STORE_ID}.private.blob.vercel-storage.com./x`],
+    ["the public host", `https://${STORE_ID}.public.blob.vercel-storage.com/x`],
+    ["plain http", `http://${STORE_ID}.private.blob.vercel-storage.com/x`],
+  ])("refuses %s", (_what, u) => {
+    expect(isBlobDownloadUrl(new URL(u), STORE_ID)).toBe(false);
   });
 });

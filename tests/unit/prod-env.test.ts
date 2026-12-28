@@ -86,6 +86,13 @@ describe("loadProdEnv", () => {
     expect(mixed).toMatchObject({ googleAdminSubs: "111111111111", googleAdminSubsDropped: 2 });
   });
 
+  it("GTM_BLOB_STORE_ID is optional; kept as the SDK puts it in hosts (no store_, lowercase); a bad format is refused", () => {
+    expect(loadProdEnv(file(GOOD))).not.toHaveProperty("blobStoreId");
+    expect(loadProdEnv(file({ ...GOOD, GTM_BLOB_STORE_ID: "store_AbCd1234EfGh" }))).toMatchObject({ blobStoreId: "abcd1234efgh" });
+    expect(loadProdEnv(file({ ...GOOD, GTM_BLOB_STORE_ID: "abcd1234efgh" }))).toMatchObject({ blobStoreId: "abcd1234efgh" });
+    for (const bad of ["store_", "short", "evil.com", "abcd1234/x", "abcd1234.private"]) expect(() => loadProdEnv(file({ ...GOOD, GTM_BLOB_STORE_ID: bad })), bad).toThrow(/GTM_BLOB_STORE_ID/);
+  });
+
   it("hands children only PATH, HOME and the file path", () => {
     const env = loadProdEnv(file(GOOD));
     const child = childEnvFor(env);
