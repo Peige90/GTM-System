@@ -20,7 +20,7 @@
 //   importProbe  G5 condition (cap 10,000, user decision 27/12): a synthetic app-export file of
 //                N Accounts + Prospects rows through upload → preview in the real UI, then
 //                Discard (never committed), each step against 150 s ⇒ PASS or LOWER-CAP
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { ACC_COLS, DEAL_COLS, PRO_COLS, PROSPECT_TAGS_COL } from "../../src/domain/fields";
 import { DISABLED_AUTH_PATHS, PAGES } from "../../src/server/auth/registry";
 import { BUSINESS_TABLES } from "../../src/server/db/table-groups";
@@ -186,6 +186,15 @@ export async function signIn(page: Page, baseUrl: string, c: Credentials): Promi
   throw new Error(`Sign-in as ${c.email} did not reach the dashboard within 30 s and the login page showed no error (still on ${new URL(page.url()).pathname}).`);
 }
 
+/**
+ * Whether an element shows up within a few seconds. isVisible() answers at once,
+ * and pages stream (Cache Components): on a slow runner the not-found text or the
+ * sidebar can arrive a moment after goto() returns (CI flake 28/12 on /review).
+ */
+async function shows(locator: Locator, timeout = 5_000): Promise<boolean> {
+  return locator.first().waitFor({ state: "visible", timeout }).then(() => true, () => false);
+}
+
 const WRITE_CONTROL = /^(import|add note|tag|edit|unlock|delete|new campaign|mark as final|approve|reject|disable|temp password|add tag|remove tag)\b/i;
 
 /** AC-20 with a real viewer session (and AC-13 short: sign-out closes the app again). */
@@ -204,7 +213,7 @@ export async function viewerSmoke(context: BrowserContext, baseUrl: string, view
     for (const p of readPages) {
       const res = await page.goto(url(p));
       if (res?.status() !== 200) readProblems.push(`${p.startsWith("/accounts/") ? "/accounts/[id]" : p} ${res?.status()}`);
-      else if (!(await page.getByTestId("sidebar").isVisible())) readProblems.push(`${p} no sidebar`);
+      else if (!(await shows(page.getByTestId("sidebar")))) readProblems.push(`${p} no sidebar`);
       const names = await page.locator("button, a, [role=button]").evaluateAll((els) => els.map((e) => (e.getAttribute("aria-label") ?? e.textContent ?? "").trim()));
       const writes = names.filter((n) => WRITE_CONTROL.test(n));
       if (writes.length) readProblems.push(`${p.startsWith("/accounts/") ? "/accounts/[id]" : p}: ${writes.length} write control(s)`);
@@ -215,7 +224,7 @@ export async function viewerSmoke(context: BrowserContext, baseUrl: string, view
     const adminPages = Object.entries(PAGES).filter(([, a]) => a === "admin").map(([p]) => concrete(p));
     for (const p of adminPages) {
       await page.goto(url(p));
-      if (!(await page.getByText("This page could not be found.").isVisible())) adminProblems.push(p);
+      if (!(await shows(page.getByText("This page could not be found.")))) adminProblems.push(p);
     }
     results.push(check("AC-20: admin pages are not found for the viewer", adminProblems, `${adminPages.length} pages`));
 
