@@ -9,7 +9,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import type { Sql } from "../../scripts/lib/db-checks";
 import { runMigrations } from "../../scripts/lib/migrate";
-import { type Fingerprint, SYSTEM_DATABASES, databaseNames, fingerprint, forensicChecks } from "../../scripts/lib/pre-pii";
+import { type Fingerprint, SYSTEM_DATABASES, databaseNames, fingerprint, forensicChecks, replicationExtras } from "../../scripts/lib/pre-pii";
 import { dropDatabaseWhenIdle } from "../support/drop-db";
 
 const suffix = randomBytes(4).toString("hex");
@@ -169,5 +169,18 @@ describe("check:db --pre-pii forensics", () => {
     }
     expect(await failures()).toEqual([]);
     expect([...SYSTEM_DATABASES]).toEqual(["postgres", "template0", "template1"]);
+  });
+});
+
+describe("replication guard around the load (replicationExtras)", () => {
+  it("is empty on a clean database and names a publication created afterwards", async () => {
+    expect(await replicationExtras(sqlOf(target), [])).toEqual([]);
+    await target.query(`CREATE PUBLICATION guard_pub_${suffix} FOR ALL TABLES`);
+    try {
+      expect(await replicationExtras(sqlOf(target), [])).toEqual([`publication guard_pub_${suffix}`]);
+    } finally {
+      await target.query(`DROP PUBLICATION IF EXISTS guard_pub_${suffix}`);
+    }
+    expect(await replicationExtras(sqlOf(target), [])).toEqual([]);
   });
 });

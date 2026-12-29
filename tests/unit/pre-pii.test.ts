@@ -1,7 +1,7 @@
 // check:db --pre-pii pure parts (G6): ACL normalisation (owner → <owner>, Neon's own roles dropped) and the
 // per-category comparison (unexpected and missing objects named, long lists cut, allowlisted databases).
 import { describe, expect, it } from "vitest";
-import { CATEGORIES, type Fingerprint, NEON_PLATFORM_OBJECTS, NEON_SYSTEM_ROLES, forensicChecks, normalizeAcl } from "../../scripts/lib/pre-pii";
+import { CATEGORIES, type Fingerprint, NEON_PLATFORM_OBJECTS, NEON_SYSTEM_ROLES, forensicChecks, normalizeAcl, unexpectedReplication } from "../../scripts/lib/pre-pii";
 
 const empty = (): Fingerprint => Object.fromEntries(CATEGORIES.map((c) => [c, [] as string[]])) as Fingerprint;
 
@@ -80,5 +80,22 @@ describe("forensicChecks", () => {
     expect(bad[0]!.detail).toBe("unexpected: token_roles [LOGIN]");
     expect(bad[1]!.detail).toBe("unexpected: neon_service in gtm_app");
     expect(bad[2]!.detail).toBe("unexpected: wal_proposer_slot logical on <db>; exfil logical on <db>");
+  });
+});
+
+describe("unexpectedReplication (guard around the load)", () => {
+  const neonSlots = NEON_PLATFORM_OBJECTS["replication slots"]!;
+  it("accepts only Neon's two physical slots on production and nothing on a local target", () => {
+    const rows = { slots: [{ slot_name: "wal_proposer_slot", slot_type: "physical" }, { slot_name: "wal_retention_slot", slot_type: "physical" }], publications: [], subscriptions: [] };
+    expect(unexpectedReplication(rows, neonSlots)).toEqual([]);
+    expect(unexpectedReplication(rows, [])).toEqual(["slot wal_proposer_slot physical", "slot wal_retention_slot physical"]);
+  });
+  it("names any logical slot (even with a Neon name), publication or subscription", () => {
+    const rows = {
+      slots: [{ slot_name: "wal_proposer_slot", slot_type: "logical" }, { slot_name: "x", slot_type: "logical" }],
+      publications: ["everything"],
+      subscriptions: ["sub1"],
+    };
+    expect(unexpectedReplication(rows, neonSlots)).toEqual(["publication everything", "slot wal_proposer_slot logical", "slot x logical", "subscription sub1"]);
   });
 });

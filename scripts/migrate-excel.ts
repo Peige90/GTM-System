@@ -18,6 +18,7 @@ import { count, createDiagnostics, label } from "./lib/diagnostics";
 import { readEnvironmentLabel } from "./lib/migrate";
 import { PINNED_COUNTS, PINNED_WORKBOOK_SHA, blockingCount, migrateWorkbook, preflight, printCounts, readWorkbook } from "./lib/migrate-excel-core";
 import { assertPiiGate } from "./lib/pii-gate";
+import { NEON_PLATFORM_OBJECTS, replicationExtras } from "./lib/pre-pii";
 import { backupBeforeLoad, productionBackup } from "./lib/production-backup";
 import { generateDataset } from "./lib/synthetic/dataset";
 import { readWorkbookGrids, rowsDigest, syntheticWorkbookBuffer } from "./lib/synthetic/workbook";
@@ -80,11 +81,25 @@ async function main(argv: string[]): Promise<number> {
     const client = await target.pool.connect();
     try {
       if (reset && env !== "local" && env !== "test") throw Object.assign(new Error("--reset only runs on local or test databases."), { code: "ENVIRONMENT_REFUSED" });
+      // Replication guard (security review 29/12, H1): nothing may stream changes out during the load.
+      const sqlOf = async <T,>(text: string) => (await client.query(text)).rows as T[];
+      const allowedSlots = target.kind === "production" ? (NEON_PLATFORM_OBJECTS["replication slots"] ?? []) : [];
+      const before = await replicationExtras(sqlOf, allowedSlots);
+      if (before.length) throw new Error(`Refusing to write customer data: replication objects appeared since check:db --pre-pii: ${before.join("; ")}`);
+      d.line("replication_guard", { before_load: label("ok") });
       const r = await migrateWorkbook(client, wb, { expected, dryRun, reset, at: new Date(), tz: resolveTimezone(process.env.APP_TIMEZONE), markerNote: target.kind === "production" ? "migrate-excel (production, G-PII recorded)" : "migrate-excel" });
       printCounts(d, "loaded", r.counts, { count, label });
       printCounts(d, "normalization", r.normalization, { count, label });
       printCounts(d, "check_failed", Object.fromEntries(Object.entries(r.checks).filter(([, v]) => v)), { count, label });
       d.line("result", { ok: label(r.ok ? "pass" : "fail"), dryRun: label(dryRun ? "yes" : "no"), committed: label(!dryRun && r.ok ? "yes" : "no") });
+      const after = await replicationExtras(sqlOf, allowedSlots);
+      if (after.length) {
+        d.line("replication_guard", { after_load: label("failed"), objects: count(after.length) });
+        d.saveEvidence();
+        console.error(`REPLICATION OBJECTS APPEARED DURING THE LOAD: ${after.join("; ")}. Treat the loaded customer data as exposed: follow docs/operations.md (incident) before anything else.`);
+        return 3;
+      }
+      d.line("replication_guard", { after_load: label("ok") });
       d.saveEvidence();
       return r.ok ? 0 : 3;
     } finally {

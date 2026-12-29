@@ -179,13 +179,14 @@ export async function fingerprint(sql: Sql, opts: { ignoreRoles?: readonly strin
   )).map((x) => `${x.col} ${x.type}${x.notnull ? " NOT NULL" : ""} default=${x.def ?? "-"} gen=${x.gen || "-"} ident=${x.ident || "-"} acl=${normalizeAcl(x.acl, ctx)}`);
 
   // Constraints of tables and domains (CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, EXCLUDE), by definition digest.
-  // NOT NULL (contype 'n') is left out: Postgres 18 (Neon) stores each NOT NULL as a constraint row,
-  // Postgres 17 (the embedded baseline) does not; NOT NULL is already compared per column above.
+  // Plain NOT NULL rows (contype 'n', validated, inheritable) are left out: Postgres 18 (Neon) stores each
+  // NOT NULL as a constraint row, Postgres 17 (the embedded baseline) does not, and NOT NULL is already
+  // compared per column above. A NOT VALID or NO INHERIT NOT NULL is kept, so it still fails the check.
   fp.constraints = (await sql<{ owner: string; conname: string; contype: string; def: string; deferrable: boolean; deferred: boolean; validated: boolean }>(
     `SELECT coalesce(k.conrelid::regclass::text, k.contypid::regtype::text) AS owner, k.conname, k.contype::text AS contype,
             md5(pg_catalog.pg_get_constraintdef(k.oid)) AS def, k.condeferrable AS deferrable, k.condeferred AS deferred, k.convalidated AS validated
        FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_namespace n ON n.oid = k.connamespace
-      WHERE k.oid >= ${USER_OBJECT} AND k.contype <> 'n' AND ${userSchemaFilter} AND ${notExtension("pg_catalog.pg_constraint", "k.oid")}`,
+      WHERE k.oid >= ${USER_OBJECT} AND NOT (k.contype = 'n' AND k.convalidated AND NOT k.connoinherit) AND ${userSchemaFilter} AND ${notExtension("pg_catalog.pg_constraint", "k.oid")}`,
   )).map((x) => `${x.owner}.${x.conname} ${x.contype} md5=${x.def}${x.deferrable ? " DEFERRABLE" : ""}${x.deferred ? " DEFERRED" : ""}${x.validated ? "" : " NOT VALID"}`);
 
   fp.indexes = (await sql<{ idx: string; def: string; valid: boolean }>(
@@ -301,4 +302,30 @@ export function forensicChecks(
 export async function walLevelReport(sql: Sql): Promise<CheckResult> {
   const [w] = await sql<{ v: string }>("SELECT current_setting('wal_level') AS v");
   return { name: "pre-pii: wal_level (reported)", ok: true, detail: w!.v };
+}
+
+/**
+ * Replication slots, publications and subscriptions not on the allowlist (security review 29/12, H1):
+ * the pre-pii check is one moment; migrate-excel reads these again right before the load and right after
+ * COMMIT, so a logical slot created after the gate (owner password leaked, wal_level=logical) is caught.
+ * Lines: `slot <name> <type>`, `publication <name>`, `subscription <name>` (names only, never data).
+ */
+export function unexpectedReplication(
+  rows: { slots: { slot_name: string; slot_type: string }[]; publications: string[]; subscriptions: string[] },
+  allowedSlots: readonly string[],
+): string[] {
+  const ok = new Set(allowedSlots);
+  return [
+    ...rows.slots.map((x) => `${x.slot_name} ${x.slot_type}`).filter((x) => !ok.has(x)).map((x) => `slot ${x}`),
+    ...rows.publications.map((n) => `publication ${n}`),
+    ...rows.subscriptions.map((n) => `subscription ${n}`),
+  ].sort();
+}
+
+/** Reads the three catalogs for `unexpectedReplication` (read-only). */
+export async function replicationExtras(sql: Sql, allowedSlots: readonly string[]): Promise<string[]> {
+  const slots = await sql<{ slot_name: string; slot_type: string }>("SELECT slot_name, slot_type FROM pg_catalog.pg_replication_slots");
+  const publications = (await sql<{ n: string }>("SELECT pubname AS n FROM pg_catalog.pg_publication")).map((r) => r.n);
+  const subscriptions = (await sql<{ n: string }>("SELECT subname AS n FROM pg_catalog.pg_subscription")).map((r) => r.n);
+  return unexpectedReplication({ slots, publications, subscriptions }, allowedSlots);
 }
