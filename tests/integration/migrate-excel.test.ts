@@ -57,8 +57,8 @@ describe("migrate-excel on the synthetic workbook", () => {
     const run = cli(["--synthetic"]);
     expect(run.status, run.stdout + run.stderr).toBe(0);
     expect(run.stdout).toMatch(/^result ok=pass dryRun=no committed=yes$/m);
-    expect(run.stdout).toMatch(/^replication_guard before_load=ok$/m);
-    expect(run.stdout).toMatch(/^replication_guard after_load=ok$/m);
+    expect(run.stdout).toMatch(/^replication_guard before_load=ok_none_present$/m);
+    expect(run.stdout).toMatch(/^replication_guard after_load=ok_no_persisting_slot$/m);
     expect(run.stdout).not.toMatch(/check_failed/);
     const n = await one<Record<string, number>>(owner, `SELECT (SELECT count(*)::int FROM gtm.accounts) AS a, (SELECT count(*)::int FROM gtm.prospects) AS p, (SELECT count(*)::int FROM gtm.deals) AS d,
       (SELECT count(*)::int FROM gtm.deals WHERE deal_id IS NULL) AS dn, (SELECT count(*)::int FROM gtm.merge_reviews WHERE decision = 'pending') AS r,

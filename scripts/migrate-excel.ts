@@ -10,7 +10,8 @@
 //   --reset --confirm          empties the business tables first; local/test databases only,
 //                              never with --target production
 // Output: counts and code labels only (scripts/lib/diagnostics.ts); evidence in ~/GTM-evidence.
-// Exit 0 = loaded (or dry run passed), 1 = error, 2 = preflight found blocking counts, 3 = a self-check failed.
+// Exit 0 = loaded (or dry run passed), 1 = error, 2 = preflight found blocking counts, 3 = a self-check failed,
+// 4 = a replication slot/publication/subscription appeared during the load (treat the data as exposed).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -81,12 +82,14 @@ async function main(argv: string[]): Promise<number> {
     const client = await target.pool.connect();
     try {
       if (reset && env !== "local" && env !== "test") throw Object.assign(new Error("--reset only runs on local or test databases."), { code: "ENVIRONMENT_REFUSED" });
-      // Replication guard (security review 29/12, H1): nothing may stream changes out during the load.
+      // Replication guard (security review 29/12, H1): no slot, publication or subscription (other than Neon's
+      // own physical slots) may exist right before the load or right after COMMIT. It cannot see a slot created
+      // and dropped during the load, and under G-PII ACCEPT-RISK the leaked owner password reads all data anyway.
       const sqlOf = async <T,>(text: string) => (await client.query(text)).rows as T[];
       const allowedSlots = target.kind === "production" ? (NEON_PLATFORM_OBJECTS["replication slots"] ?? []) : [];
       const before = await replicationExtras(sqlOf, allowedSlots);
       if (before.length) throw new Error(`Refusing to write customer data: replication objects appeared since check:db --pre-pii: ${before.join("; ")}`);
-      d.line("replication_guard", { before_load: label("ok") });
+      d.line("replication_guard", { before_load: label("ok_none_present") });
       const r = await migrateWorkbook(client, wb, { expected, dryRun, reset, at: new Date(), tz: resolveTimezone(process.env.APP_TIMEZONE), markerNote: target.kind === "production" ? "migrate-excel (production, G-PII recorded)" : "migrate-excel" });
       printCounts(d, "loaded", r.counts, { count, label });
       printCounts(d, "normalization", r.normalization, { count, label });
@@ -97,9 +100,9 @@ async function main(argv: string[]): Promise<number> {
         d.line("replication_guard", { after_load: label("failed"), objects: count(after.length) });
         d.saveEvidence();
         console.error(`REPLICATION OBJECTS APPEARED DURING THE LOAD: ${after.join("; ")}. Treat the loaded customer data as exposed: follow docs/operations.md (incident) before anything else.`);
-        return 3;
+        return 4;
       }
-      d.line("replication_guard", { after_load: label("ok") });
+      d.line("replication_guard", { after_load: label("ok_no_persisting_slot") });
       d.saveEvidence();
       return r.ok ? 0 : 3;
     } finally {
