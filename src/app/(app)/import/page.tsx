@@ -1,6 +1,6 @@
 // Import (PLAN M5.6), admin only: upload a research file, then the batch list
 // (failed batches included). The wizard continues on /import/[batchId].
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { UploadCard } from "@/components/import/upload";
 import { formatInstant, formatInt } from "@/components/ui/format";
 import { Badge, Card, PageHeader } from "@/components/ui/primitives";

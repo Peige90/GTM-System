@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { AuthMessage, AuthTitle, Field, GoogleButton, OrDivider, PrimaryButton, RememberMe, type AuthNotice } from "./ui";

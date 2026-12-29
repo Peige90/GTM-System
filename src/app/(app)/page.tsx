@@ -2,7 +2,7 @@
 // Same page for admins and viewers; it has no write controls. Sections in SPEC
 // order: goals strip, campaign selector, filter bar, Action required today,
 // Follow up now + New research, Accounts by status + Dormant, Campaign results.
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { CampaignTable, campaignPeriod } from "@/components/dashboard/campaign-table";
 import { CampaignSelector } from "@/components/filters/campaign-selector";
 import { MultiSelect } from "@/components/filters/multi-select";

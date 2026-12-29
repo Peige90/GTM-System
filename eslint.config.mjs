@@ -28,6 +28,11 @@ const DB_IMPORT_PATTERNS = [
   { group: ["@/server/db/*", "**/server/db/*"], message: "Only services, queries, auth, cron and the listed scripts may use the database (plan M0.7)." },
 ];
 
+/** Links go through src/components/app-link.tsx, which turns prefetching off (29/12, smoke AC-4 navigate). */
+const LINK_PATHS = [
+  { name: "next/link", message: "Use @/components/app-link: prefetching a session-reading page is a full server render (29/12)." },
+];
+
 
 const commonSyntax = [
   {
@@ -86,6 +91,11 @@ const eslintConfig = defineConfig([
   {
     files: ["src/**/*.{ts,tsx}"],
     ignores: DB_ALLOWED,
+    rules: { "no-restricted-imports": ["error", { patterns: DB_IMPORT_PATTERNS, paths: LINK_PATHS }] },
+  },
+  {
+    // The one wrapper around next/link.
+    files: ["src/components/app-link.tsx"],
     rules: { "no-restricted-imports": ["error", { patterns: DB_IMPORT_PATTERNS }] },
   },
   {

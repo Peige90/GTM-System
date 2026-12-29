@@ -1,5 +1,5 @@
 // Presentational building blocks in the CV design tokens (SPEC §5, src/app/tokens.css).
-import Link from "next/link";
+import Link from "@/components/app-link";
 import type { ReactNode } from "react";
 
 /** SPEC §5 radius: dashboard cards 28px (`card`), panels 16px (`panel`). */

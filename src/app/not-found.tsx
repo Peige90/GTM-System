@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 
 // The app's 404 (also what non-admins get for admin pages: requireAdmin → notFound()).
 // Replaces Next.js's built-in page, whose inline <style> has no CSP nonce (G4 security S5).

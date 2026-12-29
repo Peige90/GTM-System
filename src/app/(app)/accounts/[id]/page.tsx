@@ -4,7 +4,7 @@
 // D13 merge dialog), change status / outcome / next action, tag, and add, edit
 // or delete notes and research; viewers get the same page read-only (no write
 // control is rendered for them; the actions refuse them too, P-4).
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { notFound } from "next/navigation";
 import { EVENT_LABEL, TimelineList } from "@/components/detail/timeline-list";
 import { Markdown } from "@/components/detail/markdown";

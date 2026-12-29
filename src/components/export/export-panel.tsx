@@ -6,7 +6,7 @@
 // sessionStorage (handoff.ts: taken once, removed at once, 15 minutes at most,
 // cleared at sign-out — never a URL); counts come from countScopeAction (POST)
 // and the file from POST /api/export. Both are admin only on the server.
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { countScopeAction } from "@/server/actions/export";

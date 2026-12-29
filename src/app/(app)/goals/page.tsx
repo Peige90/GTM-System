@@ -1,6 +1,6 @@
 // Goals (SPEC §3.8, PLAN M5.9, Pen frame "Goals"), admin only: click a target or
 // an actual to edit it, "Mark as final" ends the draft (services/goals, goal_audit).
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { GoalValue, MarkFinal } from "@/components/admin/goal-editor";
 import { formatInstant, formatInt, formatUsdShort, shortMonth } from "@/components/ui/format";
 import { Badge, Card, Eyebrow, Notice, PageHeader } from "@/components/ui/primitives";

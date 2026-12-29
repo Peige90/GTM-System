@@ -1,7 +1,7 @@
 // Review & data (PLAN M5.7, SPEC §3.6, Pen frame "Review & data"), admin only:
 // Data health on top (every number opens the list, AC-9), then the pending
 // merge reviews one at a time, A and B side by side, Yes / No.
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { ReviewDecision } from "@/components/admin/review-decision";
 import { accountsHref } from "@/components/links";
 import { formatInstant, formatInt } from "@/components/ui/format";

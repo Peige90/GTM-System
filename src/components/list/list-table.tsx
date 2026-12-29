@@ -6,7 +6,7 @@
 // same picker as the filter bar. The column picker shows, hides and reorders
 // columns; each change is saved for this user and mode (AC-18,
 // preferences#saveColumnsAction). Admins get a selection column for bulk tag.
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { saveColumnsAction } from "@/server/actions/preferences";
 import { MultiSelect, type PickerOption } from "../filters/multi-select";

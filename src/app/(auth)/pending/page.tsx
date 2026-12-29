@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { AuthTitle } from "@/components/auth/ui";
 
 // Public page: no guard (registry: public).

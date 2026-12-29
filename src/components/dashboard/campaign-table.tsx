@@ -1,6 +1,6 @@
 // Campaign results table (SPEC §3.2f, §3.9): In campaign, Contacted, Meetings
 // and QL with "% of contacted". Every number links to the list it counts.
-import Link from "next/link";
+import Link from "@/components/app-link";
 import type { ReactNode } from "react";
 import { listHref } from "../links";
 import { ScrollX } from "../ui/scroll-x";

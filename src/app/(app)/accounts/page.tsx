@@ -5,7 +5,7 @@
 // 26/12): SearchableList runs it through a Server Action. Each user's column
 // layout is saved (AC-18). Admins select rows for bulk tag, get the Import
 // button, and export the list (filter + search) or the selected rows (M6, G5).
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { MultiSelect } from "@/components/filters/multi-select";
 import type { HeaderFilter } from "@/components/list/list-table";
 import { SearchableList } from "@/components/list/searchable-list";

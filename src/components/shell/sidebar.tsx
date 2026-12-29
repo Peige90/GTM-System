@@ -1,6 +1,6 @@
 // Forest sidebar (PLAN M5.2, Pen frame "Sidebar"): Dashboard, Accounts,
 // Campaigns for everyone; the Administration group only for admins.
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { Suspense } from "react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { requireUser } from "@/server/auth/guards";

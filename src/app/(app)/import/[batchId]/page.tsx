@@ -2,7 +2,7 @@
 // column mapping to the commit, or the committed / failed batch's summary.
 // Preview and commit run in this page's function (import#previewAction,
 // import#commitAction), so it carries the import maxDuration.
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { notFound } from "next/navigation";
 import { ImportWizard } from "@/components/import/wizard";
 import { formatInstant, formatInt } from "@/components/ui/format";

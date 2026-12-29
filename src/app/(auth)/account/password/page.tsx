@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { Suspense } from "react";
 import { ChangePasswordForm } from "@/components/auth/change-password-form";
 import { changePasswordAction } from "@/server/actions/account";
