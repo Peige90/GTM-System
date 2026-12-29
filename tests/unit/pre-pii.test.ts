@@ -1,7 +1,7 @@
 // check:db --pre-pii pure parts (G6): ACL normalisation (owner → <owner>, Neon's own roles dropped) and the
 // per-category comparison (unexpected and missing objects named, long lists cut, allowlisted databases).
 import { describe, expect, it } from "vitest";
-import { CATEGORIES, type Fingerprint, NEON_SYSTEM_ROLES, forensicChecks, normalizeAcl } from "../../scripts/lib/pre-pii";
+import { CATEGORIES, type Fingerprint, NEON_PLATFORM_OBJECTS, NEON_SYSTEM_ROLES, forensicChecks, normalizeAcl } from "../../scripts/lib/pre-pii";
 
 const empty = (): Fingerprint => Object.fromEntries(CATEGORIES.map((c) => [c, [] as string[]])) as Fingerprint;
 
@@ -39,5 +39,46 @@ describe("forensicChecks", () => {
     expect(bad[0]!.detail).toMatch(/^unexpected: intruder00 \[LOGIN\];.*intruder19 \[LOGIN\]; … 5 more$/);
     expect(bad[1]!.detail).toBe("missing: gtm.accounts kind=r owner=<owner>");
     expect(bad[2]!.detail).toBe("attacker_db");
+  });
+
+  const dbs = { present: ["neondb"], allowed: ["neondb"] };
+  const neonTarget = (): Fingerprint => ({
+    ...empty(),
+    roles: ["gtm_app [LOGIN]", "neon_extension_manager []", "neon_service [CREATEROLE CREATEDB LOGIN REPLICATION BYPASSRLS]", "token_roles []"],
+    memberships: ["neon_service in neon_superuser"],
+    "replication slots": ["wal_proposer_slot physical", "wal_retention_slot physical"],
+  });
+  const neonBase = (): Fingerprint => ({ ...empty(), roles: ["gtm_app [LOGIN]"] });
+
+  it("accepts Neon's own roles, membership and physical slots only as exact lines, and names them", () => {
+    const ok = forensicChecks(neonTarget(), neonBase(), dbs, NEON_PLATFORM_OBJECTS);
+    expect(ok.filter((r) => !r.ok)).toEqual([]);
+    expect(ok.find((r) => r.name === "pre-pii: roles match the clean-migration baseline")!.detail).toBe(
+      "4 object(s) (Neon platform: neon_extension_manager []; neon_service [CREATEROLE CREATEDB LOGIN REPLICATION BYPASSRLS]; token_roles [])",
+    );
+    // Without the allowlist (a local target) the same objects fail.
+    expect(forensicChecks(neonTarget(), neonBase(), dbs).filter((r) => !r.ok).map((r) => r.name)).toEqual([
+      "pre-pii: roles match the clean-migration baseline",
+      "pre-pii: memberships match the clean-migration baseline",
+      "pre-pii: replication slots match the clean-migration baseline",
+    ]);
+    // A project without them still passes (not required).
+    expect(forensicChecks(neonBase(), neonBase(), dbs, NEON_PLATFORM_OBJECTS).filter((r) => !r.ok)).toEqual([]);
+  });
+
+  it("still fails a Neon-named object whose attributes, membership or slot type differ", () => {
+    const t = neonTarget();
+    t.roles = t.roles.map((r) => (r === "token_roles []" ? "token_roles [LOGIN]" : r));
+    t.memberships = [...t.memberships, "neon_service in gtm_app"];
+    t["replication slots"] = [...t["replication slots"], "wal_proposer_slot logical on <db>", "exfil logical on <db>"];
+    const bad = forensicChecks(t, neonBase(), dbs, NEON_PLATFORM_OBJECTS).filter((r) => !r.ok);
+    expect(bad.map((b) => b.name)).toEqual([
+      "pre-pii: roles match the clean-migration baseline",
+      "pre-pii: memberships match the clean-migration baseline",
+      "pre-pii: replication slots match the clean-migration baseline",
+    ]);
+    expect(bad[0]!.detail).toBe("unexpected: token_roles [LOGIN]");
+    expect(bad[1]!.detail).toBe("unexpected: neon_service in gtm_app");
+    expect(bad[2]!.detail).toBe("unexpected: wal_proposer_slot logical on <db>; exfil logical on <db>");
   });
 });

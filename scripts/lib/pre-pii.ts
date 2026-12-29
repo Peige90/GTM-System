@@ -28,6 +28,24 @@ import type { CheckResult, Sql } from "./db-checks";
  */
 export const NEON_SYSTEM_ROLES = ["cloud_admin", "neon_superuser"] as const;
 
+/**
+ * Other objects Neon itself keeps in a project, accepted only as EXACT fingerprint lines (a changed
+ * attribute, another membership or a logical slot still fails). Found at the first production
+ * pre-pii run (29/12/2026) and matched against Neon's own material:
+ * - `neon_service`: Neon's internal service role (LOGIN, hidden from the console/API role lists),
+ *   member of `neon_superuser` (neondatabase/website PRs #5846, #7817).
+ * - `neon_extension_manager`, `token_roles`: names Neon reserves (docs "Manage roles", reserved
+ *   role names; PR #7140; neondatabase/neon issue #12974 for token_roles).
+ * - `wal_proposer_slot`, `wal_retention_slot`: Neon's internal PHYSICAL slots (safekeeper WAL),
+ *   not logical replication (neondatabase/website PR #7106).
+ * Not required: a project without one of them passes. Applied to production only (check-db.ts).
+ */
+export const NEON_PLATFORM_OBJECTS: Partial<Record<Category, readonly string[]>> = {
+  roles: ["neon_extension_manager []", "neon_service [CREATEROLE CREATEDB LOGIN REPLICATION BYPASSRLS]", "token_roles []"],
+  memberships: ["neon_service in neon_superuser"],
+  "replication slots": ["wal_proposer_slot physical", "wal_retention_slot physical"],
+};
+
 /** Databases allowed besides the app database (build plan §3.4). */
 export const SYSTEM_DATABASES = ["postgres", "template0", "template1"] as const;
 
@@ -161,11 +179,13 @@ export async function fingerprint(sql: Sql, opts: { ignoreRoles?: readonly strin
   )).map((x) => `${x.col} ${x.type}${x.notnull ? " NOT NULL" : ""} default=${x.def ?? "-"} gen=${x.gen || "-"} ident=${x.ident || "-"} acl=${normalizeAcl(x.acl, ctx)}`);
 
   // Constraints of tables and domains (CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, EXCLUDE), by definition digest.
+  // NOT NULL (contype 'n') is left out: Postgres 18 (Neon) stores each NOT NULL as a constraint row,
+  // Postgres 17 (the embedded baseline) does not; NOT NULL is already compared per column above.
   fp.constraints = (await sql<{ owner: string; conname: string; contype: string; def: string; deferrable: boolean; deferred: boolean; validated: boolean }>(
     `SELECT coalesce(k.conrelid::regclass::text, k.contypid::regtype::text) AS owner, k.conname, k.contype::text AS contype,
             md5(pg_catalog.pg_get_constraintdef(k.oid)) AS def, k.condeferrable AS deferrable, k.condeferred AS deferred, k.convalidated AS validated
        FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_namespace n ON n.oid = k.connamespace
-      WHERE k.oid >= ${USER_OBJECT} AND ${userSchemaFilter} AND ${notExtension("pg_catalog.pg_constraint", "k.oid")}`,
+      WHERE k.oid >= ${USER_OBJECT} AND k.contype <> 'n' AND ${userSchemaFilter} AND ${notExtension("pg_catalog.pg_constraint", "k.oid")}`,
   )).map((x) => `${x.owner}.${x.conname} ${x.contype} md5=${x.def}${x.deferrable ? " DEFERRABLE" : ""}${x.deferred ? " DEFERRED" : ""}${x.validated ? "" : " NOT VALID"}`);
 
   fp.indexes = (await sql<{ idx: string; def: string; valid: boolean }>(
@@ -248,15 +268,25 @@ export async function databaseNames(sql: Sql): Promise<string[]> {
 const MAX_LISTED = 20;
 const listed = (items: string[]) => (items.length > MAX_LISTED ? [...items.slice(0, MAX_LISTED), `… ${items.length - MAX_LISTED} more`] : items).join("; ");
 
-/** One result per category (unexpected and missing objects named), plus the database allowlist. */
-export function forensicChecks(target: Fingerprint, baseline: Fingerprint, dbs: { present: string[]; allowed: string[] }): CheckResult[] {
+/**
+ * One result per category (unexpected and missing objects named), plus the database allowlist.
+ * `platform`: exact lines accepted as extras (NEON_PLATFORM_OBJECTS, production only), named in the detail.
+ */
+export function forensicChecks(
+  target: Fingerprint,
+  baseline: Fingerprint,
+  dbs: { present: string[]; allowed: string[] },
+  platform: Partial<Record<Category, readonly string[]>> = {},
+): CheckResult[] {
   const results: CheckResult[] = CATEGORIES.map((c) => {
     const want = new Set(baseline[c]);
     const have = new Set(target[c]);
-    const extra = target[c].filter((x) => !want.has(x));
+    const known = new Set(platform[c] ?? []);
+    const neon = target[c].filter((x) => !want.has(x) && known.has(x));
+    const extra = target[c].filter((x) => !want.has(x) && !known.has(x));
     const missing = baseline[c].filter((x) => !have.has(x));
     const name = `pre-pii: ${c} match the clean-migration baseline`;
-    if (!extra.length && !missing.length) return { name, ok: true, detail: `${target[c].length} object(s)` };
+    if (!extra.length && !missing.length) return { name, ok: true, detail: `${target[c].length} object(s)${neon.length ? ` (Neon platform: ${neon.join("; ")})` : ""}` };
     return { name, ok: false, detail: [extra.length ? `unexpected: ${listed(extra)}` : "", missing.length ? `missing: ${listed(missing)}` : ""].filter(Boolean).join(" | ") };
   });
   const allowed = new Set(dbs.allowed);

@@ -16,7 +16,7 @@ import { KEYCHAIN, assertProductionPrefix, keychainPassword } from "./lib/keycha
 import { loadProdEnv, type ProdEnv } from "./lib/prod-env";
 import { cleanBaseline } from "./lib/clean-baseline";
 import { removePrePiiPass, readPrePiiKey, writePrePiiPass } from "./lib/pii-gate";
-import { NEON_SYSTEM_ROLES, SYSTEM_DATABASES, databaseNames, fingerprint, forensicChecks, walLevelReport } from "./lib/pre-pii";
+import { NEON_PLATFORM_OBJECTS, NEON_SYSTEM_ROLES, SYSTEM_DATABASES, databaseNames, fingerprint, forensicChecks, walLevelReport } from "./lib/pre-pii";
 import { cronChecks, hmacCanaryCheck } from "./lib/prod-checks";
 import { openTarget, productionPoolConfig, readHashKey, readTargetFlag } from "./lib/target-db";
 
@@ -89,7 +89,7 @@ async function main() {
           results = await readOnly(client, (sql) => catalogChecks(sql, { ownerRole, expectEnvironment: production ? "production" : undefined }));
           const fp = await readOnly(client, (sql) => fingerprint(sql, { ignoreRoles: production ? NEON_SYSTEM_ROLES : [] }));
           const present = await readOnly(client, databaseNames);
-          results.push(...forensicChecks(fp, baseline, { present, allowed: [target.database, ...SYSTEM_DATABASES] }), await readOnly(client, walLevelReport));
+          results.push(...forensicChecks(fp, baseline, { present, allowed: [target.database, ...SYSTEM_DATABASES] }, production ? NEON_PLATFORM_OBJECTS : {}), await readOnly(client, walLevelReport));
         } else {
           const ownerRole = (await client.query<{ u: string }>("SELECT current_user AS u")).rows[0]!.u;
           results = await readOnly(client, (sql) =>
